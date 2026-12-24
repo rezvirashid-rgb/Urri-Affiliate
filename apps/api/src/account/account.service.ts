@@ -1,0 +1,121 @@
+import { randomBytes } from 'node:crypto'
+import { addDays } from '@app/domain'
+import { Inject, Injectable } from '@nestjs/common'
+import { FilesService, type Upload } from '../files/files.service.ts'
+import { planOf } from '../identity/identity.service.ts'
+import { type Actor, Clock, Db, must, notify, openTask, recordEvent, requireActive, RuleError } from '../shared/core.ts'
+import { seal, unseal } from '../shared/secrets.ts'
+
+export interface ProfileInput { website?: string; about?: string; industries: string[]; segments: string[]; coverage: string[]; partnerType?: string; publicProfile: boolean; brandWords: string[] }
+export interface PayoutAccountInput { method: 'bank' | 'mobile_wallet'; holder: string; institution: string; country: string; accountNumber: string; routing?: string }
+
+/** What partners and companies manage about themselves. */
+@Injectable()
+export class AccountService {
+  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(FilesService) private files: FilesService) {}
+
+  async updateProfile(me: Actor, p: ProfileInput): Promise<void> {
+    await this.db.system(async (tx) => {
+      // A company's names feed the filter that hides it, so they can be added here but only removed by the platform.
+      await tx.rows(`UPDATE core.organizations SET website = $2, about = $3, industries = $4, segments = $5, coverage = $6, partner_type = CASE WHEN kind = 'partner' THEN $7 END, public_profile = $8,
+          brand_words = CASE WHEN kind = 'supplier' THEN ARRAY(SELECT DISTINCT unnest(brand_words || $9::text[] || CASE WHEN website IS DISTINCT FROM $2 AND website IS NOT NULL THEN ARRAY[website] ELSE '{}' END)) ELSE brand_words END WHERE id = $1`,
+        [me.orgId, p.website ?? null, p.about ?? '', p.industries, p.segments, p.coverage, p.partnerType ?? null, p.publicProfile, p.brandWords])
+      await recordEvent(tx, me, { type: 'organization.profile_changed', subject: ['organization', me.orgId], summary: 'Profile updated' })
+    })
+  }
+
+  async submitVerification(me: Actor, u: Upload): Promise<{ id: string }> {
+    return this.db.system(async (tx) => {
+      const id = await this.files.store(tx, u, { orgId: me.orgId, userId: me.userId, purpose: 'verification' })
+      await tx.rows(`UPDATE core.organizations SET verification = 'submitted', verification_note = NULL WHERE id = $1 AND verification <> 'verified'`, [me.orgId])
+      await openTask(tx, { key: `verify:${me.orgId}:${id}`, kind: 'verify_organization', title: `Check the documents of ${me.orgName}`, dueAt: addDays(this.clock.now(), 2) })
+      await recordEvent(tx, me, { type: 'organization.document_added', subject: ['organization', me.orgId], summary: 'Verification document added', details: { label: u.label } })
+      return { id }
+    })
+  }
+
+  // Webhooks ---------------------------------------------------------------------
+  async addWebhook(me: Actor, url: string): Promise<{ secret: string }> {
+    const secret = randomBytes(24).toString('base64url')
+    await this.db.system(async (tx) => {
+      if (!(await planOf(tx, me.orgId))?.api_access) throw new RuleError('Webhooks are not part of your plan')
+      const { n } = await must(tx.row(`SELECT count(*)::int AS n FROM core.webhooks WHERE org_id = $1 AND active`, [me.orgId]), 'Webhooks')
+      if (n >= 5) throw new RuleError('You can have up to 5 webhooks')
+      await tx.rows(`INSERT INTO core.webhooks (org_id, url, secret) VALUES ($1, $2, $3)`, [me.orgId, url, secret])
+      await recordEvent(tx, me, { type: 'webhook.added', subject: ['organization', me.orgId], summary: 'Webhook added', details: { url } })
+    })
+    return { secret }
+  }
+  async setWebhook(me: Actor, id: string, active: boolean): Promise<void> {
+    await must(this.db.system((tx) => tx.row(`UPDATE core.webhooks SET active = $3 WHERE id = $1 AND org_id = $2 RETURNING id`, [id, me.orgId, active])), 'Webhook')
+  }
+
+  // Being paid ---------------------------------------------------------------------
+  async addPayoutAccount(me: Actor, a: PayoutAccountInput): Promise<void> {
+    await this.db.system(async (tx) => {
+      await tx.rows(`UPDATE core.payout_accounts SET status = 'replaced' WHERE org_id = $1 AND status = 'submitted'`, [me.orgId])
+      const row = await must(tx.row(`INSERT INTO core.payout_accounts (org_id, method, holder, institution, country, hint, details_encrypted, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [me.orgId, a.method, a.holder, a.institution, a.country, `…${a.accountNumber.slice(-4)}`, seal({ accountNumber: a.accountNumber, routing: a.routing ?? null }, me.orgId), me.userId]), 'Account')
+      await openTask(tx, { key: `payout-account:${row.id}`, kind: 'verify_payout_account', title: `Check the payout account of ${me.orgName}`, dueAt: addDays(this.clock.now(), 2) })
+      // Everyone who handles money hears about it, so a stolen login cannot redirect payouts quietly.
+      await notify(tx, { orgId: me.orgId, action: 'money', title: `New payout account submitted by ${me.userName}`, place: 'account', email: true })
+      await recordEvent(tx, me, { type: 'payout_account.submitted', subject: ['organization', me.orgId], summary: 'Payout account submitted', details: { institution: a.institution } })
+    })
+  }
+  async decidePayoutAccount(me: Actor, id: string, status: 'verified' | 'rejected'): Promise<void> {
+    await this.db.system(async (tx) => {
+      const a = await must(tx.row(`SELECT * FROM core.payout_accounts WHERE id = $1 FOR UPDATE`, [id]), 'Payout account')
+      if (a.status !== 'submitted') throw new RuleError('This account has already been checked')
+      if (status === 'verified') await tx.rows(`UPDATE core.payout_accounts SET status = 'replaced' WHERE org_id = $1 AND status = 'verified'`, [a.org_id])
+      await tx.rows(`UPDATE core.payout_accounts SET status = $2, decided_by = $3 WHERE id = $1`, [id, status, me.userId])
+      await tx.rows(`UPDATE core.tasks SET status = 'done', done_by = $2, done_at = now() WHERE dedupe_key = $1`, [`payout-account:${id}`, me.userId])
+      await notify(tx, { orgId: a.org_id, action: 'money', title: status === 'verified' ? 'Your payout account is confirmed' : 'Your payout account could not be confirmed. Please check the details and send them again.', place: 'account', email: true })
+      await recordEvent(tx, me, { type: `payout_account.${status}`, subject: ['organization', a.org_id], summary: `Payout account ${status}` })
+    })
+  }
+  /** Shows the full number to finance, and records who looked. */
+  async revealPayoutAccount(me: Actor, id: string): Promise<{ accountNumber: string; routing: string | null }> {
+    return this.db.system(async (tx) => {
+      const a = await must(tx.row(`SELECT org_id, details_encrypted FROM core.payout_accounts WHERE id = $1`, [id]), 'Payout account')
+      await recordEvent(tx, me, { type: 'payout_account.viewed', subject: ['organization', a.org_id], summary: 'Payout account details viewed' })
+      return unseal(a.details_encrypted, a.org_id)
+    })
+  }
+  async setSchedule(me: Actor, schedule: 'automatic' | 'on_request'): Promise<void> {
+    await this.db.system((tx) => tx.rows(`UPDATE core.organizations SET payout_schedule = $2 WHERE id = $1`, [me.orgId, schedule]))
+  }
+  async requestPayout(me: Actor): Promise<void> {
+    await this.db.system(async (tx) => {
+      await requireActive(tx, me)
+      if (!(await tx.row(`SELECT 1 FROM core.payables WHERE org_id = $1 AND status = 'payable' GROUP BY currency HAVING sum(amount_minor) > 0`, [me.orgId]))) throw new RuleError('There is nothing ready to be paid yet')
+      const r = await tx.row(`INSERT INTO core.payout_requests (org_id, created_by) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING id`, [me.orgId, me.userId])
+      if (!r) throw new RuleError('You already have an open payout request')
+      await openTask(tx, { key: `payout-request:${r.id}`, kind: 'payout_request', title: `${me.orgName} asked to be paid`, dueAt: addDays(this.clock.now(), 3) })
+    })
+  }
+
+  // To-dos ----------------------------------------------------------------------------
+  async addTask(me: Actor, t: { title: string; notes?: string; priority: string; dueAt: string; assigneeId?: string; dealId?: string; prospectId?: string }): Promise<void> {
+    if (t.dealId && me.kind !== 'platform') await must(this.db.run({ as: me.kind, orgId: me.orgId }, (tx) => tx.row(`SELECT id FROM ${me.kind}_api.deals WHERE id = $1`, [t.dealId])), 'Deal')
+    await this.db.system(async (tx) => {
+      if (t.assigneeId) await must(tx.row(`SELECT 1 FROM core.memberships WHERE org_id = $1 AND user_id = $2`, [me.orgId, t.assigneeId]), 'Team member')
+      if (t.prospectId) await must(tx.row(`SELECT 1 FROM core.prospects WHERE id = $1 AND partner_org_id = $2`, [t.prospectId, me.orgId]), 'Customer')
+      await tx.rows(`INSERT INTO core.tasks (dedupe_key, kind, title, notes, priority, due_at, org_id, assignee_id, created_by, opportunity_id, prospect_id) VALUES ('manual:' || gen_random_uuid(), 'manual', $1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [t.title, t.notes ?? null, t.priority, t.dueAt, me.kind === 'platform' ? null : me.orgId, t.assigneeId ?? me.userId, me.userId, t.dealId ?? null, t.prospectId ?? null])
+      if (t.assigneeId && t.assigneeId !== me.userId) await notify(tx, { orgId: me.orgId, userId: t.assigneeId, title: `${me.userName} gave you a task: ${t.title}`, opportunityId: t.dealId, place: 'tasks' })
+    })
+  }
+  async finishTask(me: Actor, id: string, evidence?: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      const t = await must(tx.row(`SELECT kind, created_by FROM core.tasks WHERE id = $1 AND org_id IS NOT DISTINCT FROM $2 AND status = 'open' FOR UPDATE`, [id, me.kind === 'platform' ? null : me.orgId]), 'Task')
+      // Tasks the platform set close themselves when the work is done.
+      if (me.kind !== 'platform' && !t.created_by && t.kind !== 'follow_up') throw new RuleError('This task closes when the work itself is done')
+      await tx.rows(`UPDATE core.tasks SET status = 'done', done_by = $2, done_at = now(), evidence = $3 WHERE id = $1`, [id, me.userId, evidence ?? null])
+    })
+  }
+
+  async addComment(me: Actor, dealId: string, body: string): Promise<void> {
+    if (me.kind !== 'platform') await must(this.db.run({ as: me.kind, orgId: me.orgId }, (tx) => tx.row(`SELECT id FROM ${me.kind}_api.deals WHERE id = $1`, [dealId])), 'Deal')
+    await this.db.system((tx) => tx.rows(`INSERT INTO core.comments (opportunity_id, org_id, user_id, body) VALUES ($1, $2, $3, $4)`, [dealId, me.orgId, me.userId, body]))
+  }
+}

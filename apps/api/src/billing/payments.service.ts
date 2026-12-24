@@ -2,7 +2,7 @@ import type { Row, Tx } from '@app/db'
 import { addDays, calculateCommission, formatMoney, type Share, splitCommission, splitPayment, splitRefund, type Trigger } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { readPolicy } from '../catalogue/policy.ts'
-import { type Actor, Clock, closeTask, Db, must, openTask, recordEvent, RuleError, setting } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, must, openTask, queueEmail, recordEvent, RuleError, setting } from '../shared/core.ts'
 import { credit, debit, type Entry, post } from './ledger.ts'
 
 export interface IncomingPayment { provider: string; providerRef: string; invoiceId: string; amountMinor: bigint; currency: string; feeMinor: bigint }
@@ -58,6 +58,8 @@ export class PaymentsService {
         ...earnings.map((e) => credit('partner_held', e.amountMinor, e.orgId)), credit('platform_margin', split.marginMinor), ...fees,
       ])
       if (!inv.delivered_at) await openTask(tx, { key: `deliver:${inv.order_id}`, kind: 'confirm_delivery', title: `Deliver ${inv.order_ref} and confirm`, orgId: inv.supplier_org_id, opportunityId: inv.opportunity_id, dueAt: addDays(now, 14) })
+      const to = await must(tx.row(`SELECT l.contact_email, l.contact_name FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id WHERE d.id = $1`, [inv.opportunity_id]), 'Deal')
+      await queueEmail(tx, { to: to.contact_email, template: 'receipt', values: { name: to.contact_name, invoice: inv.ref, amount: formatMoney(p.amountMinor, inv.currency) } })
       await recordEvent(tx, actor, { type: 'payment.received', subject: ['invoice', inv.id], opportunityId: inv.opportunity_id, visibleTo: ['partner', 'supplier'], summary: `Customer paid ${inv.ref}`, details: { provider: p.provider, reference: p.providerRef, ...split } })
       return 'applied'
     })
@@ -87,8 +89,8 @@ export class PaymentsService {
     }))).filter((e) => e.amountMinor > 0n)
   }
 
-  /** Records a refund and takes back each party's part of it. */
-  async refund(actor: Actor, invoiceId: string, amountMinor: bigint, reason: string): Promise<void> {
+  /** Records a refund, or money the customer's bank took back, and recovers each party's part of it. A bank's chargeback fee is the platform's cost. */
+  async refund(actor: Actor, invoiceId: string, amountMinor: bigint, reason: string, chargeback?: { feeMinor: bigint }): Promise<void> {
     const now = this.clock.now()
     await this.db.system(async (tx) => {
       const inv = await must(tx.row(`SELECT i.*, o.entity_id, o.opportunity_id FROM core.invoices i JOIN core.orders o ON o.id = i.order_id WHERE i.id = $1 FOR UPDATE OF i`, [invoiceId]), 'Invoice')
@@ -102,8 +104,8 @@ export class PaymentsService {
       try { back = splitRefund(whole, inv.refunded_minor, amountMinor) } catch (e) { throw new RuleError((e as Error).message) }
       const full = inv.refunded_minor + amountMinor === inv.total_minor
 
-      const refund = await must(tx.row(`INSERT INTO core.refunds (payment_id, amount_minor, reason, created_by, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING id`, [payment.id, amountMinor, reason, actor.userId, now]), 'Refund')
-      const entries: Entry[] = [credit('cash', amountMinor), debit('tax_payable', back.taxMinor), debit('platform_margin', back.marginMinor)]
+      const refund = await must(tx.row(`INSERT INTO core.refunds (payment_id, amount_minor, reason, created_by, created_at, kind, fee_minor) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [payment.id, amountMinor, reason, actor.userId, now, chargeback ? 'chargeback' : 'refund', chargeback?.feeMinor ?? 0n]), 'Refund')
+      const entries: Entry[] = [credit('cash', amountMinor), debit('tax_payable', back.taxMinor), debit('platform_margin', back.marginMinor), ...(chargeback ? [debit('gateway_fees', chargeback.feeMinor), credit('cash', chargeback.feeMinor)] : [])]
       for (const [original, amount] of [...(supplier ? [[supplier, back.supplierMinor] as const] : []), ...partners.map((o, i) => [o, back.partnerMinor[i]!] as const)]) {
         const leftAlready = original.status === 'processing' || original.status === 'paid'
         if (amount > 0n) {
@@ -121,7 +123,7 @@ export class PaymentsService {
       }
       await post(tx, { entityId: inv.entity_id, currency: inv.currency, kind: 'refund', sourceId: refund.id, at: now }, entries)
       await tx.rows(`UPDATE core.invoices SET refunded_minor = refunded_minor + $2, status = $3 WHERE id = $1`, [invoiceId, amountMinor, full ? 'refunded' : 'part_refunded'])
-      await recordEvent(tx, actor, { type: 'payment.refunded', subject: ['invoice', invoiceId], opportunityId: inv.opportunity_id, visibleTo: ['partner', 'supplier'], summary: `${full ? 'Full' : 'Partial'} refund on ${inv.ref}`, details: { amountMinor, reason, ...back } })
+      await recordEvent(tx, actor, { type: 'payment.refunded', subject: ['invoice', invoiceId], opportunityId: inv.opportunity_id, visibleTo: ['partner', 'supplier'], summary: chargeback ? `Payment for ${inv.ref} was reversed by the bank` : `${full ? 'Full' : 'Partial'} refund on ${inv.ref}`, details: { amountMinor, chargebackFee: chargeback?.feeMinor, reason, ...back } })
     })
   }
 }

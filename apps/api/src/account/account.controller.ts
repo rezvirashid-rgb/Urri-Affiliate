@@ -1,0 +1,76 @@
+import type { Tx } from '@app/db'
+import { ORG_ROLES } from '@app/domain'
+import { Controller, Delete, Get, HttpCode, Inject, Post, Put, Res } from '@nestjs/common'
+import type { Response } from 'express'
+import { z } from 'zod'
+import { FilesService } from '../files/files.service.ts'
+import { PARTNER_TYPES } from '../identity/identity.controller.ts'
+import { IdentityService } from '../identity/identity.service.ts'
+import { type Actor, Db, must } from '../shared/core.ts'
+import { Audience, bps, Can, country, email, Id, Input, link, Me, optionalText, tags, text, uuid, when } from '../shared/http.ts'
+import { TICKET_KINDS, TicketsService } from '../support/tickets.service.ts'
+import { AccountService } from './account.service.ts'
+
+export const Upload = z.object({ label: text(200), mime: text(120), data: z.string().min(1, 'Choose a file').max(14_500_000, 'Files can be up to 10 MB') })
+const Profile = z.object({
+  website: optionalText(200), about: optionalText(), industries: tags.default([]), segments: tags.default([]), coverage: z.array(country).max(250).default([]),
+  partnerType: z.enum(PARTNER_TYPES).optional(), publicProfile: z.boolean().default(false), brandWords: tags.default([]),
+})
+const PayoutAccount = z.object({ method: z.enum(['bank', 'mobile_wallet']), holder: text(120), institution: text(120), country, accountNumber: z.string().trim().regex(/^[A-Za-z0-9 -]{5,40}$/, 'Enter a valid account number').transform((v) => v.replace(/[ -]/g, '')), routing: optionalText(60) })
+export const priority = z.enum(['low', 'normal', 'high']).default('normal')
+export const Task = z.object({ title: text(200), notes: optionalText(), priority, dueAt: when, assigneeId: uuid.optional(), dealId: uuid.optional(), prospectId: uuid.optional() })
+export const Done = z.object({ evidence: optionalText() })
+const Ticket = z.object({ kind: z.enum(TICKET_KINDS), subject: text(200), body: text(5000), priority, dealId: uuid.optional(), orderId: uuid.optional(), leadId: uuid.optional(), payableId: uuid.optional(), appealsId: uuid.optional() })
+
+/** The same for partners and companies. Reads use the caller's own views. */
+@Audience('partner', 'supplier') @Controller('account')
+export class AccountController {
+  constructor(@Inject(Db) private db: Db, @Inject(AccountService) private accounts: AccountService, @Inject(IdentityService) private identity: IdentityService, @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService) {}
+  private read<T>(me: Actor, work: (tx: Tx, api: string) => Promise<T>) { return this.db.run({ as: me.kind as 'partner' | 'supplier', orgId: me.orgId, userId: me.userId }, (tx) => work(tx, `${me.kind}_api`)) }
+
+  @Get() account(@Me() me: Actor) {
+    return this.read(me, async (tx, api) => ({
+      account: await tx.row(`SELECT * FROM ${api}.account`), documents: await tx.rows(`SELECT id, label, created_at FROM ${api}.files WHERE mine AND purpose = 'verification' ORDER BY created_at DESC`),
+      payoutAccounts: await tx.rows(`SELECT * FROM ${api}.payout_accounts ORDER BY created_at DESC`),
+    }))
+  }
+  @Put() @Can('account') @HttpCode(204) profile(@Me() me: Actor, @Input(Profile) b: z.infer<typeof Profile>) { return this.accounts.updateProfile(me, b) }
+  @Post('verification') @Can('account') verification(@Me() me: Actor, @Input(Upload) b: z.infer<typeof Upload>) { return this.accounts.submitVerification(me, b) }
+
+  @Get('team') team(@Me() me: Actor) {
+    return this.read(me, async (tx, api) => ({
+      members: await tx.rows(`SELECT * FROM ${api}.team ORDER BY joined_at`), invites: await tx.rows(`SELECT * FROM ${api}.invites WHERE expires_at > now() ORDER BY created_at DESC`),
+      roles: Object.entries(ORG_ROLES[me.kind]).map(([key, r]) => ({ key, label: r.label, can: r.can })),
+      ...(me.kind === 'partner' && { subPartners: await tx.rows(`SELECT * FROM partner_api.sub_partners ORDER BY name`) }),
+    }))
+  }
+  @Post('team/invites') @Can('team') invite(@Me() me: Actor, @Input(z.object({ email, role: text(40) })) b: { email: string; role: string }) { return this.identity.invite(me, b) }
+  @Post('team/partners') @Can('team') invitePartner(@Me() me: Actor, @Input(z.object({ email, overrideBps: bps.max(5000, 'Up to 50%') })) b: { email: string; overrideBps: number }) { return this.identity.invite(me, { ...b, role: 'admin' }) }
+  @Delete('team/invites/:id') @Can('team') @HttpCode(204) cancelInvite(@Me() me: Actor, @Id() id: string) { return this.identity.cancelInvite(me, id) }
+  @Put('team/:id') @Can('team') @HttpCode(204) role(@Me() me: Actor, @Id() id: string, @Input(z.object({ role: text(40) })) b: { role: string }) { return this.identity.setRole(me, id, b.role) }
+  @Delete('team/:id') @Can('team') @HttpCode(204) remove(@Me() me: Actor, @Id() id: string) { return this.identity.setRole(me, id, null) }
+
+  @Get('integrations') @Can('account') integrations(@Me() me: Actor) { return this.read(me, async (tx, api) => ({ keys: await tx.rows(`SELECT * FROM ${api}.api_keys ORDER BY created_at DESC`), webhooks: await tx.rows(`SELECT * FROM ${api}.webhooks ORDER BY created_at DESC`), allowed: (await tx.row(`SELECT api_access FROM ${api}.account`))?.api_access ?? false })) }
+  @Post('api-keys') @Can('account') key(@Me() me: Actor, @Input(z.object({ name: text(80) })) b: { name: string }) { return this.identity.createKey(me, b.name) }
+  @Delete('api-keys/:id') @Can('account') @HttpCode(204) revoke(@Me() me: Actor, @Id() id: string) { return this.identity.revokeKey(me, id) }
+  @Post('webhooks') @Can('account') webhook(@Me() me: Actor, @Input(z.object({ url: link })) b: { url: string }) { return this.accounts.addWebhook(me, b.url) }
+  @Put('webhooks/:id') @Can('account') @HttpCode(204) setWebhook(@Me() me: Actor, @Id() id: string, @Input(z.object({ active: z.boolean() })) b: { active: boolean }) { return this.accounts.setWebhook(me, id, b.active) }
+
+  @Post('payout-accounts') @Can('account') @HttpCode(204) payoutAccount(@Me() me: Actor, @Input(PayoutAccount) b: z.infer<typeof PayoutAccount>) { return this.accounts.addPayoutAccount(me, b) }
+  @Put('payout-schedule') @Can('money') @HttpCode(204) schedule(@Me() me: Actor, @Input(z.object({ schedule: z.enum(['automatic', 'on_request']) })) b: { schedule: 'automatic' | 'on_request' }) { return this.accounts.setSchedule(me, b.schedule) }
+  @Post('payout-requests') @Can('money') @HttpCode(204) request(@Me() me: Actor) { return this.accounts.requestPayout(me) }
+
+  @Get('files/:id') async file(@Me() me: Actor, @Id() id: string, @Res() res: Response) { this.files.send(res, await this.files.open(id, () => this.read(me, (tx, api) => tx.row(`SELECT id FROM ${api}.files WHERE id = $1`, [id])))) }
+
+  @Get('tasks') tasks(@Me() me: Actor) { return this.read(me, async (tx, api) => ({ tasks: await tx.rows(`SELECT t.*, d.customer_name FROM ${api}.tasks t LEFT JOIN ${api}.deals d ON d.id = t.opportunity_id ORDER BY t.due_at`), team: await tx.rows(`SELECT id, name FROM ${api}.team ORDER BY name`) })) }
+  @Post('tasks') @HttpCode(204) addTask(@Me() me: Actor, @Input(Task) b: z.infer<typeof Task>) { return this.accounts.addTask(me, b) }
+  @Post('tasks/:id/done') @HttpCode(204) done(@Me() me: Actor, @Id() id: string, @Input(Done) b: z.infer<typeof Done>) { return this.accounts.finishTask(me, id, b.evidence) }
+  @Post('deals/:id/comments') @Can('deals') @HttpCode(204) comment(@Me() me: Actor, @Id() id: string, @Input(z.object({ body: text(5000) })) b: { body: string }) { return this.accounts.addComment(me, id, b.body) }
+
+  @Get('tickets') ticketList(@Me() me: Actor) { return this.read(me, (tx, api) => tx.rows(`SELECT * FROM ${api}.tickets ORDER BY status = 'resolved', created_at DESC LIMIT 200`)) }
+  @Post('tickets') openTicket(@Me() me: Actor, @Input(Ticket) b: z.infer<typeof Ticket>) { return this.tickets.open(me, b) }
+  @Get('tickets/:id') ticket(@Me() me: Actor, @Id() id: string) {
+    return this.read(me, async (tx, api) => ({ ticket: await must(tx.row(`SELECT * FROM ${api}.tickets WHERE id = $1`, [id]), 'Ticket'), messages: await tx.rows(`SELECT * FROM ${api}.ticket_messages WHERE ticket_id = $1 ORDER BY created_at`, [id]) }))
+  }
+  @Post('tickets/:id/messages') reply(@Me() me: Actor, @Id() id: string, @Input(z.object({ body: text(5000) })) b: { body: string }) { return this.tickets.reply(me, id, b.body) }
+}

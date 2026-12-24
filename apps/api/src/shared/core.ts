@@ -1,4 +1,5 @@
 import { Database, databaseUrls, type Row, type Tx } from '@app/db'
+import { type Action, ORG_ROLES } from '@app/domain'
 import { HttpException, Injectable } from '@nestjs/common'
 
 /** The one place the API reads the time, so tests can move it. */
@@ -21,7 +22,8 @@ export class NotFound extends HttpException {
 }
 
 export type OrgKind = 'platform' | 'partner' | 'supplier'
-export type Role = 'admin' | 'coordinator' | 'sales' | 'finance'
+/** One of the roles listed for this kind of organization in the domain library. */
+export type Role = string
 export interface Actor { userId: string; userName: string; orgId: string; orgName: string; kind: OrgKind; role: Role }
 
 export async function must<T extends Row = Row>(row: Promise<T | undefined>, what: string): Promise<T> {
@@ -53,6 +55,43 @@ export async function recordEvent(tx: Tx, actor: Actor | 'system' | 'customer', 
     [e.type, who.userId, who.orgId, who.kind, ...e.subject, e.opportunityId ?? null, e.partnerOrgId ?? null, e.supplierOrgId ?? null,
       ['platform', ...(e.visibleTo ?? [])], e.summary, toJson(e.details ?? {})],
   )
+  if (!e.visibleTo?.length) return
+  // Whoever may see the event also hears about it, except the side that caused it.
+  const deal = e.opportunityId ? await tx.row(`SELECT o.ref, o.partner_org_id, o.supplier_org_id, l.company_name FROM core.opportunities o JOIN core.leads l ON l.id = o.lead_id WHERE o.id = $1`, [e.opportunityId]) : undefined
+  for (const side of ['partner', 'supplier'] as const) {
+    const orgId = (side === 'partner' ? e.partnerOrgId : e.supplierOrgId) ?? deal?.[`${side}_org_id`]
+    if (!orgId || !e.visibleTo.includes(side) || orgId === who.orgId) continue
+    await notify(tx, { orgId, action: /^(payment|payout|invoice)/.test(e.type) ? 'money' : 'deals', title: deal ? `${e.summary}: ${deal.company_name}` : e.summary, opportunityId: e.opportunityId, email: EMAILED.has(e.type) })
+    await queueWebhooks(tx, orgId, { type: e.type, summary: e.summary, dealId: e.opportunityId ?? null, dealRef: deal?.ref ?? null })
+  }
+}
+
+/** Events worth an email. Everything else is only shown in the app. */
+const EMAILED = new Set(['deal.opened', 'order.created', 'payment.received', 'payment.refunded', 'quote.accepted', 'quote.declined', 'demo.scheduled', 'demo.requested', 'lead.expired', 'order.cancelled', 'demo.confirmed', 'demo.completed'])
+
+export interface Notice { orgId: string; action?: Action; userId?: string; title: string; opportunityId?: string | null; place?: string; email?: boolean }
+/** Tells the people in an organization whose role covers this kind of work. */
+export async function notify(tx: Tx, n: Notice): Promise<void> {
+  const people = await tx.rows(`SELECT u.id, u.email, u.notify_email, m.role, o.kind FROM core.memberships m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id WHERE m.org_id = $1 AND ($2::uuid IS NULL OR u.id = $2)`, [n.orgId, n.userId ?? null])
+  for (const p of people) {
+    if (n.action && !ORG_ROLES[p.kind as OrgKind][p.role]?.can.includes(n.action)) continue
+    await tx.rows(`INSERT INTO core.notifications (user_id, org_id, title, opportunity_id, place) VALUES ($1, $2, $3, $4, $5)`, [p.id, n.orgId, n.title, n.opportunityId ?? null, n.place ?? ''])
+    if (n.email && p.notify_email) await queueEmail(tx, { to: p.email, orgId: n.orgId, template: 'update', values: { title: n.title } })
+  }
+}
+
+/** Address of the web app, used in links that leave the platform. */
+export const appUrl = (path = ''): string => `${(process.env.APP_URL ?? 'http://localhost:3000').replace(/\/$/, '')}${path}`
+
+/** Fills a template the platform can edit, and queues it. Delivery happens after the transaction, with retries. */
+export async function queueEmail(tx: Tx, m: { to: string; orgId?: string | null; template: string; values: Record<string, string> }): Promise<void> {
+  const t = await must(tx.row(`SELECT t.subject, t.body, o.name AS platform FROM core.message_templates t, core.organizations o WHERE t.key = $1 AND o.kind = 'platform'`, [m.template]), 'Message template')
+  const values: Record<string, string> = { platform: t.platform, app: appUrl(), ...m.values }
+  const fill = (s: string) => s.replace(/\{(\w+)\}/g, (all, k) => values[k] ?? all)
+  await tx.rows(`INSERT INTO core.outbox (channel, recipient, org_id, subject, body) VALUES ('email', $1, $2, $3, $4)`, [m.to, m.orgId ?? null, fill(t.subject).replace(/[\r\n]+/g, ' '), fill(t.body)])
+}
+async function queueWebhooks(tx: Tx, orgId: string, event: Record<string, unknown>): Promise<void> {
+  await tx.rows(`INSERT INTO core.outbox (channel, recipient, webhook_id, org_id, subject, body) SELECT 'webhook', url, id, org_id, $2, $3 FROM core.webhooks WHERE org_id = $1 AND active`, [orgId, event.type, toJson({ ...event, at: new Date().toISOString() })])
 }
 
 export const toJson = (v: unknown): string => JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? x.toString() : x))
@@ -75,5 +114,5 @@ export async function openTask(tx: Tx, t: { key: string; kind: string; title: st
 }
 export async function closeTask(tx: Tx, key: string): Promise<void> {
   // Also closes the platform's reminder that this task was overdue.
-  await tx.rows(`UPDATE core.tasks SET status = 'done' WHERE dedupe_key = $1 OR dedupe_key IN (SELECT 'late:' || id FROM core.tasks WHERE dedupe_key = $1)`, [key])
+  await tx.rows(`UPDATE core.tasks SET status = 'done', done_at = now() WHERE dedupe_key = $1 OR dedupe_key IN (SELECT 'late:' || id FROM core.tasks WHERE dedupe_key = $1)`, [key])
 }

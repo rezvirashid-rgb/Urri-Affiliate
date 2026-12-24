@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto'
 import type { Row, Tx } from '@app/db'
-import { addDays, addMonths, invoiceTotals, supplierDue, type Trigger, type Workflow } from '@app/domain'
+import { addDays, addMonths, formatMoney, invoiceTotals, type Line, priceLines, type Trigger, type Workflow } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { termsOf } from '../catalogue/catalogue.service.ts'
+import { portalLink } from '../customers/links.ts'
 import { hashToken } from '../identity/identity.service.ts'
 import { entityFor } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
-import { type Actor, Clock, closeTask, Db, must, NotFound, openTask, recordEvent, requireActive, RuleError } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, must, NotFound, openTask, queueEmail, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
 
 const PAYMENT_DAYS = 7
 
@@ -16,16 +17,18 @@ export class OrdersService {
 
   /** Confirms the sale: closes the deal as won, freezes the partners' entitlement and issues the first invoice. */
   async win(actor: Actor, dealId: string, input: { quantity: number; taxBps: number }): Promise<{ orderId: string; customerToken: string }> {
-    return this.db.system(async (tx) => {
-      const deal = await this.deal(tx, dealId)
-      if (deal.stage_type === 'won' || deal.stage_type === 'lost') throw new RuleError('This deal is already closed')
-      const lead = await must(tx.row(`SELECT policy_id, agreement_version, country FROM core.leads WHERE id = $1`, [deal.lead_id]), 'Lead')
-      const entitlement = await must(tx.row(`INSERT INTO core.entitlements (opportunity_id, policy_id, agreement_version) VALUES ($1, $2, $3) RETURNING id`, [dealId, lead.policy_id, lead.agreement_version]), 'Entitlement')
-      await tx.rows(`INSERT INTO core.entitlement_shares (entitlement_id, partner_org_id, role, share_bps) SELECT $1, partner_org_id, role, share_bps FROM core.opportunity_shares WHERE opportunity_id = $2`, [entitlement.id, dealId])
-      const won = (deal.workflow as Workflow).find((s) => s.type === 'won')!
-      await this.pipeline.setStage(tx, actor, deal, won, { quantity: String(input.quantity) })
-      return this.createOrder(tx, actor, deal, lead.country, { ...input, productId: deal.product_id, kind: 'first_sale' })
-    })
+    return this.db.system(async (tx) => this.close(tx, actor, await this.deal(tx, dealId), input))
+  }
+
+  /** The same, inside another transaction. An accepted quote sets the lines, the discount and the tax. */
+  async close(tx: Tx, actor: Actor | 'customer', deal: Row, input: { quantity: number; taxBps: number; quote?: Row }): Promise<{ orderId: string; customerToken: string }> {
+    if (deal.stage_type === 'won' || deal.stage_type === 'lost') throw new RuleError('This deal is already closed')
+    const lead = await must(tx.row(`SELECT policy_id, agreement_version, country FROM core.leads WHERE id = $1`, [deal.lead_id]), 'Lead')
+    const entitlement = await must(tx.row(`INSERT INTO core.entitlements (opportunity_id, policy_id, agreement_version) VALUES ($1, $2, $3) RETURNING id`, [deal.id, lead.policy_id, lead.agreement_version]), 'Entitlement')
+    await tx.rows(`INSERT INTO core.entitlement_shares (entitlement_id, partner_org_id, role, share_bps) SELECT $1, partner_org_id, role, share_bps FROM core.opportunity_shares WHERE opportunity_id = $2`, [entitlement.id, deal.id])
+    await this.pipeline.setStage(tx, actor, deal, (deal.workflow as Workflow).find((s) => s.type === 'won')!, { quantity: String(input.quantity) })
+    if (!input.quote) await tx.rows(`UPDATE core.quotes SET status = 'replaced' WHERE opportunity_id = $1 AND status IN ('waiting_approval', 'approved', 'sent', 'viewed')`, [deal.id])
+    return this.createOrder(tx, actor, deal, lead.country, { ...input, productId: deal.product_id, kind: 'first_sale' })
   }
 
   /** A later order from the same customer, paid under the partner's original entitlement. */
@@ -43,15 +46,20 @@ export class OrdersService {
     return must(tx.row(`SELECT * FROM core.opportunities WHERE id = $1 FOR UPDATE`, [dealId]), 'Deal')
   }
 
-  private async createOrder(tx: Tx, actor: Actor, deal: Row, country: string, input: { productId: string; quantity: number; taxBps: number; kind: string }): Promise<{ orderId: string; customerToken: string }> {
+  private async createOrder(tx: Tx, actor: Actor | 'customer', deal: Row, country: string, input: { productId: string; quantity: number; taxBps: number; kind: string; quote?: Row }): Promise<{ orderId: string; customerToken: string }> {
     const p = await must(tx.row(
-      `SELECT p.currency, p.billing, pr.id AS price_id, s.offer_id FROM core.products p JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id WHERE p.id = $1 AND p.status <> 'draft'`, [input.productId]), 'Product')
+      `SELECT p.currency, p.billing, p.onboarding, pr.id AS price_id, s.offer_id FROM core.products p JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id WHERE p.id = $1 AND p.status <> 'draft'`, [input.productId]), 'Product')
     const entity = await entityFor(tx, country, p.currency)
     const customerToken = randomBytes(32).toString('base64url')
     const order = await must(tx.row(
-      `INSERT INTO core.orders (opportunity_id, entity_id, customer_id, product_id, offer_id, price_version_id, kind, billing, currency, quantity, tax_bps, starts_at, customer_token_hash)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
-      [deal.id, entity.id, deal.customer_id, input.productId, p.offer_id, p.price_id, input.kind, p.billing, p.currency, input.quantity, input.taxBps, this.clock.now(), hashToken(customerToken)]), 'Order')
+      `INSERT INTO core.orders (opportunity_id, entity_id, customer_id, product_id, offer_id, price_version_id, kind, billing, currency, quantity, tax_bps, starts_at, customer_token_hash, quote_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+      [deal.id, entity.id, deal.customer_id, input.productId, p.offer_id, input.quote?.price_version_id ?? p.price_id, input.kind, p.billing, p.currency, input.quantity, input.taxBps, this.clock.now(), hashToken(customerToken), input.quote?.id ?? null]), 'Order')
+    // "Customer: Send your staff list" is the customer's step. Every other step is the company's.
+    for (const [i, step] of (p.onboarding as string[]).entries()) {
+      const mine = /^customer:\s*(.+)$/i.exec(step)
+      await tx.rows(`INSERT INTO core.onboarding_steps (order_id, position, title, owner) VALUES ($1, $2, $3, $4)`, [order.id, i, mine?.[1] ?? step, mine ? 'customer' : 'supplier'])
+    }
     await recordEvent(tx, actor, { type: 'order.created', subject: ['order', order.id], opportunityId: deal.id, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, visibleTo: ['partner', 'supplier'], summary: `Order ${order.ref} created`, details: { kind: input.kind, quantity: input.quantity } })
     await this.issueInvoice(tx, order, this.clock.now())
     return { orderId: order.id, customerToken }
@@ -61,16 +69,32 @@ export class OrdersService {
   async issueInvoice(tx: Tx, order: Row, periodStart: Date): Promise<void> {
     const period = order.periods_billed + 1
     const trigger: Trigger = period === 1 ? order.kind : order.billing === 'annual' ? 'renewal' : 'recurring'
-    const price = (await must(tx.row(`SELECT price_minor FROM core.price_versions WHERE id = $1`, [order.price_version_id]), 'Price')).price_minor as bigint
     const offer = await must(tx.row(`SELECT * FROM core.supplier_offers WHERE id = $1`, [order.offer_id]), 'Offer')
-    const base = price * BigInt(order.quantity)
-    const { taxMinor, totalMinor } = invoiceTotals(base, order.tax_bps)
+    const { lines, discountBps } = await this.linesOf(tx, order, offer)
+    const first = period === 1
+    const { discountMinor, baseMinor, supplierMinor } = priceLines({ lines, discountBps, terms: termsOf(offer), first })
+    const { taxMinor, totalMinor } = invoiceTotals(baseMinor, order.tax_bps)
+    // The copy on the invoice is for the customer, so it never carries what the company receives.
+    const shown = lines.filter((l) => first || l.recurring).map((l) => ({ name: l.name, quantity: l.quantity, unitPriceMinor: l.unitPriceMinor }))
     const invoice = await must(tx.row(
-      `INSERT INTO core.invoices (order_id, period_no, trigger, offer_id, currency, base_minor, tax_minor, total_minor, supplier_minor, due_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, ref`,
-      [order.id, period, trigger, offer.id, order.currency, base, taxMinor, totalMinor, supplierDue(termsOf(offer), base, order.quantity), addDays(periodStart, PAYMENT_DAYS), periodStart]), 'Invoice')
+      `INSERT INTO core.invoices (order_id, period_no, trigger, offer_id, currency, base_minor, tax_minor, total_minor, supplier_minor, due_at, created_at, lines, discount_minor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id, ref`,
+      [order.id, period, trigger, offer.id, order.currency, baseMinor, taxMinor, totalMinor, supplierMinor, addDays(periodStart, PAYMENT_DAYS), periodStart, toJson(shown), discountMinor]), 'Invoice')
     order.periods_billed = period
     await tx.rows(`UPDATE core.orders SET periods_billed = $2 WHERE id = $1`, [order.id, period])
     await recordEvent(tx, 'system', { type: 'invoice.issued', subject: ['invoice', invoice.id], opportunityId: order.opportunity_id, visibleTo: ['partner'], summary: `Invoice ${invoice.ref} issued` })
+    const to = await must(tx.row(`SELECT l.contact_email, l.contact_name, d.partner_org_id FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id WHERE d.id = $1`, [order.opportunity_id]), 'Deal')
+    await queueEmail(tx, { to: to.contact_email, template: 'invoice', values: { name: to.contact_name, invoice: invoice.ref, amount: formatMoney(totalMinor, order.currency), link: await portalLink(tx, order.customer_id, to.partner_org_id, this.clock.now()) } })
+  }
+
+  private async linesOf(tx: Tx, order: Row, offer: Row): Promise<{ lines: Line[]; discountBps: number }> {
+    const net = offer.pricing_model === 'net' ? offer.net_price_minor as bigint : null
+    if (order.quote_id) {
+      const q = await must(tx.row(`SELECT lines, discount_bps FROM core.quotes WHERE id = $1`, [order.quote_id]), 'Quote')
+      // The product line follows the company that supplies it today. Options keep the net price that was quoted.
+      return { discountBps: q.discount_bps, lines: q.lines.map((l: Row) => ({ name: l.name, quantity: l.quantity, unitPriceMinor: BigInt(l.unitPriceMinor), unitNetMinor: net === null ? null : l.optionId || l.custom ? BigInt(l.unitNetMinor ?? 0) : net, recurring: l.recurring })) }
+    }
+    const p = await must(tx.row(`SELECT v.price_minor, p.name FROM core.price_versions v JOIN core.products p ON p.id = v.product_id WHERE v.id = $1`, [order.price_version_id]), 'Price')
+    return { discountBps: 0, lines: [{ name: p.name, quantity: order.quantity, unitPriceMinor: p.price_minor, unitNetMinor: net, recurring: order.billing !== 'one_time' }] }
   }
 
   /** Issues every invoice that has fallen due since the last run. */
@@ -123,5 +147,13 @@ export class OrdersService {
       await recordEvent(tx, actor, { type: 'order.link_replaced', subject: ['order', orderId], opportunityId: o.opportunity_id, summary: `New customer link for ${o.ref}` })
     })
     return { customerToken }
+  }
+
+  async finishStep(actor: Actor | 'customer', stepId: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      const s = await must(tx.row(`UPDATE core.onboarding_steps SET done_at = $2 WHERE id = $1 AND done_at IS NULL RETURNING order_id, title`, [stepId, this.clock.now()]), 'Open step')
+      const o = await must(tx.row(`SELECT opportunity_id, ref FROM core.orders WHERE id = $1`, [s.order_id]), 'Order')
+      await recordEvent(tx, actor, { type: 'order.step_done', subject: ['order', s.order_id], opportunityId: o.opportunity_id, visibleTo: ['partner', 'supplier'], summary: `Onboarding step finished on ${o.ref}`, details: { title: s.title } })
+    })
   }
 }

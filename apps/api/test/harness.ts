@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { databaseUrls, type Database, migrate, recreate } from '@app/db'
 import type { INestApplication } from '@nestjs/common'
 import { createApp } from '../src/app.ts'
-import { PayoutsService } from '../src/billing/payouts.service.ts'
 import { TestProvider } from '../src/billing/providers.ts'
 import { loadReference } from '../src/reference.ts'
 import { Clock, Db } from '../src/shared/core.ts'
+import { SweepService } from '../src/sweep.service.ts'
 
 export const HIDDEN = { orgName: 'Orbit Systems Ltd.', website: 'https://orbitsys.io', brandWords: ['OrbitERP'] }
 const PASSWORD = 'test-password-1'
@@ -25,6 +25,7 @@ export class Harness {
     const { admin, app } = databaseUrls(database)
     process.env.DATABASE_URL = app
     process.env.SWEEP = 'off'
+    process.env.RATE_LIMITS = 'off'
     await recreate(admin)
     await migrate(admin, app)
     this.app = await createApp()
@@ -35,11 +36,13 @@ export class Harness {
     this.provider = this.app.get(TestProvider)
     await loadReference(this.db, { name: 'Desk Admin', email: 'admin@platform.test', password: PASSWORD }, 'Platform')
     this.admin = await this.login('admin@platform.test')
+    // Most tests pay without first setting up bank accounts. The payout tests turn this back on.
+    await this.admin.ok('PUT', '/desk/settings', { key: 'payout_needs_account', value: 0 })
     return this
   }
   stop() { return this.app.close() }
   advance(days: number) { this.now = new Date(this.now.getTime() + days * 86_400_000) }
-  sweep() { return this.app.get(PayoutsService).sweep() }
+  sweep() { return this.app.get(SweepService).run() }
 
   async call(method: string, path: string, body?: unknown, token?: string, headers: Record<string, string> = {}): Promise<Reply> {
     const res = await fetch(this.url + path, { method, headers: { ...(body !== undefined && { 'content-type': 'application/json' }), ...(token && { authorization: `Bearer ${token}` }), ...headers }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) })

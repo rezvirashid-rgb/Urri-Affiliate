@@ -152,5 +152,7 @@ export class LeadsService {
     const lead = await must(tx.row(`SELECT submitted_at FROM core.leads WHERE id = $1 FOR UPDATE`, [leadId]), 'Lead')
     const until = protectionUntil({ submittedAt: lead.submitted_at, lastActivityAt: now, days: await setting(tx, 'lead_protection_days'), maxDays: await setting(tx, 'lead_protection_max_days') })
     await tx.rows(`UPDATE core.leads SET last_activity_at = $2, protected_until = greatest(protected_until, $3) WHERE id = $1`, [leadId, now, until])
+    const deal = await tx.row(`UPDATE core.opportunities SET last_activity_at = $2 WHERE lead_id = $1 RETURNING id`, [leadId, now])
+    if (deal) await tx.rows(`UPDATE core.tasks SET status = 'done', done_at = now() WHERE status = 'open' AND dedupe_key LIKE 'stale:' || $1 || ':%'`, [deal.id])
   }
 }

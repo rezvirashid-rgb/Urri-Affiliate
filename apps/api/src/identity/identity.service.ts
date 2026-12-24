@@ -1,7 +1,9 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { HttpException, Inject, Injectable, UnauthorizedException } from '@nestjs/common'
-import { type Actor, Clock, Db, must, recordEvent, RuleError } from '../shared/core.ts'
+import type { Tx } from '@app/db'
+import { ORG_ROLES } from '@app/domain'
+import { type Actor, appUrl, Clock, Db, must, NotFound, queueEmail, recordEvent, requireActive, RuleError } from '../shared/core.ts'
 
 const derive = promisify(scrypt) as (password: string, salt: Buffer, length: number) => Promise<Buffer>
 const SESSION_DAYS = 14
@@ -17,6 +19,9 @@ async function passwordMatches(password: string, stored: string): Promise<boolea
   const [salt, hash] = stored.split('.').map((s) => Buffer.from(s, 'base64'))
   return timingSafeEqual(await derive(password, salt!, 64), hash!)
 }
+const LINK_DAYS = { invite: 14, reset: 1 / 24, verify: 7 }
+type LinkKind = keyof typeof LINK_DAYS
+export interface Registration { kind: 'partner' | 'supplier'; orgName: string; country: string; website?: string; brandWords?: string[]; industries?: string[]; about?: string; partnerType?: string; name: string; email: string; password: string }
 const DUMMY = hashPassword(randomBytes(8).toString('hex'))
 
 @Injectable()
@@ -25,19 +30,152 @@ export class IdentityService {
   private attempts = new Map<string, { count: number; until: number }>()
   constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock) {}
 
-  async register(input: { kind: 'partner' | 'supplier'; orgName: string; country: string; website?: string; brandWords?: string[]; industries?: string[]; about?: string; name: string; email: string; password: string }): Promise<{ token: string }> {
+  async register(input: Registration): Promise<{ token: string }> {
+    const password = await hashPassword(input.password)
+    return this.db.system((tx) => this.createOrg(tx, input, password))
+  }
+
+  private async createOrg(tx: Tx, input: Omit<Registration, 'password'>, password: string, lead?: { orgId: string; overrideBps: number }): Promise<{ token: string }> {
+    if (await tx.row(`SELECT 1 FROM core.users WHERE email = $1`, [input.email])) throw new RuleError('An account with this email already exists')
+    const org = await must(tx.row(
+      `INSERT INTO core.organizations (kind, name, country, website, brand_words, industries, about, partner_type, lead_partner_id, override_bps) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+      [input.kind, input.orgName, input.country, input.website ?? null, input.brandWords ?? [], input.industries ?? [], input.about ?? '', input.kind === 'partner' ? (input.partnerType ?? null) : null, lead?.orgId ?? null, lead?.overrideBps ?? 0]), 'Organization')
+    const user = await must(tx.row(`INSERT INTO core.users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id`, [input.email, input.name, password]), 'User')
+    await tx.rows(`INSERT INTO core.memberships (user_id, org_id, role) VALUES ($1, $2, 'admin')`, [user.id, org.id])
+    await recordEvent(tx, { userId: user.id, userName: input.name, orgId: org.id, orgName: input.orgName, kind: input.kind, role: 'admin' },
+      { type: 'organization.registered', subject: ['organization', org.id], summary: `New ${input.kind} registered`, details: { name: input.orgName, leadPartner: lead?.orgId } })
+    await this.sendLink(tx, 'verify', { email: input.email, userId: user.id, orgId: org.id }, { name: input.name })
+    return { token: await this.startSession(tx, user.id, org.id) }
+  }
+
+  // Links sent by email -----------------------------------------------------------
+  private async sendLink(tx: Tx, kind: LinkKind, l: { email: string; userId?: string; orgId?: string; role?: string; overrideBps?: number; createdBy?: string }, values: Record<string, string>): Promise<string> {
+    const token = randomBytes(32).toString('base64url')
+    await tx.rows(`INSERT INTO core.access_links (token_hash, kind, user_id, org_id, email, role, override_bps, created_by, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9))`,
+      [hashToken(token), kind, l.userId ?? null, l.orgId ?? null, l.email, l.role ?? null, l.overrideBps ?? null, l.createdBy ?? null, LINK_DAYS[kind] * 86_400])
+    const link = appUrl(`/${{ invite: 'join', reset: 'reset', verify: 'verify' }[kind]}/${token}`)
+    await queueEmail(tx, { to: l.email, orgId: l.orgId, template: kind, values: { ...values, link } })
+    return link
+  }
+  private async useLink(tx: Tx, kind: LinkKind, token: string) {
+    const link = await tx.row(`UPDATE core.access_links SET used_at = now() WHERE token_hash = $1 AND kind = $2 AND used_at IS NULL AND expires_at > now() RETURNING *`, [hashToken(token), kind])
+    if (!link) throw new RuleError('This link has expired or was already used. Ask for a new one.')
+    return link
+  }
+
+  /** Answers the same whether or not the address has an account. */
+  async forgotPassword(email: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      const user = await tx.row(`SELECT id, name FROM core.users WHERE email = $1`, [email])
+      if (user) await this.sendLink(tx, 'reset', { email, userId: user.id }, { name: user.name })
+    })
+  }
+  async resetPassword(token: string, password: string): Promise<void> {
+    const hash = await hashPassword(password)
+    await this.db.system(async (tx) => {
+      const link = await this.useLink(tx, 'reset', token)
+      await tx.rows(`UPDATE core.users SET password_hash = $2 WHERE id = $1`, [link.user_id, hash])
+      await tx.rows(`DELETE FROM core.sessions WHERE user_id = $1`, [link.user_id])
+    })
+  }
+  async verifyEmail(token: string): Promise<void> {
+    await this.db.system(async (tx) => { const link = await this.useLink(tx, 'verify', token); await tx.rows(`UPDATE core.users SET email_verified_at = now() WHERE id = $1`, [link.user_id]) })
+  }
+  async resendVerification(me: Actor): Promise<void> {
+    await this.db.system(async (tx) => {
+      const u = await must(tx.row(`SELECT email, name, email_verified_at FROM core.users WHERE id = $1`, [me.userId]), 'User')
+      if (u.email_verified_at) throw new RuleError('Your email is already confirmed')
+      await this.sendLink(tx, 'verify', { email: u.email, userId: me.userId, orgId: me.orgId }, { name: u.name })
+    })
+  }
+
+  async changePassword(me: Actor, current: string, next: string, sessionToken: string): Promise<void> {
+    const user = await must(this.db.system((tx) => tx.row(`SELECT password_hash FROM core.users WHERE id = $1`, [me.userId])), 'User')
+    if (!(await passwordMatches(current, user.password_hash))) throw new RuleError('Your current password is incorrect')
+    const hash = await hashPassword(next)
+    await this.db.system(async (tx) => {
+      await tx.rows(`UPDATE core.users SET password_hash = $2 WHERE id = $1`, [me.userId, hash])
+      await tx.rows(`DELETE FROM core.sessions WHERE user_id = $1 AND token_hash <> $2`, [me.userId, hashToken(sessionToken)])
+    })
+  }
+
+  // Team ----------------------------------------------------------------------------
+  /** Invites a colleague, or with `overrideBps` a new partner who will work under this one. */
+  async invite(me: Actor, input: { email: string; role: string; overrideBps?: number }): Promise<{ link: string }> {
+    return this.db.system(async (tx) => {
+      await requireActive(tx, me)
+      if (await tx.row(`SELECT 1 FROM core.users u JOIN core.memberships m ON m.user_id = u.id WHERE u.email = $1`, [input.email])) throw new RuleError('This person already has an account')
+      const sub = input.overrideBps !== undefined
+      if (sub) {
+        const org = await must(tx.row(`SELECT kind, lead_partner_id FROM core.organizations WHERE id = $1`, [me.orgId]), 'Organization')
+        if (org.kind !== 'partner' || org.lead_partner_id) throw new RuleError('Only a partner who joined directly can bring in other partners')
+      } else {
+        if (!ORG_ROLES[me.kind][input.role]) throw new RuleError('Unknown role')
+        const plan = await planOf(tx, me.orgId)
+        const { n } = await must(tx.row(`SELECT (SELECT count(*) FROM core.memberships WHERE org_id = $1)::int + (SELECT count(*) FROM core.access_links WHERE org_id = $1 AND kind = 'invite' AND override_bps IS NULL AND used_at IS NULL AND expires_at > now())::int AS n`, [me.orgId]), 'Team')
+        if (plan?.max_team && n >= plan.max_team) throw new RuleError(`Your ${plan.name} plan allows ${plan.max_team} people. Ask the platform to change your plan.`)
+      }
+      await tx.rows(`UPDATE core.access_links SET expires_at = now() WHERE org_id = $1 AND email = $2 AND kind = 'invite' AND used_at IS NULL`, [me.orgId, input.email])
+      const link = await this.sendLink(tx, 'invite', { email: input.email, orgId: me.orgId, role: sub ? 'admin' : input.role, overrideBps: input.overrideBps, createdBy: me.userId }, { inviter: me.userName, organization: me.orgName })
+      await recordEvent(tx, me, { type: 'team.invited', subject: ['organization', me.orgId], summary: sub ? 'Partner invited' : 'Team member invited', details: { email: input.email, role: input.role, overrideBps: input.overrideBps } })
+      return { link }
+    })
+  }
+  async cancelInvite(me: Actor, id: string): Promise<void> {
+    await must(this.db.system((tx) => tx.row(`UPDATE core.access_links SET used_at = now() WHERE id = $1 AND org_id = $2 AND kind = 'invite' AND used_at IS NULL RETURNING id`, [id, me.orgId])), 'Invitation')
+  }
+  /** What someone sees before accepting an invitation. */
+  async readInvite(token: string) {
+    return must(this.db.system((tx) => tx.row(`SELECT l.email, l.role, l.override_bps IS NOT NULL AS new_partner, o.name AS organization, o.kind FROM core.access_links l JOIN core.organizations o ON o.id = l.org_id WHERE l.token_hash = $1 AND l.kind = 'invite' AND l.used_at IS NULL AND l.expires_at > now()`, [hashToken(token)])), 'Invitation')
+  }
+  async acceptInvite(token: string, input: { name: string; password: string; orgName?: string; country?: string }): Promise<{ token: string }> {
     const password = await hashPassword(input.password)
     return this.db.system(async (tx) => {
-      if (await tx.row(`SELECT 1 FROM core.users WHERE email = $1`, [input.email])) throw new RuleError('An account with this email already exists')
-      const org = await must(tx.row(
-        `INSERT INTO core.organizations (kind, name, country, website, brand_words, industries, about) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-        [input.kind, input.orgName, input.country, input.website ?? null, input.brandWords ?? [], input.industries ?? [], input.about ?? '']), 'Organization')
-      const user = await must(tx.row(`INSERT INTO core.users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id`, [input.email, input.name, password]), 'User')
-      await tx.rows(`INSERT INTO core.memberships (user_id, org_id, role) VALUES ($1, $2, 'admin')`, [user.id, org.id])
-      await recordEvent(tx, { userId: user.id, userName: input.name, orgId: org.id, orgName: input.orgName, kind: input.kind, role: 'admin' },
-        { type: 'organization.registered', subject: ['organization', org.id], summary: `New ${input.kind} registered`, details: { name: input.orgName } })
-      return { token: await this.startSession(tx, user.id, org.id) }
+      const link = await this.useLink(tx, 'invite', token)
+      if (link.override_bps !== null) {
+        if (!input.orgName || !input.country) throw new RuleError('Enter your business name and country')
+        return this.createOrg(tx, { kind: 'partner', orgName: input.orgName, country: input.country, name: input.name, email: link.email }, password, { orgId: link.org_id, overrideBps: link.override_bps })
+      }
+      // Someone removed from an earlier team keeps their address and may join again.
+      const user = await must(tx.row(`INSERT INTO core.users (email, name, password_hash) VALUES ($1, $2, $3) ON CONFLICT (email) DO UPDATE SET name = $2, password_hash = $3 WHERE NOT EXISTS (SELECT 1 FROM core.memberships m WHERE m.user_id = core.users.id) RETURNING id`, [link.email, input.name, password]), 'Invitation')
+      await tx.rows(`INSERT INTO core.memberships (user_id, org_id, role) VALUES ($1, $2, $3)`, [user.id, link.org_id, link.role])
+      const org = await must(tx.row(`SELECT name, kind FROM core.organizations WHERE id = $1`, [link.org_id]), 'Organization')
+      await recordEvent(tx, { userId: user.id, userName: input.name, orgId: link.org_id, orgName: org.name, kind: org.kind, role: link.role }, { type: 'team.joined', subject: ['organization', link.org_id], summary: 'Team member joined', details: { role: link.role } })
+      return { token: await this.startSession(tx, user.id, link.org_id) }
     })
+  }
+  async setRole(me: Actor, userId: string, role: string | null): Promise<void> {
+    if (role && !ORG_ROLES[me.kind][role]) throw new RuleError('Unknown role')
+    await this.db.system(async (tx) => {
+      const team = await tx.rows(`SELECT user_id, role FROM core.memberships WHERE org_id = $1 FOR UPDATE`, [me.orgId])
+      const person = team.find((m) => m.user_id === userId)
+      if (!person) throw new NotFound('Team member')
+      if (person.role === 'admin' && role !== 'admin' && team.filter((m) => m.role === 'admin').length === 1) throw new RuleError('Your team needs at least one admin')
+      if (role) {
+        await tx.rows(`UPDATE core.memberships SET role = $3 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, role])
+        await tx.rows(`UPDATE core.api_keys SET role = $3 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, role])
+      } else {
+        await tx.rows(`DELETE FROM core.sessions WHERE user_id = $1`, [userId])
+        await tx.rows(`UPDATE core.api_keys SET revoked_at = now() WHERE org_id = $1 AND user_id = $2 AND revoked_at IS NULL`, [me.orgId, userId])
+        await tx.rows(`DELETE FROM core.memberships WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId])
+      }
+      await recordEvent(tx, me, { type: role ? 'team.role_changed' : 'team.removed', subject: ['user', userId], summary: role ? 'Team role changed' : 'Team member removed', details: { from: person.role, to: role } })
+    })
+  }
+
+  // API keys ----------------------------------------------------------------------
+  async createKey(me: Actor, name: string): Promise<{ key: string }> {
+    const key = `key_${randomBytes(32).toString('base64url')}`
+    await this.db.system(async (tx) => {
+      await requireActive(tx, me)
+      if (!(await planOf(tx, me.orgId))?.api_access) throw new RuleError('API access is not part of your plan')
+      await tx.rows(`INSERT INTO core.api_keys (key_hash, org_id, user_id, name, hint, role) VALUES ($1, $2, $3, $4, $5, $6)`, [hashToken(key), me.orgId, me.userId, name, `…${key.slice(-4)}`, me.role])
+      await recordEvent(tx, me, { type: 'api_key.created', subject: ['organization', me.orgId], summary: 'API key created', details: { name } })
+    })
+    return { key }
+  }
+  async revokeKey(me: Actor, id: string): Promise<void> {
+    await must(this.db.system((tx) => tx.row(`UPDATE core.api_keys SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL RETURNING id`, [id, me.orgId])), 'API key')
   }
 
   async login(email: string, password: string): Promise<{ token: string }> {
@@ -62,6 +200,13 @@ export class IdentityService {
   }
 
   async actorFor(token: string): Promise<Actor | undefined> {
+    if (token.startsWith('key_')) {
+      const k = await this.db.system((tx) => tx.row(
+        `UPDATE core.api_keys k SET last_used_at = now() FROM core.users u, core.organizations o WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND u.id = k.user_id AND o.id = k.org_id
+           AND (SELECT p.api_access FROM core.plans p WHERE p.id = coalesce(o.plan_id, (SELECT d.id FROM core.plans d WHERE d.kind = o.kind AND d.is_default)))
+         RETURNING u.id, u.name, o.id AS org_id, o.name AS org_name, o.kind, k.role`, [hashToken(token)]))
+      return k && { userId: k.id, userName: k.name, orgId: k.org_id, orgName: k.org_name, kind: k.kind, role: k.role }
+    }
     const r = await this.db.system((tx) => tx.row(
       `SELECT u.id, u.name, o.id AS org_id, o.name AS org_name, o.kind, m.role
        FROM core.sessions s JOIN core.users u ON u.id = s.user_id JOIN core.organizations o ON o.id = s.org_id
@@ -70,7 +215,7 @@ export class IdentityService {
     return r && { userId: r.id, userName: r.name, orgId: r.org_id, orgName: r.org_name, kind: r.kind, role: r.role }
   }
 
-  private async startSession(tx: Parameters<Parameters<Db['system']>[0]>[0], userId: string, orgId: string): Promise<string> {
+  private async startSession(tx: Tx, userId: string, orgId: string): Promise<string> {
     const token = randomBytes(32).toString('base64url')
     await tx.rows(`INSERT INTO core.sessions (token_hash, user_id, org_id, expires_at) VALUES ($1, $2, $3, now() + make_interval(days => $4))`, [hashToken(token), userId, orgId, SESSION_DAYS])
     return token
@@ -83,7 +228,12 @@ export class IdentityService {
       if (org.kind === 'platform') throw new RuleError('The platform organization cannot be changed')
       if (status === 'suspended' && !reason) throw new RuleError('Give a reason for the suspension')
       await tx.rows(`UPDATE core.organizations SET status = $2 WHERE id = $1`, [orgId, status])
+      const admins = await tx.rows(`SELECT u.id, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 AND m.role = 'admin'`, [orgId])
+      for (const a of admins) await queueEmail(tx, { to: a.email, orgId, template: 'update', values: { title: status === 'active' ? 'Your account is approved' : 'Your account is suspended. Please contact us.' } })
       await recordEvent(tx, actor, { type: 'organization.status_changed', subject: ['organization', orgId], summary: `Organization ${status === 'active' ? 'approved' : 'suspended'}`, details: { from: org.status, to: status, reason } })
     })
   }
 }
+
+/** The plan an organization is on: its own, or the default for its kind. */
+export const planOf = (tx: Tx, orgId: string) => tx.row(`SELECT p.* FROM core.organizations o JOIN core.plans p ON p.id = coalesce(o.plan_id, (SELECT d.id FROM core.plans d WHERE d.kind = o.kind AND d.is_default)) WHERE o.id = $1`, [orgId])

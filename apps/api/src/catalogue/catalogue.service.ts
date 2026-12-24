@@ -1,9 +1,11 @@
 import type { Row, Tx } from '@app/db'
-import { checkMargin, type CommissionPolicy, type SupplyTerms, screenText, supplierIdentifiers, WORKFLOW_TEMPLATES } from '@app/domain'
+import { checkMargin, type CommissionPolicy, type SupplyTerms, screenText, supplierIdentifiers } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import type { z } from 'zod'
-import { type Actor, Clock, Db, must, recordEvent, requireActive, RuleError, setting, toJson } from '../shared/core.ts'
+import { planOf } from '../identity/identity.service.ts'
+import { type Actor, Clock, Db, must, notify, recordEvent, requireActive, RuleError, setting, toJson } from '../shared/core.ts'
 import { buildPolicy, money, type PolicyInput, readPolicy } from './policy.ts'
+import { workflowNamed } from './workflows.ts'
 
 export const termsOf = (offer: Row): SupplyTerms =>
   offer.pricing_model === 'net' ? { model: 'net', netPriceMinor: offer.net_price_minor } : { model: 'share', totalCommissionBps: offer.total_commission_bps }
@@ -32,17 +34,20 @@ export class CatalogueService {
   constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock) {}
 
   // Supplier side ---------------------------------------------------------------
-  async submitOffer(actor: Actor, input: { title: string; description: string; categoryId: string; billing: string; currency: string; pricingModel: 'net' | 'share'; netPrice?: string; listPrice?: string; totalCommissionBps?: number; whiteLabelAllowed: boolean; deliveryTerms?: string }): Promise<{ id: string }> {
+  async submitOffer(actor: Actor, input: { title: string; description: string; categoryId: string; billing: string; currency: string; pricingModel: 'net' | 'share'; netPrice?: string; listPrice?: string; totalCommissionBps?: number; whiteLabelAllowed: boolean; deliveryTerms?: string; details?: Record<string, unknown> }): Promise<{ id: string }> {
     return this.db.system(async (tx) => {
       await requireActive(tx, actor)
-      await must(tx.row(`SELECT 1 FROM core.categories WHERE id = $1`, [input.categoryId]), 'Category')
+      await must(tx.row(`SELECT 1 FROM core.categories WHERE id = $1 AND active`, [input.categoryId]), 'Category')
+      const plan = await planOf(tx, actor.orgId)
+      const { n } = await must(tx.row(`SELECT count(*)::int AS n FROM core.supplier_offers WHERE supplier_org_id = $1 AND status IN ('submitted', 'approved')`, [actor.orgId]), 'Offers')
+      if (plan?.max_products && n >= plan.max_products) throw new RuleError(`Your ${plan.name} plan allows ${plan.max_products} products. Ask the platform to change your plan.`)
       const net = input.pricingModel === 'net'
       if (net ? !input.netPrice : !input.listPrice || !input.totalCommissionBps) throw new RuleError(net ? 'Enter your net price' : 'Enter the selling price and total commission')
       const offer = await must(tx.row(
-        `INSERT INTO core.supplier_offers (supplier_org_id, title, description, category_id, billing, currency, pricing_model, net_price_minor, list_price_minor, total_commission_bps, white_label_allowed, delivery_terms)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+        `INSERT INTO core.supplier_offers (supplier_org_id, title, description, category_id, billing, currency, pricing_model, net_price_minor, list_price_minor, total_commission_bps, white_label_allowed, delivery_terms, details)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
         [actor.orgId, input.title, input.description, input.categoryId, input.billing, input.currency, input.pricingModel,
-          net ? money(input.netPrice!, input.currency) : null, net ? null : money(input.listPrice!, input.currency), net ? null : input.totalCommissionBps, input.whiteLabelAllowed, input.deliveryTerms ?? '']), 'Offer')
+          net ? money(input.netPrice!, input.currency) : null, net ? null : money(input.listPrice!, input.currency), net ? null : input.totalCommissionBps, input.whiteLabelAllowed, input.deliveryTerms ?? '', toJson(input.details ?? {})]), 'Offer')
       await recordEvent(tx, actor, { type: 'offer.submitted', subject: ['offer', offer.id], supplierOrgId: actor.orgId, visibleTo: ['supplier'], summary: 'Offer submitted for review' })
       return { id: offer.id }
     })
@@ -59,13 +64,12 @@ export class CatalogueService {
   }
 
   // Platform side ---------------------------------------------------------------
-  async createProduct(actor: Actor, input: { offerId: string; name: string; summary: string; description: string; brandMode: 'platform' | 'supplier'; salesControl: string; workflow: string; price?: string; commission: z.infer<typeof PolicyInput>; overrideReason?: string }): Promise<{ id: string }> {
+  async createProduct(actor: Actor, input: { offerId: string; name: string; summary: string; description: string; brandMode: 'platform' | 'supplier'; salesControl: string; workflow: string; productType?: string; price?: string; commission: z.infer<typeof PolicyInput>; overrideReason?: string }): Promise<{ id: string }> {
     return this.db.system(async (tx) => {
       const offer = await must(tx.row(
         `SELECT f.*, c.must_disclose_supplier, c.name AS category_name FROM core.supplier_offers f JOIN core.categories c ON c.id = f.category_id WHERE f.id = $1`, [input.offerId]), 'Offer')
       if (offer.status !== 'approved') throw new RuleError('Approve the offer first')
-      const template = WORKFLOW_TEMPLATES[input.workflow]
-      if (!template) throw new RuleError('Unknown workflow')
+      const template = await workflowNamed(tx, input.workflow)
       if (input.brandMode === 'platform' && offer.must_disclose_supplier) throw new RuleError(`${offer.category_name} must name the company, so it cannot be sold under the platform brand`)
       if (input.brandMode === 'platform' && !offer.white_label_allowed) throw new RuleError('The company has not allowed this product to be sold under another name')
 
@@ -75,9 +79,9 @@ export class CatalogueService {
       const slug = `${input.name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'product'}`
       const taken = await tx.row(`SELECT count(*)::int AS n FROM core.products WHERE slug = $1 OR slug LIKE $1 || '-%'`, [slug])
       const product = await must(tx.row(
-        `INSERT INTO core.products (slug, name, summary, description, category_id, brand_mode, sales_control, workflow_name, workflow, currency, billing)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
-        [taken!.n ? `${slug}-${taken!.n + 1}` : slug, input.name, input.summary, input.description, offer.category_id, input.brandMode, input.salesControl, template.name, JSON.stringify(template.stages), offer.currency, offer.billing]), 'Product')
+        `INSERT INTO core.products (slug, name, summary, description, category_id, brand_mode, sales_control, workflow_name, workflow, currency, billing, product_type)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+        [taken!.n ? `${slug}-${taken!.n + 1}` : slug, input.name, input.summary, input.description, offer.category_id, input.brandMode, input.salesControl, template.name, JSON.stringify(template.stages), offer.currency, offer.billing, input.productType ?? 'service']), 'Product')
       await tx.rows(`INSERT INTO core.product_sources (product_id, offer_id) VALUES ($1, $2)`, [product.id, offer.id])
       await tx.rows(`INSERT INTO core.price_versions (product_id, version, price_minor, guard_override_reason, created_by) VALUES ($1, 1, $2, $3, $4)`, [product.id, price, input.overrideReason ?? null, actor.userId])
       await tx.rows(`INSERT INTO core.commission_policies (product_id, version, components, created_by) VALUES ($1, 1, $2, $3)`, [product.id, toJson(policy.components), actor.userId])
@@ -143,6 +147,8 @@ export class CatalogueService {
       if (next.currency !== product.currency || next.billing !== product.billing) throw new RuleError('The new offer must use the same currency and billing period')
       if (product.brand_mode === 'supplier' && next.supplier_org_id !== old.supplier_org_id) throw new RuleError('This product is sold under the company’s name, so its company cannot be swapped')
       if (product.brand_mode === 'platform' && !next.white_label_allowed) throw new RuleError('The new company has not allowed white-label sales')
+      if (next.pricing_model !== old.pricing_model && (await tx.row(`SELECT 1 FROM core.product_options WHERE product_id = $1 AND active`, [productId]))) throw new RuleError('The new offer is priced in a different way. Retire the product options first, then add them again.')
+      if (next.pricing_model !== old.pricing_model && input.moveExisting && (await tx.row(`SELECT 1 FROM core.orders WHERE product_id = $1 AND status = 'active' AND quote_id IS NOT NULL`, [productId]))) throw new RuleError('Customers with an accepted quote cannot move to an offer that is priced in a different way')
       const price = next.pricing_model === 'share' ? (next.list_price_minor as bigint) : oldPrice
       await this.guard(tx, actor, price, next, policy, input.overrideReason)
 
@@ -196,24 +202,33 @@ export class CatalogueService {
   }
 
   // Partnerships ------------------------------------------------------------------
-  async apply(actor: Actor, productId: string, agreementVersion: number, pitch?: string): Promise<void> {
-    await this.db.system(async (tx) => {
+  async apply(actor: Actor, productId: string, agreementVersion: number, pitch?: string): Promise<{ status: 'applied' | 'approved' }> {
+    return this.db.system(async (tx) => {
       await requireActive(tx, actor)
-      const p = await must(tx.row(`SELECT name FROM core.products WHERE id = $1 AND status = 'published'`, [productId]), 'Product')
+      const p = await must(tx.row(
+        `SELECT p.name, p.recruitment, p.category_id, p.allow_competing, p.allow_sub_partners, ps.status AS mine, o.lead_partner_id FROM core.products p JOIN core.organizations o ON o.id = $2 LEFT JOIN core.partnerships ps ON ps.product_id = p.id AND ps.partner_org_id = $2
+         WHERE p.id = $1 AND p.status = 'published' AND (p.recruitment <> 'invite' OR ps.id IS NOT NULL)`, [productId, actor.orgId]), 'Product')
+      if (p.mine && p.mine !== 'rejected' && p.mine !== 'invited') throw new RuleError('You have already applied for this product')
+      if (p.lead_partner_id && !p.allow_sub_partners) throw new RuleError('This product is only open to partners who joined directly')
       const current = await must(tx.row(`SELECT max(version) AS v FROM core.agreements`), 'Agreement')
       if (current.v !== agreementVersion) throw new RuleError('The partner agreement has changed. Please read the new version.')
-      const added = await tx.row(
-        `INSERT INTO core.partnerships (partner_org_id, product_id, agreement_version, pitch) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (partner_org_id, product_id) DO UPDATE SET status = 'applied', agreement_version = $3, pitch = $4, applied_at = now() WHERE core.partnerships.status = 'rejected' RETURNING id`,
-        [actor.orgId, productId, agreementVersion, pitch ?? ''])
-      if (!added) throw new RuleError('You have already applied for this product')
-      await recordEvent(tx, actor, { type: 'partnership.applied', subject: ['partnership', added.id], partnerOrgId: actor.orgId, summary: `Applied to sell "${p.name}"`, details: { agreementVersion } })
+      // Selling a rival product is a question for the desk, never an automatic no.
+      const rivals = await tx.rows(`SELECT x.name FROM core.partnerships ps JOIN core.products x ON x.id = ps.product_id WHERE ps.partner_org_id = $1 AND ps.status = 'approved' AND x.category_id = $2 AND x.id <> $3 AND NOT (x.allow_competing AND $4)`, [actor.orgId, p.category_id, productId, p.allow_competing])
+      const flags = rivals.map((r) => `Already sells ${r.name}`)
+      const status = !flags.length && (p.recruitment === 'open' || p.mine === 'invited') ? 'approved' as const : 'applied' as const
+      const row = await must(tx.row(
+        `INSERT INTO core.partnerships (partner_org_id, product_id, agreement_version, pitch, status, flags) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (partner_org_id, product_id) DO UPDATE SET status = $5, agreement_version = $3, pitch = $4, flags = $6, supplier_opinion = 'pending', supplier_note = NULL, applied_at = now() RETURNING id`,
+        [actor.orgId, productId, agreementVersion, pitch ?? '', status, flags]), 'Application')
+      await recordEvent(tx, actor, { type: status === 'approved' ? 'partnership.approved' : 'partnership.applied', subject: ['partnership', row.id], partnerOrgId: actor.orgId, summary: `Applied to sell "${p.name}"`, details: { agreementVersion, automatic: status === 'approved', flags } })
+      return { status }
     })
   }
 
   async decidePartnership(actor: Actor, id: string, status: 'approved' | 'rejected' | 'suspended'): Promise<void> {
     await this.db.system(async (tx) => {
-      const p = await must(tx.row(`UPDATE core.partnerships SET status = $2 WHERE id = $1 RETURNING partner_org_id`, [id, status]), 'Application')
+      const p = await must(tx.row(`UPDATE core.partnerships ps SET status = $2 FROM core.products p WHERE ps.id = $1 AND p.id = ps.product_id RETURNING ps.partner_org_id, p.name`, [id, status]), 'Application')
+      await notify(tx, { orgId: p.partner_org_id, action: 'catalogue', title: { approved: `You can now sell ${p.name}`, rejected: `Your application for ${p.name} was not accepted`, suspended: `Selling ${p.name} is paused for you` }[status], place: 'products', email: true })
       await recordEvent(tx, actor, { type: `partnership.${status}`, subject: ['partnership', id], partnerOrgId: p.partner_org_id, summary: `Partner application ${status}` })
     })
   }

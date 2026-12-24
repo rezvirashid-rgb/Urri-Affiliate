@@ -11,6 +11,7 @@ import { IdentityService } from '../identity/identity.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
 import { type Actor, Db, must } from '../shared/core.ts'
+import { SweepService } from '../sweep.service.ts'
 import { amount, Audience, bps, country, Id, Input, Me, optionalText, Roles, text } from '../shared/http.ts'
 import { Activity, Message, Stage } from './partner.controller.ts'
 
@@ -31,7 +32,7 @@ const Settle = z.discriminatedUnion('status', [z.object({ status: z.literal('pai
 @Audience('platform') @Controller('desk')
 export class DeskController {
   constructor(@Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
-    @Inject(PipelineService) private pipeline: PipelineService, @Inject(OrdersService) private orders: OrdersService, @Inject(PaymentsService) private payments: PaymentsService, @Inject(PayoutsService) private payouts: PayoutsService) {}
+    @Inject(PipelineService) private pipeline: PipelineService, @Inject(OrdersService) private orders: OrdersService, @Inject(PaymentsService) private payments: PaymentsService, @Inject(PayoutsService) private payouts: PayoutsService, @Inject(SweepService) private sweeper: SweepService) {}
   private read<T>(work: (tx: Tx) => Promise<T>) { return this.db.system(work) }
 
   @Get('home') home() {
@@ -55,7 +56,7 @@ export class DeskController {
   // Approvals
   @Get('approvals') approvals() {
     return this.read(async (tx) => ({
-      organizations: await tx.rows(`SELECT o.id, o.ref, o.kind, o.name, o.country, o.website, o.industries, o.about, o.status, o.created_at, u.name AS contact, u.email FROM core.organizations o JOIN core.memberships m ON m.org_id = o.id JOIN core.users u ON u.id = m.user_id WHERE o.kind <> 'platform' ORDER BY o.status = 'pending' DESC, o.created_at DESC`),
+      organizations: await tx.rows(`SELECT o.id, o.ref, o.kind, o.name, o.country, o.website, o.industries, o.about, o.status, o.created_at, u.name AS contact, u.email FROM core.organizations o JOIN LATERAL (SELECT u.name, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = o.id ORDER BY m.role = 'admin' DESC, m.joined_at LIMIT 1) u ON true WHERE o.kind <> 'platform' ORDER BY o.status = 'pending' DESC, o.created_at DESC`),
       offers: await tx.rows(`SELECT f.*, o.name AS supplier_name, c.name AS category, c.must_disclose_supplier, EXISTS (SELECT 1 FROM core.current_sources s WHERE s.offer_id = f.id) AS in_use FROM core.supplier_offers f JOIN core.organizations o ON o.id = f.supplier_org_id JOIN core.categories c ON c.id = f.category_id ORDER BY f.status = 'submitted' DESC, f.created_at DESC`),
       partnerships: await tx.rows(`SELECT ps.id, ps.status, ps.pitch, ps.applied_at, ps.agreement_version, o.name AS partner_name, o.country, o.industries, p.name AS product_name FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id JOIN core.products p ON p.id = ps.product_id ORDER BY ps.status = 'applied' DESC, ps.applied_at DESC`),
     }))
@@ -109,7 +110,7 @@ export class DeskController {
       activities: await tx.rows(`SELECT a.id, a.kind, a.summary, a.next_step, a.occurred_at, u.name AS author, o.name AS org FROM core.activities a JOIN core.users u ON u.id = a.user_id JOIN core.organizations o ON o.id = a.org_id WHERE opportunity_id = $1 ORDER BY occurred_at DESC`, [id]),
       orders: await tx.rows(`SELECT o.id, o.ref, o.kind, o.billing, o.currency, o.quantity, o.tax_bps, o.status, o.delivered_at, o.periods_billed, o.cancel_reason, p.name AS product_name, e.name AS entity_name FROM core.orders o JOIN core.products p ON p.id = o.product_id JOIN core.legal_entities e ON e.id = o.entity_id WHERE opportunity_id = $1 ORDER BY o.created_at`, [id]),
       invoices: await tx.rows(`SELECT i.*, o.ref AS order_ref FROM core.invoices i JOIN core.orders o ON o.id = i.order_id WHERE o.opportunity_id = $1 ORDER BY i.created_at DESC`, [id]),
-      payables: await tx.rows(`SELECT y.*, g.name AS org_name, i.ref AS invoice_ref FROM core.payables y JOIN core.organizations g ON g.id = y.org_id JOIN core.invoices i ON i.id = y.invoice_id JOIN core.orders o ON o.id = y.order_id WHERE o.opportunity_id = $1 ORDER BY y.created_at DESC, y.kind`, [id]),
+      payables: await tx.rows(`SELECT y.*, g.name AS org_name, i.ref AS invoice_ref FROM core.payables y JOIN core.organizations g ON g.id = y.org_id LEFT JOIN core.invoices i ON i.id = y.invoice_id LEFT JOIN core.orders o ON o.id = y.order_id WHERE coalesce(o.opportunity_id, y.opportunity_id) = $1 ORDER BY y.created_at DESC, y.kind`, [id]),
     }))
   }
   @Post('deals/:id/stage') @HttpCode(204) stage(@Me() me: Actor, @Id() id: string, @Input(Stage) b: z.infer<typeof Stage>) { return this.pipeline.moveStage(me, id, b.to, b.evidence) }
@@ -158,5 +159,5 @@ export class DeskController {
   @Get('settings') settings() { return this.read((tx) => tx.rows(`SELECT * FROM core.settings ORDER BY position`)) }
   @Put('settings') @Roles() @HttpCode(204) setSetting(@Me() me: Actor, @Input(z.object({ key: text(60), value: z.number().int().min(0).max(100_000) })) b: { key: string; value: number }) { return this.catalogue.changeSetting(me, b.key, b.value) }
   @Post('tasks/:id/done') @HttpCode(204) async done(@Id() id: string) { await must(this.read((tx) => tx.row(`UPDATE core.tasks SET status = 'done' WHERE id = $1 AND org_id IS NULL RETURNING id`, [id])), 'Task') }
-  @Post('sweep') @Roles() @HttpCode(200) sweep() { return this.payouts.sweep() }
+  @Post('sweep') @Roles() @HttpCode(200) sweep() { return this.sweeper.run() }
 }

@@ -12,6 +12,10 @@ export async function loadReference(db: Database, admin: { name: string; email: 
       ['supplier_response_days', 3, 'Working days for a supplier to answer a lead'],
       ['lead_protection_days', 90, 'Days a lead stays protected without activity'],
       ['lead_protection_max_days', 180, 'Longest a lead can stay protected'],
+      ['follow_up_days', 3, 'Days without activity before a partner is reminded'],
+      ['renewal_notice_days', 30, 'Days before a yearly renewal to start talking to the customer'],
+      ['payout_needs_account', 1, 'Pay only to a confirmed payout account (1 = yes, 0 = no)'],
+      ['payout_two_people', 0, 'A second person must confirm each payout (1 = yes, 0 = no)'],
     ]
     for (const [i, [key, value, label]] of settings.entries()) await tx.rows(`INSERT INTO core.settings VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [key, value, label, i])
 
@@ -28,9 +32,34 @@ export async function loadReference(db: Database, admin: { name: string; email: 
     await tx.rows(`INSERT INTO core.agreements (version, body) VALUES (1, $1) ON CONFLICT DO NOTHING`, [
       'DRAFT FOR LEGAL REVIEW. You sell as an independent partner. Commission is paid on money received from the customer, under the terms shown when you register a lead. Those terms stay the same for that customer even if later terms change. Commission ends when the customer stops paying, the order is cancelled, or this agreement is ended for breach. Refunds reduce commission. Keep customer contact and sales activity on the platform. Your right to commission cannot be transferred.'])
 
+    // Starting points. Each one can be changed on the desk.
+    for (const [kind, name, monthly, products, team, api, standard] of [
+      ['supplier', 'Starter', 0, 5, 5, false, true], ['supplier', 'Growth', 9900, null, null, true, false],
+      ['partner', 'Free', 0, null, 5, false, true], ['partner', 'Team', 2900, null, null, true, false],
+    ]) await tx.rows(`INSERT INTO core.plans (kind, name, monthly_minor, currency, max_products, max_team, api_access, is_default) VALUES ($1, $2, $3, 'USD', $4, $5, $6, $7) ON CONFLICT DO NOTHING`, [kind, name, monthly, products, team, api, standard])
+    for (const [currency, min] of [['USD', 1000], ['EUR', 1000], ['GBP', 1000], ['SGD', 1000], ['AED', 5000], ['INR', 50000], ['AUD', 1500], ['CAD', 1500], ['JPY', 1500], ['BDT', 100000]]) await tx.rows(`INSERT INTO core.currency_rules VALUES ($1, $2) ON CONFLICT DO NOTHING`, [currency, min])
+    await tx.rows(`INSERT INTO core.tax_rates VALUES ('BD', 1500, 'Standard VAT. Confirm with an accountant for each product type.') ON CONFLICT DO NOTHING`)
+
+    const hello = 'Hello {name},\n\n', bye = '\n\n{platform}'
+    const templates: Array<[key: string, label: string, subject: string, body: string]> = [
+      ['update', 'News for partners and companies', '{title}', `{title}\n\nOpen your account: {app}/login${bye}`],
+      ['invite', 'Invitation to a team', '{inviter} invited you to {platform}', `Hello,\n\n{inviter} from {organization} invited you to work with them on {platform}.\n\nJoin here within 14 days:\n{link}${bye}`],
+      ['reset', 'New password', 'Choose a new password', `${hello}Use this link within one hour to choose a new password:\n{link}\n\nIf you did not ask for this, ignore this email.${bye}`],
+      ['verify', 'Confirm email address', 'Confirm your email address', `${hello}Confirm that this is your address:\n{link}${bye}`],
+      ['quote', 'Quote for a customer', 'Your quote {quote}', `${hello}Your quote {quote} is ready. You can read, accept or decline it until {until}:\n{link}\n\nThis link is private to you.${bye}`],
+      ['invoice', 'Invoice for a customer', 'Invoice {invoice} for {amount}', `${hello}Invoice {invoice} for {amount} is ready. See it and pay here:\n{link}\n\nThis link is private to you.${bye}`],
+      ['receipt', 'Payment received', 'We received your payment for {invoice}', `${hello}Thank you. We received {amount} for invoice {invoice}.${bye}`],
+      ['demo', 'Demo details for a customer', 'Your {product} demo', `${hello}Your demo of {product} is on {when} (UTC). Details and calendar file:\n{link}${bye}`],
+      ['customer_link', 'Private page for a customer', 'Your page at {platform}', `${hello}Follow your enquiry, quotes, orders and support requests here:\n{link}\n\nThis link is private to you.${bye}`],
+      ['customer_update', 'News for a customer', '{title}', `{title}${bye}`],
+      ['enquiry', 'Enquiry received', 'We received your enquiry about {product}', `${hello}Thank you for asking about {product}. Your reference is {ref}. {partner} will contact you soon.${bye}`],
+      ['renewal', 'Yearly renewal notice', 'Your {product} subscription renews on {date}', `${hello}Your {product} subscription renews on {date}. If you want to change anything, tell us here:\n{link}${bye}`],
+    ]
+    for (const t of templates) await tx.rows(`INSERT INTO core.message_templates (key, label, subject, body) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, t)
+
     if (await tx.row(`SELECT 1 FROM core.organizations WHERE kind = 'platform'`)) return
     const org = (await tx.row(`INSERT INTO core.organizations (kind, name, country, status) VALUES ('platform', $1, 'BD', 'active') RETURNING id`, [platformName]))!
     const user = (await tx.row(`INSERT INTO core.users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id`, [admin.email, admin.name, password]))!
-    await tx.rows(`INSERT INTO core.memberships VALUES ($1, $2, 'admin')`, [user.id, org.id])
+    await tx.rows(`INSERT INTO core.memberships (user_id, org_id, role) VALUES ($1, $2, 'admin')`, [user.id, org.id])
   })
 }

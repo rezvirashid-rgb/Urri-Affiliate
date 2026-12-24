@@ -1,11 +1,12 @@
 import { createApp } from './app.ts'
-import { PayoutsService } from './billing/payouts.service.ts'
 import { loadReference } from './reference.ts'
 import { Clock, Db } from './shared/core.ts'
+import { SweepService } from './sweep.service.ts'
 
 /** Loads reference data, then plays four months of fictional trading through the real API. */
 if (process.env.NODE_ENV === 'production') throw new Error('Demo data is not for production')
 process.env.SWEEP = 'off'
+process.env.RATE_LIMITS = 'off'
 const PASSWORD = 'demo-password-1'
 const DAY = 86_400_000
 const app = await createApp()
@@ -25,7 +26,7 @@ const http = async (method: string, path: string, body?: unknown, token?: string
   return text ? JSON.parse(text) : undefined
 }
 const as = (token: string) => (method: string, path: string, body?: unknown) => http(method, path, body, token)
-const sweep = () => app.get(PayoutsService).sweep()
+const sweep = () => app.get(SweepService).run()
 const days = async (n: number) => { now += n * DAY; await sweep() }
 
 try {

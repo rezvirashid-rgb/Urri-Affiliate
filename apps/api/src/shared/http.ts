@@ -1,4 +1,5 @@
-import { type ArgumentsHost, Body, type CanActivate, Catch, type ExceptionFilter, type ExecutionContext, HttpException, Inject, Injectable, Logger, Param, type PipeTransform, SetMetadata, UnauthorizedException, ForbiddenException, createParamDecorator } from '@nestjs/common'
+import { type ArgumentsHost, Body, type CanActivate, Catch, type ExceptionFilter, type ExecutionContext, HttpException, Inject, Injectable, Logger, Param, type PipeTransform, Query as NestQuery, SetMetadata, UnauthorizedException, ForbiddenException, createParamDecorator } from '@nestjs/common'
+import { type Action, ORG_ROLES, roleCan } from '@app/domain'
 import { Reflector } from '@nestjs/core'
 import type { Request, Response } from 'express'
 import { z, type ZodType } from 'zod'
@@ -7,11 +8,14 @@ import type { Actor, OrgKind, Role } from './core.ts'
 
 const AUDIENCE = 'audience'
 const ROLES = 'roles'
+const CAN = 'can'
 /** Which kind of organization may call this. Routes without it are refused unless marked @Public. */
 export const Audience = (...kinds: OrgKind[]) => SetMetadata(AUDIENCE, kinds)
 export const Public = () => SetMetadata(AUDIENCE, 'public')
 /** Platform roles allowed in addition to admin. */
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES, roles)
+/** The kind of work a partner or company member's role must cover. Platform routes use @Roles. */
+export const Can = (action: Action) => SetMetadata(CAN, action)
 export const Me = createParamDecorator((_: unknown, ctx: ExecutionContext): Actor => ctx.switchToHttp().getRequest().actor)
 
 @Injectable()
@@ -28,9 +32,23 @@ export class AuthGuard implements CanActivate {
     if (!audience?.includes(actor.kind)) throw new ForbiddenException('Not available for your account')
     const roles = this.reflector.getAllAndOverride<Role[] | undefined>(ROLES, targets)
     if (roles && actor.role !== 'admin' && !roles.includes(actor.role)) throw new ForbiddenException(`This needs the ${roles.join(' or ') || 'admin'} role`)
+    const action = this.reflector.getAllAndOverride<Action | undefined>(CAN, targets)
+    if (action && actor.kind !== 'platform' && !roleCan(actor.kind, actor.role, action)) throw new ForbiddenException(`Your role (${ORG_ROLES[actor.kind][actor.role]?.label ?? actor.role}) does not include this. Ask an admin in your team.`)
+    // A key works with business data. Changing the team or the account itself needs a person.
+    if (token!.startsWith('key_') && (action === 'team' || action === 'account')) throw new ForbiddenException('API keys cannot change the team or account')
     req.actor = actor
     return true
   }
+}
+
+/** Slows down anyone hammering a public form. Counts are per server and reset on restart. RATE_LIMITS=off is for tests and demo data. */
+const hits = new Map<string, { n: number; until: number }>()
+export function limit(key: string, max: number, minutes: number): void {
+  if (process.env.RATE_LIMITS === 'off') return
+  const now = Date.now(), seen = hits.get(key)
+  if (hits.size > 50_000) hits.clear()
+  if (!seen || seen.until < now) { hits.set(key, { n: 1, until: now + minutes * 60_000 }); return }
+  if (++seen.n > max) throw new HttpException('Too many requests. Please try again later.', 429)
 }
 
 class ZodPipe implements PipeTransform {
@@ -61,10 +79,19 @@ export class ErrorFilter implements ExceptionFilter {
   }
 }
 
+/** Validated query string. */
+export const Query = (schema: ZodType) => NestQuery(new ZodPipe(schema))
+
 // Reusable fields
+export const uuid = z.uuid()
 export const text = (max = 2000) => z.string().trim().min(1, 'Required').max(max)
 export const optionalText = (max = 2000) => z.string().trim().max(max).optional().transform((v) => v || undefined)
 export const country = z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Use a 2-letter country code')
 export const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Use a 3-letter currency code')
+export const email = z.string().trim().toLowerCase().pipe(z.email('Enter a valid email'))
+export const link = z.string().trim().max(500).regex(/^https:\/\/\S+$/, 'Use a link that starts with https://')
+export const day = z.iso.date()
+export const when = z.iso.datetime({ offset: true })
+export const tags = z.array(z.string().trim().min(1).max(60)).max(30)
 export const amount = z.string().trim().min(1, 'Required')
 export const bps = z.number().int().min(0).max(10_000)

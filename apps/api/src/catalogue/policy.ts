@@ -12,6 +12,7 @@ export const PolicyInput = z.array(z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('percent'), rateBps: bps, ...common }),
   z.object({ kind: z.literal('fixed'), amount, ...common }),
   z.object({ kind: z.literal('tiered'), tiers: z.array(z.object({ from: amount, rateBps: bps })).min(1), ...common }),
+  z.object({ kind: z.literal('milestone'), stage: z.enum(['qualified', 'demo']), amount, ...common, triggers: z.array(z.enum(TRIGGERS)).default([]).transform(() => []) }),
 ])).min(1, 'Add at least one commission component')
 
 export function money(value: string, currency: string): bigint {
@@ -23,6 +24,7 @@ export function buildPolicy(input: z.infer<typeof PolicyInput>, currency: string
     const base = { key: c.key, triggers: c.triggers, maxPeriods: c.maxPeriods, capMinor: c.cap === null ? null : money(c.cap, currency) }
     if (c.kind === 'percent') return { ...base, kind: 'percent', rateBps: c.rateBps }
     if (c.kind === 'fixed') return { ...base, kind: 'fixed', amountMinor: money(c.amount, currency) }
+    if (c.kind === 'milestone') return { ...base, maxPeriods: 1, capMinor: null, kind: 'milestone', stage: c.stage, amountMinor: money(c.amount, currency) }
     return { ...base, kind: 'tiered', tiers: c.tiers.map((t) => ({ fromMinor: money(t.from, currency), rateBps: t.rateBps })) }
   })
   const errors = validatePolicy({ components })
@@ -35,7 +37,7 @@ export function readPolicy(components: any[]): CommissionPolicy {
   return {
     components: components.map((c) => ({
       ...c, capMinor: c.capMinor === null ? null : BigInt(c.capMinor),
-      ...(c.kind === 'fixed' && { amountMinor: BigInt(c.amountMinor) }),
+      ...((c.kind === 'fixed' || c.kind === 'milestone') && { amountMinor: BigInt(c.amountMinor) }),
       ...(c.kind === 'tiered' && { tiers: c.tiers.map((t: any) => ({ fromMinor: BigInt(t.fromMinor), rateBps: t.rateBps })) }),
     })),
   }
