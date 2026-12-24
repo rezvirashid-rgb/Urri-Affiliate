@@ -28,8 +28,8 @@ describe('ledger', () => {
   it('refuses one with no entries', async () => {
     await expect(db.system((tx) => tx.rows(`INSERT INTO core.ledger_transactions (entity_id, currency, kind, source_id) VALUES ($1, 'USD', 'payment', gen_random_uuid())`, [ids.entity]))).rejects.toThrow(/does not balance/)
   })
-  it.each(['ledger_entries', 'ledger_transactions', 'domain_events', 'price_versions', 'commission_policies', 'agreements', 'entitlements', 'entitlement_shares', 'payments', 'refunds'])('%s cannot be edited or deleted by the app', async (t) => {
-    const column = { agreements: 'body', domain_events: 'summary', ledger_entries: 'account' }[t] ?? (await db.system((tx) => tx.row(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'core' AND table_name = $1 ORDER BY ordinal_position LIMIT 1`, [t])))!.column_name
+  it.each(['ledger_entries', 'ledger_transactions', 'domain_events', 'price_versions', 'commission_policies', 'agreements', 'entitlements', 'entitlement_shares', 'payments', 'refunds', 'course_results', 'consents', 'ratings', 'comments'])('%s cannot be edited or deleted by the app', async (t) => {
+    const column = { agreements: 'body', domain_events: 'summary', ledger_entries: 'account', consents: 'channel' }[t] ?? (await db.system((tx) => tx.row(`SELECT column_name FROM information_schema.columns WHERE table_schema = 'core' AND table_name = $1 ORDER BY ordinal_position LIMIT 1`, [t])))!.column_name
     await expect(db.system((tx) => tx.rows(`UPDATE core.${t} SET ${column} = ${column}`))).rejects.toThrow(/permission denied/)
     await expect(db.system((tx) => tx.rows(`DELETE FROM core.${t}`))).rejects.toThrow(/permission denied/)
   })

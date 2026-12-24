@@ -10,8 +10,8 @@ const ROLES = ['app_system', 'app_partner', 'app_supplier', 'app_customer'] as c
 export type Row = Record<string, any>
 export type Audience =
   | { as: 'system' }
-  | { as: 'partner' | 'supplier'; orgId: string }
-  | { as: 'customer'; orderId?: string }
+  | { as: 'partner' | 'supplier'; orgId: string; userId?: string }
+  | { as: 'customer'; orderId?: string; customerId?: string; partnerId?: string }
 
 export interface Tx {
   /** All rows. */
@@ -33,10 +33,9 @@ export class Database {
     try {
       await client.query('BEGIN')
       await client.query(`SET LOCAL ROLE app_${who.as}`)
-      await client.query(`SELECT set_config('app.org_id', $1, true), set_config('app.order_id', $2, true)`, [
-        'orgId' in who ? who.orgId : '',
-        who.as === 'customer' ? (who.orderId ?? '') : '',
-      ])
+      const { orgId = '', userId = '', orderId = '', customerId = '', partnerId = '' } = who as { [k: string]: string | undefined }
+      await client.query(`SELECT set_config('app.org_id', $1, true), set_config('app.user_id', $2, true), set_config('app.order_id', $3, true), set_config('app.customer_id', $4, true), set_config('app.partner_id', $5, true)`,
+        [orgId, userId, orderId, customerId, partnerId])
       const tx: Tx = {
         rows: async (sql, params) => (await client.query(sql, params as unknown[])).rows,
         row: async (sql, params) => (await client.query(sql, params as unknown[])).rows[0],
