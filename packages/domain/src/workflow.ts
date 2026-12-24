@@ -54,6 +54,23 @@ export const WORKFLOW_TEMPLATES: Record<string, { name: string; stages: Workflow
   },
 }
 
+/** Builds a workflow from a form: open steps in order, then won and lost, which every workflow has. */
+export function buildWorkflow(steps: Array<{ label: string; type: StageType; requires: string[] }>): { stages: Workflow; errors: string[] } {
+  const errors: string[] = []
+  const keyOf = (label: string) => label.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')
+  if (steps.length === 0) errors.push('Add at least one step')
+  if (steps[0] && steps[0].type !== 'open') errors.push('The first step must be an opening step')
+  const order = STAGE_TYPES.slice(0, 5) as readonly StageType[]
+  steps.forEach((s, i) => {
+    if (!order.includes(s.type)) errors.push(`${s.label}: won and lost are added for you`)
+    if (i > 0 && order.indexOf(s.type) < order.indexOf(steps[i - 1]!.type)) errors.push(`${s.label}: this type comes earlier in a sale`)
+    if (!keyOf(s.label)) errors.push('Give each step a name in Latin letters')
+  })
+  const stages: Workflow = steps.map((s) => ({ key: keyOf(s.label), label: s.label, type: s.type, requires: s.requires.map((r) => field(keyOf(r) || 'detail', r, /\bdate\b/i.test(r) ? 'date' : 'text')) }))
+  if (new Set([...stages.map((s) => s.key), 'won', 'lost']).size !== stages.length + 2) errors.push('Each step needs its own name')
+  return { stages: [...stages, won, lost], errors: [...new Set(errors)] }
+}
+
 export function checkStageMove(input: {
   workflow: Workflow
   fromKey: string
@@ -61,6 +78,8 @@ export function checkStageMove(input: {
   actor: Actor
   control: SalesControl
   evidence: Record<string, string>
+  /** The platform may skip a required fact, giving a reason that is kept. */
+  exceptionReason?: string
 }): { ok: true; stage: Stage } | { ok: false; error: string } {
   const from = input.workflow.find((s) => s.key === input.fromKey)
   const to = input.workflow.find((s) => s.key === input.toKey)
@@ -71,6 +90,6 @@ export function checkStageMove(input: {
   if (input.actor === 'partner' && input.control === 'supplier_led') return { ok: false, error: 'The product team moves this deal' }
   if (input.actor === 'supplier' && input.control === 'partner_led') return { ok: false, error: 'The partner moves this deal' }
   const missing = to.requires.filter((r) => !input.evidence[r.key]?.trim())
-  if (missing.length) return { ok: false, error: `Record first: ${missing.map((m) => m.label).join(', ')}` }
+  if (missing.length && !(input.actor === 'platform' && input.exceptionReason)) return { ok: false, error: `Record first: ${missing.map((m) => m.label).join(', ')}` }
   return { ok: true, stage: to }
 }

@@ -35,7 +35,11 @@ export interface GuardResult {
 
 /** Checks the least favourable case, so a price that passes stays profitable under every trigger. */
 export function checkMargin(priceMinor: Minor, terms: SupplyTerms, policy: CommissionPolicy, settings: GuardSettings): GuardResult {
-  const supplierMinor = supplierDue(terms, priceMinor, 1)
+  return checkInvoiceMargin(priceMinor, supplierDue(terms, priceMinor, 1), policy, settings)
+}
+
+/** The same check for a whole invoice, such as a quote with options and a discount. */
+export function checkInvoiceMargin(priceMinor: Minor, supplierMinor: Minor, policy: CommissionPolicy, settings: GuardSettings): GuardResult {
   const commissionMinor = worstCaseCommission(policy, priceMinor)
   const gatewayMinor = percentOf(priceMinor, settings.gatewayAllowanceBps)
   const marginMinor = priceMinor - supplierMinor - commissionMinor - gatewayMinor

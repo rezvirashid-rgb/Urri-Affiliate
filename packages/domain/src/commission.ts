@@ -22,6 +22,8 @@ export type CommissionComponent =
   | (ComponentBase & { kind: 'percent'; rateBps: number })
   | (ComponentBase & { kind: 'fixed'; amountMinor: Minor })
   | (ComponentBase & { kind: 'tiered'; tiers: Tier[] })
+  /** Paid once from the platform's margin when a deal reaches a step, before any sale. The platform confirms each one. */
+  | (ComponentBase & { kind: 'milestone'; stage: 'qualified' | 'demo'; amountMinor: Minor })
 
 export interface CommissionPolicy {
   components: CommissionComponent[]
@@ -51,11 +53,11 @@ export function validatePolicy(policy: CommissionPolicy): string[] {
   for (const c of policy.components) {
     if (seen.has(c.key)) errors.push(`Component "${c.key}" appears twice`)
     seen.add(c.key)
-    if (c.triggers.length === 0) errors.push(`${c.key}: choose when it applies`)
+    if (c.triggers.length === 0 && c.kind !== 'milestone') errors.push(`${c.key}: choose when it applies`)
     if (c.maxPeriods !== null && (!Number.isInteger(c.maxPeriods) || c.maxPeriods < 1)) errors.push(`${c.key}: period limit must be 1 or more`)
     if (c.capMinor !== null && c.capMinor <= 0n) errors.push(`${c.key}: cap must be above zero`)
     if (c.kind === 'percent' && !validRate(c.rateBps)) errors.push(`${c.key}: rate must be between 0% and 100%`)
-    if (c.kind === 'fixed' && c.amountMinor <= 0n) errors.push(`${c.key}: amount must be above zero`)
+    if ((c.kind === 'fixed' || c.kind === 'milestone') && c.amountMinor <= 0n) errors.push(`${c.key}: amount must be above zero`)
     if (c.kind === 'tiered') {
       if (c.tiers[0]?.fromMinor !== 0n) errors.push(`${c.key}: the first tier must start at 0`)
       c.tiers.forEach((t, i) => {
@@ -74,7 +76,7 @@ function validRate(bps: number): boolean {
 export function calculateCommission(policy: CommissionPolicy, ctx: CommissionContext): CommissionLine[] {
   const lines: CommissionLine[] = []
   for (const c of policy.components) {
-    if (!c.triggers.includes(ctx.trigger)) continue
+    if (c.kind === 'milestone' || !c.triggers.includes(ctx.trigger)) continue
     const past = ctx.history[c.key] ?? { periods: 0, earnedMinor: 0n }
     if (c.maxPeriods !== null && past.periods >= c.maxPeriods) continue
 
@@ -115,13 +117,15 @@ function tieredAmount(tiers: Tier[], before: Minor, base: Minor): Minor {
   return total
 }
 
+const milestoneTotal = (policy: CommissionPolicy): Minor => policy.components.reduce((sum, c) => (c.kind === 'milestone' ? sum + c.amountMinor : sum), 0n)
+
 /** The most a policy could pay on one invoice of this size, across all triggers. Used by the margin guard. */
 export function worstCaseCommission(policy: CommissionPolicy, baseMinor: Minor): Minor {
   let worst = 0n
   for (const trigger of TRIGGERS) {
-    let sum = 0n
+    let sum = trigger === 'first_sale' ? milestoneTotal(policy) : 0n
     for (const c of policy.components) {
-      if (!c.triggers.includes(trigger)) continue
+      if (c.kind === 'milestone' || !c.triggers.includes(trigger)) continue
       const amount =
         c.kind === 'fixed' ? c.amountMinor
         : percentOf(baseMinor, c.kind === 'percent' ? c.rateBps : Math.max(...c.tiers.map((t) => t.rateBps)))
