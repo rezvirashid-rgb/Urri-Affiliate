@@ -8,6 +8,7 @@
     "db:migrate": "pnpm --filter @app/db migrate",
     "db:reset": "pnpm --filter @app/db reset",
     "db:seed": "pnpm --filter @app/api seed",
+    "db:setup": "pnpm --filter @app/api run setup",
     "dev:api": "pnpm --filter @app/api dev",
     "dev:web": "pnpm --filter @app/web dev",
     "typecheck": "pnpm -r typecheck",
