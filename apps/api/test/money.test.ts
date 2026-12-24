@@ -254,7 +254,9 @@ describe('pricing and entities', () => {
     const checks = async () => (await h.admin.ok('GET', '/desk/home')).tasks.filter((t: Json) => t.kind === 'bypass_check').length
     const before = await checks()
     expect(before).toBeGreaterThan(0)
+    await h.pay(customerToken)
+    expect(await checks(), 'paying the renewal closes its check').toBe(before - 1)
     await h.admin.ok('POST', `/desk/orders/${orderId}/cancel`, { reason: 'Customer left' })
-    expect(await checks()).toBe(before + 1)
+    expect(await checks()).toBe(before)
   })
 })

@@ -1,0 +1,10 @@
+import '@fontsource-variable/anek-bangla/standard.css'
+import '@fontsource/hind-siliguri/400.css'
+import '@fontsource/hind-siliguri/600.css'
+import './globals.css'
+import type { Metadata } from 'next'
+import type { ReactNode } from 'react'
+import { PLATFORM } from '@/lib/api.ts'
+
+export const metadata: Metadata = { title: PLATFORM, description: 'Sell proven products and earn a share of what your customers pay.' }
+export default function Layout({ children }: { children: ReactNode }) { return <html lang="en"><body>{children}</body></html> }

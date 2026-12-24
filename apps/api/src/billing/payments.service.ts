@@ -2,7 +2,7 @@ import type { Row, Tx } from '@app/db'
 import { addDays, calculateCommission, formatMoney, type Share, splitCommission, splitPayment, splitRefund, type Trigger } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { readPolicy } from '../catalogue/policy.ts'
-import { type Actor, Clock, Db, must, openTask, recordEvent, RuleError, setting } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, must, openTask, recordEvent, RuleError, setting } from '../shared/core.ts'
 import { credit, debit, type Entry, post } from './ledger.ts'
 
 export interface IncomingPayment { provider: string; providerRef: string; invoiceId: string; amountMinor: bigint; currency: string; feeMinor: bigint }
@@ -42,6 +42,7 @@ export class PaymentsService {
       const earnings = await this.commissionFor(tx, inv)
       const split = splitPayment({ baseMinor: inv.base_minor, taxMinor: inv.tax_minor, supplierMinor: inv.supplier_minor, partnerMinor: earnings.map((e) => e.amountMinor) })
       await tx.rows(`UPDATE core.invoices SET status = 'paid', paid_at = $2 WHERE id = $1`, [inv.id, now])
+      await closeTask(tx, `unpaid:${inv.id}`)
 
       const status = inv.delivered_at ? 'approved' : 'pending'
       const releaseAfter = addDays(now, await setting(tx, 'refund_hold_days'))

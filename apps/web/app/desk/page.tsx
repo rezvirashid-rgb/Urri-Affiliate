@@ -1,0 +1,19 @@
+import Link from 'next/link'
+import { Head, Money, Table, Todo } from '@/components/ui.tsx'
+import { load, type Row } from '@/lib/api.ts'
+
+const PLACE: Record<string, string> = { customer_credit: '/desk/money', decide_lead: '/desk/leads', resolve_conflict: '/desk/leads' }
+export default async function Today() {
+  const { tasks, counts: c, money } = await load('/desk/home')
+  const queue: Array<[number, string, string]> = [
+    [c.pending_orgs, 'accounts to approve', '/desk/approvals'], [c.pending_offers, 'offers to review', '/desk/approvals'], [c.pending_partnerships, 'partner applications', '/desk/approvals'],
+    [c.open_leads, 'open leads', '/desk/leads'], [c.held_messages, 'held messages', '/desk/messages'], [c.active_deals, 'active deals', '/desk/deals']]
+  return <><Head title="Today" />
+    <ul className="queue">{queue.map(([n, label, href]) => <li key={label} className={n === 0 ? 'none' : ''}><Link href={href}><strong>{n}</strong> {n === 1 ? label.replace(/^(accounts|offers)|(applications|leads|messages|deals)$/, (w) => w.slice(0, -1)) : label}</Link></li>)}</ul>
+    <section><h2>To do</h2><Todo tasks={tasks} done hrefOf={(t) => (t.opportunity_id ? `/desk/deals/${t.opportunity_id}` : PLACE[t.kind] ?? '/desk/leads')} /></section>
+    <section><h2>Money held</h2><Balances rows={money} /></section></>
+}
+function Balances({ rows }: { rows: Row[] }) {
+  return <Table cols={['Entity', { label: 'Cash', num: true }, { label: 'Owed to companies', num: true }, { label: 'Owed to partners', num: true }, { label: 'Tax to pay', num: true }, { label: 'Our margin', num: true }]} empty="No payments received yet."
+    rows={rows.map((b) => [b.entity_name, ...['cash', 'owed_suppliers', 'owed_partners', 'tax', 'margin'].map((k) => <Money key={k} v={b[k]} c={b.currency} />)])} />
+}

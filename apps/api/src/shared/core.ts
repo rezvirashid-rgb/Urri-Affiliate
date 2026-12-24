@@ -74,5 +74,6 @@ export async function openTask(tx: Tx, t: { key: string; kind: string; title: st
   )
 }
 export async function closeTask(tx: Tx, key: string): Promise<void> {
-  await tx.rows(`UPDATE core.tasks SET status = 'done' WHERE dedupe_key = $1`, [key])
+  // Also closes the platform's reminder that this task was overdue.
+  await tx.rows(`UPDATE core.tasks SET status = 'done' WHERE dedupe_key = $1 OR dedupe_key IN (SELECT 'late:' || id FROM core.tasks WHERE dedupe_key = $1)`, [key])
 }
