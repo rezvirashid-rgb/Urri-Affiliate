@@ -4,7 +4,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { readPolicy } from '../catalogue/policy.ts'
 import { entityFor } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
-import { type Actor, Clock, closeTask, Db, must, notify, openTask, recordEvent, RuleError, setting } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, HOUSE, must, notify, openTask, recordEvent, RuleError, setting } from '../shared/core.ts'
 import { credit, debit, post } from './ledger.ts'
 
 @Injectable()
@@ -31,7 +31,7 @@ export class PayoutsService {
     const now = this.clock.now()
     const due = await tx.rows(
       `SELECT l.id, l.ref, l.partner_org_id, o.id AS deal_id FROM core.leads l LEFT JOIN core.opportunities o ON o.lead_id = l.id
-       WHERE l.status IN ('submitted', 'info_requested', 'accepted') AND l.protected_until < $1 AND coalesce(o.stage_type, 'open') NOT IN ('won', 'lost') FOR UPDATE OF l`, [now])
+       WHERE l.partner_org_id <> core.house() AND l.status IN ('submitted', 'info_requested', 'accepted') AND l.protected_until < $1 AND coalesce(o.stage_type, 'open') NOT IN ('won', 'lost') FOR UPDATE OF l`, [now])
     for (const l of due) {
       await tx.rows(`UPDATE core.leads SET status = 'expired' WHERE id = $1`, [l.id])
       if (l.deal_id) {
@@ -138,7 +138,8 @@ export class PayoutsService {
       const entity = await entityFor(tx, d.country, d.currency)
       const shares = await tx.rows(`SELECT partner_org_id, role, share_bps FROM core.opportunity_shares WHERE opportunity_id = $1 ORDER BY share_bps DESC, partner_org_id`, [dealId])
       for (const s of splitCommission(c.amountMinor, shares.map((x): Share => ({ partnerOrgId: x.partner_org_id, role: x.role, shareBps: x.share_bps })))) {
-        if (s.amountMinor === 0n) continue
+        // The house part of a direct sale is not paid to anyone.
+        if (s.amountMinor === 0n || s.partnerOrgId === HOUSE) continue
         const y = await tx.row(`INSERT INTO core.payables (kind, org_id, entity_id, currency, opportunity_id, component_key, base_minor, amount_minor, explanation, release_after, status, created_at) VALUES ('milestone', $1, $2, $3, $4, $5, $6, $7, $8, $9, 'approved', $9) ON CONFLICT DO NOTHING RETURNING id`,
           [s.partnerOrgId, entity.id, d.currency, dealId, key, c.amountMinor, s.amountMinor, c.stage === 'demo' ? 'Completed demo' : 'Qualified customer', now])
         if (!y) throw new RuleError('This step has already been paid')

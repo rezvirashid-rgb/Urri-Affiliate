@@ -8,7 +8,7 @@ import { Clock, Db } from '../src/shared/core.ts'
 import { SweepService } from '../src/sweep.service.ts'
 
 export const HIDDEN = { name: 'Orbit Systems Ltd.', website: 'https://orbitsys.io', brandWords: ['OrbitERP'] }
-const PASSWORD = 'test-password-1'
+export const PASSWORD = 'test-password-1'
 export type Json = any
 export interface Reply { status: number; body: Json; text: string }
 

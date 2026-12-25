@@ -46,7 +46,8 @@ describe('people', () => {
     expect(roleCan('partner', 'sales', 'money')).toBe(false)
     expect(roleCan('partner', 'sales', 'team')).toBe(false)
     expect(roleCan('partner', 'nonsense', 'deals')).toBe(false)
-    expect(Object.keys(ORG_ROLES).sort()).toEqual(['partner', 'platform'])
+    expect(Object.keys(ORG_ROLES).sort()).toEqual(['customer', 'partner', 'platform'])
+    expect(roleCan('customer', 'member', 'team')).toBe(false)
   })
 })
 

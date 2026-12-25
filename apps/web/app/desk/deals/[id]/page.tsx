@@ -10,7 +10,7 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
   const extra = products.filter((p: Row) => p.status === 'published')
   const closed = d.stage_type === 'won' || d.stage_type === 'lost'
   return <>
-    <Head title={d.customer_name}>{`${d.product_name}, ${d.ref}. Sold by ${d.partner_name}, bought from ${d.supplier_name}.`}</Head>
+    <Head title={d.customer_name}>{`${d.product_name}, ${d.ref}. Sold by ${d.direct ? 'your own team' : d.partner_name}, bought from ${d.supplier_name}.`}</Head>
     <Track workflow={d.workflow} at={d.stage_key} />
     {!closed && <div><Open label="Confirm the win"><Form to={{ path: `${base}/win`, done: 'Won. The order and first invoice are ready.' }} submit="Create order">{quantity}</Form></Open><StageForms base={base} deal={d} exception /></div>}
     <div className="split">
@@ -31,13 +31,13 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
         <Demos deal={d} demos={demos} side="platform" act />
         <Quotes deal={d} quotes={quotes} side="platform" act offer={offer} options={options} />
         <Files deal={d} files={files} side="platform" act />
-        <Thread base={base} hint="The partner sees this message." messages={messages.map((m: Row) => ({ ...m, mine: m.sender_kind === 'platform', sender: `${m.sender}, ${m.sender_org}`, body: m.released_body && m.released_body !== m.body ? `${m.released_body}\n(edited before delivery)` : m.body }))} />
-        <Activities items={activities} base={base} />
+        {!d.direct && <Thread base={base} hint="The partner sees this message." messages={messages.map((m: Row) => ({ ...m, mine: m.sender_kind === 'platform', sender: `${m.sender}, ${m.sender_org}`, body: m.released_body && m.released_body !== m.body ? `${m.released_body}\n(edited before delivery)` : m.body }))} />}
+        <Activities items={activities} base={base} empty="Log your calls and meetings here." />
       </div>
       <div>
-        <section><h2>Customer</h2><DealFacts rows={[['Contact', d.contact_name], ['Email', d.contact_email], ['Phone', d.contact_phone], ['Country', countryName(d.country)], ['Needs', d.requirement], ['Protected until', day(d.protected_until)]]} /></section>
-        <section><h2>Commission for this customer</h2><Terms components={d.components} currency={d.currency} /><p><small>Version {d.policy_version}, fixed when the lead was registered.</small></p>
-          {d.components.filter((c: Row) => c.kind === 'milestone').map((c: Row) => { const paid = milestones.find((m: Row) => m.component_key === c.key); return <div key={c.key}>{paid ? <p><Status v={paid.status} /> Payment for the {c.stage} step</p> : <Form to={{ path: `${base}/milestones`, done: 'Step payment confirmed' }} submit={`Confirm the payment for the ${c.stage} step`} quiet><input type="hidden" name="key" value={c.key} /></Form>}</div> })}
+        <section><h2>Customer</h2><DealFacts rows={[['Contact', d.contact_name], ['Email', d.contact_email], ['Phone', d.contact_phone], ['Country', countryName(d.country)], ['Needs', d.requirement], ['Protected until', d.direct ? null : day(d.protected_until)]]} /></section>
+        <section><h2>Commission for this customer</h2>{d.direct && <p>You sell this yourself, so no commission is paid. A partner who helps can get a part of the terms below.</p>}<Terms components={d.components} currency={d.currency} /><p><small>Version {d.policy_version}, fixed when the lead was registered.</small></p>
+          {!d.direct && d.components.filter((c: Row) => c.kind === 'milestone').map((c: Row) => { const paid = milestones.find((m: Row) => m.component_key === c.key); return <div key={c.key}>{paid ? <p><Status v={paid.status} /> Payment for the {c.stage} step</p> : <Form to={{ path: `${base}/milestones`, done: 'Step payment confirmed' }} submit={`Confirm the payment for the ${c.stage} step`} quiet><input type="hidden" name="key" value={c.key} /></Form>}</div> })}
           <DealFacts rows={shares.map((s: Row) => [s.name, `${s.share_bps / 100}%, ${s.role}`])} />
           {!closed && <Open label="Change who shares it"><Form to={{ method: 'PUT', path: `${base}/shares`, done: 'Shares saved' }} submit="Save shares">
             {[0, 1, 2].map((n) => <fieldset className="field wide" key={n}><legend>Partner {n + 1}</legend><div className="form"><select aria-label={`Partner ${n + 1}`} name={`shares.${n}.partnerOrgId`} defaultValue={shares[n]?.partner_org_id ?? ''} required={n === 0}><option value="">Nobody</option>{partners.map((p: Row) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><input aria-label={`Role of partner ${n + 1}`} name={`shares.${n}.role`} placeholder="Role" defaultValue={shares[n]?.role} /><input aria-label={`Share of partner ${n + 1} in percent`} name={`shares.${n}.shareBps:percent`} placeholder="Share, %" defaultValue={shares[n] ? shares[n].share_bps / 100 : ''} /></div></fieldset>)}

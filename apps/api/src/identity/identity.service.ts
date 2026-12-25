@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import { HttpException, Inject, Injectable, UnauthorizedException } from '@nestjs/common'
 import type { Tx } from '@app/db'
 import { ORG_ROLES } from '@app/domain'
-import { type Actor, appUrl, Clock, Db, must, NotFound, queueEmail, recordEvent, requireActive, RuleError } from '../shared/core.ts'
+import { type Actor, appUrl, Clock, Db, must, NotFound, type OrgKind, HOUSE, queueEmail, recordEvent, requireActive, RuleError } from '../shared/core.ts'
 
 const derive = promisify(scrypt) as (password: string, salt: Buffer, length: number) => Promise<Buffer>
 const SESSION_DAYS = 14
@@ -21,7 +21,7 @@ async function passwordMatches(password: string, stored: string): Promise<boolea
 }
 const LINK_DAYS = { invite: 14, reset: 1 / 24, verify: 7 }
 type LinkKind = keyof typeof LINK_DAYS
-export interface Registration { kind: 'partner'; orgName: string; country: string; website?: string; industries?: string[]; about?: string; partnerType?: string; name: string; email: string; password: string }
+export interface Registration { kind: 'partner' | 'customer'; code?: string; orgName: string; country: string; website?: string; industries?: string[]; about?: string; partnerType?: string; name: string; email: string; password: string }
 const DUMMY = hashPassword(randomBytes(8).toString('hex'))
 
 @Injectable()
@@ -37,9 +37,11 @@ export class IdentityService {
 
   private async createOrg(tx: Tx, input: Omit<Registration, 'password'>, password: string, lead?: { orgId: string; overrideBps: number }): Promise<{ token: string }> {
     if (await tx.row(`SELECT 1 FROM core.users WHERE email = $1`, [input.email])) throw new RuleError('An account with this email already exists')
+    // The partner whose link brought this customer keeps them.
+    const link = input.kind === 'customer' && input.code ? await tx.row(`SELECT id, partner_org_id FROM core.referral_links WHERE code = $1 AND active`, [input.code]) : undefined
     const org = await must(tx.row(
-      `INSERT INTO core.organizations (kind, name, country, website, industries, about, partner_type, lead_partner_id, override_bps) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [input.kind, input.orgName, input.country, input.website ?? null, input.industries ?? [], input.about ?? '', input.partnerType ?? null, lead?.orgId ?? null, lead?.overrideBps ?? 0]), 'Organization')
+      `INSERT INTO core.organizations (kind, name, country, website, industries, about, partner_type, lead_partner_id, override_bps, status, referral_link_id, referred_partner_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+      [input.kind, input.orgName, input.country, input.website ?? null, input.industries ?? [], input.about ?? '', input.partnerType ?? null, lead?.orgId ?? null, lead?.overrideBps ?? 0, input.kind === 'customer' ? 'active' : 'pending', link?.id ?? null, link?.partner_org_id ?? null]), 'Organization')
     const user = await must(tx.row(`INSERT INTO core.users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id`, [input.email, input.name, password]), 'User')
     await tx.rows(`INSERT INTO core.memberships (user_id, org_id, role) VALUES ($1, $2, 'admin')`, [user.id, org.id])
     await recordEvent(tx, { userId: user.id, userName: input.name, orgId: org.id, orgName: input.orgName, kind: input.kind, role: 'admin' },
@@ -74,14 +76,20 @@ export class IdentityService {
     const hash = await hashPassword(password)
     await this.db.system(async (tx) => {
       const link = await this.useLink(tx, 'reset', token)
-      await tx.rows(`UPDATE core.users SET password_hash = $2 WHERE id = $1`, [link.user_id, hash])
+      await tx.rows(`UPDATE core.users SET password_hash = $2, email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1`, [link.user_id, hash])
       await tx.rows(`DELETE FROM core.sessions WHERE user_id = $1`, [link.user_id])
     })
   }
-  async verifyEmail(token: string): Promise<void> {
-    await this.db.system(async (tx) => { const link = await this.useLink(tx, 'verify', token); await tx.rows(`UPDATE core.users SET email_verified_at = now() WHERE id = $1`, [link.user_id]) })
+  async verifyEmail(token: string, session?: string): Promise<void> {
+    const me = session ? await this.actorFor(session) : undefined
+    await this.db.system(async (tx) => {
+      const link = await this.useLink(tx, 'verify', token)
+      // A confirmed customer address opens past orders. Someone else may have typed this address, so the owner of the mailbox must also know the password.
+      if (me?.userId !== link.user_id && (await tx.row(`SELECT 1 FROM core.memberships m JOIN core.organizations o ON o.id = m.org_id WHERE m.user_id = $1 AND o.kind = 'customer'`, [link.user_id]))) throw new RuleError('Sign in first, then open the link in the email again')
+      await tx.rows(`UPDATE core.users SET email_verified_at = now() WHERE id = $1`, [link.user_id])
+    })
   }
-  async resendVerification(me: Actor): Promise<void> {
+  async resendVerification(me: Actor<OrgKind>): Promise<void> {
     await this.db.system(async (tx) => {
       const u = await must(tx.row(`SELECT email, name, email_verified_at FROM core.users WHERE id = $1`, [me.userId]), 'User')
       if (u.email_verified_at) throw new RuleError('Your email is already confirmed')
@@ -89,7 +97,7 @@ export class IdentityService {
     })
   }
 
-  async changePassword(me: Actor, current: string, next: string, sessionToken: string): Promise<void> {
+  async changePassword(me: Actor<OrgKind>, current: string, next: string, sessionToken: string): Promise<void> {
     const user = await must(this.db.system((tx) => tx.row(`SELECT password_hash FROM core.users WHERE id = $1`, [me.userId])), 'User')
     if (!(await passwordMatches(current, user.password_hash))) throw new RuleError('Your current password is incorrect')
     const hash = await hashPassword(next)
@@ -101,10 +109,11 @@ export class IdentityService {
 
   // Team ----------------------------------------------------------------------------
   /** Invites a colleague, or with `overrideBps` a new partner who will work under this one. */
-  async invite(me: Actor, input: { email: string; role: string; overrideBps?: number }): Promise<{ link: string }> {
+  async invite(me: Actor<OrgKind>, input: { email: string; role: string; overrideBps?: number }): Promise<{ link: string }> {
     return this.db.system(async (tx) => {
       await requireActive(tx, me)
       if (await tx.row(`SELECT 1 FROM core.users u JOIN core.memberships m ON m.user_id = u.id WHERE u.email = $1`, [input.email])) throw new RuleError('This person already has an account')
+      if (me.kind === 'customer' && !(await tx.row(`SELECT 1 FROM core.users WHERE id = $1 AND email_verified_at IS NOT NULL`, [me.userId]))) throw new RuleError('Confirm your own email address first')
       const sub = input.overrideBps !== undefined
       if (sub) {
         const org = await must(tx.row(`SELECT kind, lead_partner_id FROM core.organizations WHERE id = $1`, [me.orgId]), 'Organization')
@@ -121,7 +130,7 @@ export class IdentityService {
       return { link }
     })
   }
-  async cancelInvite(me: Actor, id: string): Promise<void> {
+  async cancelInvite(me: Actor<OrgKind>, id: string): Promise<void> {
     await must(this.db.system((tx) => tx.row(`UPDATE core.access_links SET used_at = now() WHERE id = $1 AND org_id = $2 AND kind = 'invite' AND used_at IS NULL RETURNING id`, [id, me.orgId])), 'Invitation')
   }
   /** What someone sees before accepting an invitation. */
@@ -137,14 +146,15 @@ export class IdentityService {
         return this.createOrg(tx, { kind: 'partner', orgName: input.orgName, country: input.country, name: input.name, email: link.email }, password, { orgId: link.org_id, overrideBps: link.override_bps })
       }
       // Someone removed from an earlier team keeps their address and may join again.
-      const user = await must(tx.row(`INSERT INTO core.users (email, name, password_hash) VALUES ($1, $2, $3) ON CONFLICT (email) DO UPDATE SET name = $2, password_hash = $3 WHERE NOT EXISTS (SELECT 1 FROM core.memberships m WHERE m.user_id = core.users.id) RETURNING id`, [link.email, input.name, password]), 'Invitation')
+      const user = await must(tx.row(`INSERT INTO core.users (email, name, password_hash) VALUES ($1, $2, $3) ON CONFLICT (email) DO UPDATE SET name = $2, password_hash = $3, email_verified_at = NULL WHERE NOT EXISTS (SELECT 1 FROM core.memberships m WHERE m.user_id = core.users.id) RETURNING id`, [link.email, input.name, password]), 'Invitation')
       await tx.rows(`INSERT INTO core.memberships (user_id, org_id, role) VALUES ($1, $2, $3)`, [user.id, link.org_id, link.role])
       const org = await must(tx.row(`SELECT name, kind FROM core.organizations WHERE id = $1`, [link.org_id]), 'Organization')
       await recordEvent(tx, { userId: user.id, userName: input.name, orgId: link.org_id, orgName: org.name, kind: org.kind, role: link.role }, { type: 'team.joined', subject: ['organization', link.org_id], summary: 'Team member joined', details: { role: link.role } })
+      if (org.kind === 'customer') await this.sendLink(tx, 'verify', { email: link.email, userId: user.id, orgId: link.org_id }, { name: input.name })
       return { token: await this.startSession(tx, user.id, link.org_id) }
     })
   }
-  async setRole(me: Actor, userId: string, role: string | null): Promise<void> {
+  async setRole(me: Actor<OrgKind>, userId: string, role: string | null): Promise<void> {
     if (role && !ORG_ROLES[me.kind][role]) throw new RuleError('Unknown role')
     await this.db.system(async (tx) => {
       const team = await tx.rows(`SELECT user_id, role FROM core.memberships WHERE org_id = $1 FOR UPDATE`, [me.orgId])
@@ -199,7 +209,7 @@ export class IdentityService {
     await this.db.system((tx) => tx.rows(`DELETE FROM core.sessions WHERE token_hash = $1`, [hashToken(token)]))
   }
 
-  async actorFor(token: string): Promise<Actor | undefined> {
+  async actorFor(token: string): Promise<Actor<OrgKind> | undefined> {
     if (token.startsWith('key_')) {
       const k = await this.db.system((tx) => tx.row(
         `UPDATE core.api_keys k SET last_used_at = now() FROM core.users u, core.organizations o WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND u.id = k.user_id AND o.id = k.org_id
@@ -225,7 +235,7 @@ export class IdentityService {
   async setOrgStatus(actor: Actor, orgId: string, status: 'active' | 'suspended', reason?: string): Promise<void> {
     await this.db.system(async (tx) => {
       const org = await must(tx.row(`SELECT status, kind FROM core.organizations WHERE id = $1 FOR UPDATE`, [orgId]), 'Organization')
-      if (org.kind === 'platform') throw new RuleError('The platform organization cannot be changed')
+      if (org.kind === 'platform' || orgId === HOUSE) throw new RuleError('This organization cannot be changed')
       if (status === 'suspended' && !reason) throw new RuleError('Give a reason for the suspension')
       await tx.rows(`UPDATE core.organizations SET status = $2 WHERE id = $1`, [orgId, status])
       const admins = await tx.rows(`SELECT u.id, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 AND m.role = 'admin'`, [orgId])

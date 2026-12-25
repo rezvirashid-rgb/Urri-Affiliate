@@ -8,6 +8,7 @@
 | Purchase cost and the platform's margin | No | No | Yes |
 | Partner name | Itself | Yes | Yes |
 | Customer name, needs and contact | Own deals | Itself | Yes |
+| That a customer is already with another partner or with us | No, only "under review" | No | Yes |
 | Selling price | Yes | Yes | Yes |
 | Private notes on a deal | Its own team's | No | Its own team's |
 | Fraud signs on a lead, holder of an exclusive area | No | No | Yes |

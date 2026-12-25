@@ -9,10 +9,11 @@ export async function Front({ children, cover, plain }: { children: ReactNode; c
   const user = plain ? null : await me()
   return <div className="front">
     <div className={cover ? 'cover' : 'cover slim'}><header>{plain ? <strong className="brand">{PLATFORM}</strong> : <Link href="/" className="brand">{PLATFORM}</Link>}
-      {!plain && <nav><Link href="/#products">Products</Link><Link href="/partners">Sales partners</Link>{user ? <Link href={homeOf(user.kind)}>Open your account</Link> : <Link href="/login">Sign in</Link>}</nav>}</header>{cover}</div>
+      {!plain && <nav><Link href="/#products">Products</Link><Link href="/sell">Sell with us</Link>{user ? <Link href={homeOf(user.kind)}>Your account</Link> : <><Link href="/login">Sign in</Link><Link href="/register">Create account</Link></>}</nav>}</header>{cover}</div>
     <main className="inside">{children}</main>
   </div>
 }
+export function How({ list }: { list: Array<[string, string]> }) { return <ol className="notes">{list.map(([title, text]) => <li key={title}><strong>{title}</strong><p>{text}</p></li>)}</ol> }
 export function Entry({ title, cover, children }: { title: string; cover?: ReactNode; children: ReactNode }) {
   return <div className="entry"><div className="cover"><Link href="/" className="brand">{PLATFORM}</Link>{cover}</div><main><h1>{title}</h1>{children}</main></div>
 }
@@ -60,6 +61,15 @@ export function About({ p, children }: { p: Row; children?: ReactNode }) {
 }
 export const placesOf = (list: string[]) => (list?.length ? list.map(countryName).join(', ') : 'Worldwide')
 
+const Wants = () => <><label className="check wide"><input type="checkbox" name="wantsDemo:bool" /><span>I would like a demo.</span></label><label className="check wide"><input type="checkbox" name="wantsQuote:bool" /><span>I would like a quote.</span></label></>
+/** A signed-in customer only says what they need. We know the rest. */
+export function Ask({ products, chosen, next }: { products: Row[]; chosen?: string; next?: string }) {
+  return <Form to={{ path: '/my/enquiries', next, done: 'Thank you. You will find our answer in your account (:ref).' }} submit="Send">
+    {products.length === 1 ? <input type="hidden" name="product" value={products[0]!.slug} /> : <Field label="Product" wide><select name="product" defaultValue={chosen}>{products.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}</select></Field>}
+    <Field label="What do you need?" wide><textarea name="message" rows={4} required /></Field><Wants />
+    <label className="check wide"><input type="checkbox" name="consent:bool" required /><span>You may contact me about this product.</span></label></Form>
+}
+
 export function Enquire({ path, products, code, submit = 'Send enquiry', done = 'Thank you. We received your enquiry (:ref) and will contact you.' }: { path: string; products: Row[]; code?: string; submit?: string; done?: string }) {
   return <Form to={{ path, done }} submit={submit}>
     {code && <input type="hidden" name="code" value={code} />}
@@ -71,6 +81,6 @@ export function Enquire({ path, products, code, submit = 'Send enquiry', done = 
     <Field label="Phone"><input name="contactPhone" type="tel" autoComplete="tel" /></Field>
     <Field label="Website"><input name="website" /></Field>
     <Field label="What do you need?" wide><textarea name="message" rows={4} required /></Field>
-    <label className="check wide"><input type="checkbox" name="wantsDemo:bool" /><span>I would like a demo.</span></label>
+    <Wants />
     <label className="check wide"><input type="checkbox" name="consent:bool" required /><span>{code || path === '/public/enquiries' ? 'You may contact me about this product.' : 'This person agreed that you may contact them about this product.'}</span></label></Form>
 }

@@ -14,7 +14,7 @@ import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
 import { type Actor, Db, must, setting } from '../shared/core.ts'
 import { amount, Audience, bps, currency, Id, Input, Me, optionalText, Roles, text, uuid } from '../shared/http.ts'
-import { Activity, Message, Stage } from './partner.controller.ts'
+import { Activity, Lead, Message, Stage } from './partner.controller.ts'
 
 const Reason = z.object({ reason: text() })
 export const Supply = z.object({
@@ -26,6 +26,8 @@ const Product = z.object({
   workflow: text(60).optional(), productType: z.enum(['saas', 'software', 'hardware', 'goods', 'service', 'training']).optional(), price: amount.optional(), commission: PolicyInput, overrideReason: optionalText(500),
 })
 const Checklist = z.object({ filesRebranded: z.boolean(), metadataRemoved: z.boolean(), neutralDemoAddress: z.boolean(), noCompanyLinks: z.boolean() }).partial().transform((c) => ({ filesRebranded: false, metadataRemoved: false, neutralDemoAddress: false, noCompanyLinks: false, ...c }))
+/** A customer who came to the desk itself, such as by phone. */
+const Direct = Lead.omit({ prospectId: true })
 const LeadDecision = z.object({ decision: z.enum(['accepted', 'rejected', 'info_requested']), partnerMessage: optionalText(), internalNote: optionalText() })
 const Shares = z.object({ shares: z.array(z.object({ partnerOrgId: z.uuid(), role: text(100), shareBps: bps })).min(1).max(10), reason: text() })
 const Win = z.object({ quantity: z.number().int().min(1).max(1_000_000), taxBps: bps })
@@ -68,7 +70,7 @@ export class DeskController {
   // Approvals
   @Get('approvals') approvals() {
     return this.read(async (tx) => ({
-      organizations: await tx.rows(`SELECT o.id, o.ref, o.kind, o.name, o.country, o.website, o.industries, o.about, o.status, o.created_at, o.partner_type, o.verification, u.name AS contact, u.email FROM core.organizations o JOIN LATERAL (SELECT u.name, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = o.id ORDER BY m.role = 'admin' DESC, m.joined_at LIMIT 1) u ON true WHERE o.kind = 'partner' ORDER BY o.status = 'pending' DESC, o.created_at DESC`),
+      organizations: await tx.rows(`SELECT o.id, o.ref, o.kind, o.name, o.country, o.website, o.industries, o.about, o.status, o.created_at, o.partner_type, o.verification, u.name AS contact, u.email FROM core.organizations o JOIN LATERAL (SELECT u.name, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = o.id ORDER BY m.role = 'admin' DESC, m.joined_at LIMIT 1) u ON true WHERE o.kind = 'partner' AND o.id <> core.house() ORDER BY o.status = 'pending' DESC, o.created_at DESC`),
       partnerships: await tx.rows(`SELECT ps.id, ps.status, ps.pitch, ps.applied_at, ps.agreement_version, ps.flags, o.id AS partner_org_id, o.name AS partner_name, o.country, o.industries, p.name AS product_name FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id JOIN core.products p ON p.id = ps.product_id ORDER BY ps.status = 'applied' DESC, ps.applied_at DESC`),
     }))
   }
@@ -103,6 +105,8 @@ export class DeskController {
       FROM core.leads l JOIN core.products p ON p.id = l.product_id JOIN core.organizations po ON po.id = l.partner_org_id JOIN core.current_sources s ON s.product_id = p.id JOIN core.organizations so ON so.id = s.supplier_org_id LEFT JOIN core.opportunities op ON op.lead_id = l.id
       ORDER BY l.status IN ('submitted', 'info_requested') DESC, l.submitted_at DESC LIMIT 200`))
   }
+  @Post('leads') direct(@Me() me: Actor, @Input(Direct) b: z.infer<typeof Direct>) { return this.leadsService.sellDirect(me, b) }
+  @Post('enquiries/:id/direct') directEnquiry(@Me() me: Actor, @Id() id: string) { return this.crm.sellDirect(me, id) }
   @Post('leads/:id/clear-conflict') @HttpCode(204) clear(@Me() me: Actor, @Id() id: string, @Input(Reason) b: { reason: string }) { return this.leadsService.clearConflict(me, id, b.reason) }
   @Post('leads/:id/decision') @HttpCode(200) decide(@Me() me: Actor, @Id() id: string, @Input(LeadDecision) b: z.infer<typeof LeadDecision>) { return this.leadsService.decide(me, id, b.decision, b.partnerMessage, b.internalNote) }
 
@@ -113,10 +117,10 @@ export class DeskController {
   }
   @Get('deals/:id') deal(@Id() id: string) {
     return this.read(async (tx) => ({
-      deal: await must(tx.row(`SELECT o.*, p.name AS product_name, p.brand_mode, p.sales_control, p.currency, p.billing, l.company_name AS customer_name, l.country, l.contact_name, l.contact_email, l.contact_phone, l.requirement, l.protected_until, po.name AS partner_name, so.name AS supplier_name, cp.components, cp.version AS policy_version
+      deal: await must(tx.row(`SELECT o.*, p.name AS product_name, p.brand_mode, p.sales_control, p.currency, p.billing, l.company_name AS customer_name, l.country, l.contact_name, l.contact_email, l.contact_phone, l.requirement, l.protected_until, po.name AS partner_name, o.partner_org_id = core.house() AS direct, so.name AS supplier_name, cp.components, cp.version AS policy_version
         FROM core.opportunities o JOIN core.products p ON p.id = o.product_id JOIN core.leads l ON l.id = o.lead_id JOIN core.organizations po ON po.id = o.partner_org_id JOIN core.organizations so ON so.id = o.supplier_org_id JOIN core.commission_policies cp ON cp.id = l.policy_id WHERE o.id = $1`, [id]), 'Deal'),
       shares: await tx.rows(`SELECT s.*, o.name FROM core.opportunity_shares s JOIN core.organizations o ON o.id = s.partner_org_id WHERE opportunity_id = $1 ORDER BY share_bps DESC`, [id]),
-      partners: await tx.rows(`SELECT id, name FROM core.organizations WHERE kind = 'partner' AND status = 'active' ORDER BY name`),
+      partners: await tx.rows(`SELECT id, name FROM core.organizations WHERE kind = 'partner' AND status = 'active' AND (id <> core.house() OR id IN (SELECT partner_org_id FROM core.opportunities WHERE id = $1)) ORDER BY name`, [id]),
       events: await tx.rows(`SELECT e.id, e.at, e.type, e.summary, e.actor_kind, e.details, coalesce(u.name, initcap(e.actor_kind)) AS actor, o.name AS actor_org FROM core.domain_events e LEFT JOIN core.users u ON u.id = e.actor_user_id LEFT JOIN core.organizations o ON o.id = e.actor_org_id WHERE e.opportunity_id = $1 ORDER BY e.id DESC`, [id]),
       messages: await tx.rows(`SELECT m.id, m.sender_kind, m.body, m.released_body, m.status, m.findings, m.created_at, u.name AS sender, o.name AS sender_org FROM core.messages m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id WHERE opportunity_id = $1 ORDER BY m.created_at`, [id]),
       activities: await tx.rows(`SELECT a.id, a.kind, a.summary, a.next_step, a.occurred_at, u.name AS author, o.name AS org FROM core.activities a JOIN core.users u ON u.id = a.user_id JOIN core.organizations o ON o.id = a.org_id WHERE opportunity_id = $1 ORDER BY occurred_at DESC`, [id]),

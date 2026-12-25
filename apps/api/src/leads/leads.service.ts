@@ -3,7 +3,7 @@ import { addBusinessDays, addDays, canMoveLead, type CustomerKeys, customerKeys,
 import { Inject, Injectable } from '@nestjs/common'
 import { assertHidden } from '../catalogue/catalogue.service.ts'
 import { money } from '../catalogue/policy.ts'
-import { type Actor, Clock, closeTask, Db, must, openTask, recordEvent, requireActive, RuleError, setting } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, HOUSE, must, openTask, recordEvent, requireActive, RuleError, setting } from '../shared/core.ts'
 
 /** The entity that sells to this country. The order, its invoices and its payouts all belong to it. */
 export async function entityFor(tx: Tx, country: string, currency: string): Promise<Row> {
@@ -16,7 +16,7 @@ export async function entityFor(tx: Tx, country: string, currency: string): Prom
 export interface LeadInput {
   productId: string; companyName: string; country: string; website?: string; regNo?: string
   contactName: string; contactEmail: string; contactPhone?: string; requirement: string; expectedValue?: string; consent: boolean
-  industry?: string; companySize?: string; origin?: string; expectedClose?: string; notes?: string; prospectId?: string; channels?: Array<'email' | 'phone' | 'whatsapp'>
+  industry?: string; companySize?: string; origin?: string; expectedClose?: string; notes?: string; prospectId?: string; enquiryId?: string; channels?: Array<'email' | 'phone' | 'whatsapp'>
 }
 const keysOf = (r: Row): CustomerKeys => ({ nameKey: r.name_key, country: r.country, domain: r.domain, regNo: r.reg_no, email: r.email })
 
@@ -26,21 +26,25 @@ export class LeadsService {
 
   /** Returns the same answer whether or not the customer is already taken, so a partner learns nothing from it. */
   async register(actor: Actor, input: LeadInput): Promise<{ id: string; ref: string; status: 'submitted' }> {
-    const now = this.clock.now()
+    const { id, ref } = await this.add(actor, input, false)
+    return { id, ref, status: 'submitted' }
+  }
+  private async add(actor: Actor, input: LeadInput, direct: boolean): Promise<{ id: string; ref: string; level: string }> {
+    const now = this.clock.now(), partnerId = direct ? HOUSE : actor.orgId
     return this.db.system(async (tx) => {
       await requireActive(tx, actor)
       const product = await must(tx.row(
-        `SELECT p.*, c.regulated, pr.price_minor, pol.id AS policy_id, s.supplier_org_id, so.country AS supplier_country, ps.status AS partnership, ps.agreement_version
+        `SELECT p.*, c.regulated, pr.price_minor, pol.id AS policy_id, s.supplier_org_id, so.country AS supplier_country, ps.status AS partnership, coalesce(ps.agreement_version, (SELECT max(version) FROM core.agreements)) AS agreement_version
          FROM core.products p JOIN core.categories c ON c.id = p.category_id
          JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_policies pol ON pol.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id JOIN core.organizations so ON so.id = s.supplier_org_id
-         LEFT JOIN core.partnerships ps ON ps.product_id = p.id AND ps.partner_org_id = $2 WHERE p.id = $1 AND p.status = 'published'`, [input.productId, actor.orgId]), 'Product')
-      if (product.partnership !== 'approved') throw new RuleError('You need approval to sell this product first')
+         LEFT JOIN core.partnerships ps ON ps.product_id = p.id AND ps.partner_org_id = $2 WHERE p.id = $1 AND p.status = 'published'`, [input.productId, partnerId]), 'Product')
+      if (!direct && product.partnership !== 'approved') throw new RuleError('You need approval to sell this product first')
       if (!input.consent) throw new RuleError('Confirm that the customer agreed to be contacted')
       await entityFor(tx, input.country, product.currency)
       if (product.regulated && !(await tx.row(`SELECT 1 FROM core.category_countries WHERE category_id = $1 AND country = $2`, [product.category_id, input.country]))) throw new RuleError(`This product cannot be sold in ${input.country} yet`)
 
       if (product.countries.length && !product.countries.includes(input.country)) throw new RuleError(`This product is not sold in ${input.country}`)
-      if (product.training_required && (await tx.row(`SELECT 1 FROM core.courses c WHERE c.product_id = $1 AND c.status = 'published' AND NOT EXISTS (SELECT 1 FROM core.certified x WHERE x.course_id = c.id AND x.org_id = $2 AND (x.expires_at IS NULL OR x.expires_at > $3))`, [product.id, actor.orgId, now]))) throw new RuleError('Finish the training for this product first')
+      if (!direct && product.training_required && (await tx.row(`SELECT 1 FROM core.courses c WHERE c.product_id = $1 AND c.status = 'published' AND NOT EXISTS (SELECT 1 FROM core.certified x WHERE x.course_id = c.id AND x.org_id = $2 AND (x.expires_at IS NULL OR x.expires_at > $3))`, [product.id, actor.orgId, now]))) throw new RuleError('Finish the training for this product first')
       const prospect = input.prospectId ? await must(tx.row(`SELECT p.id, e.id AS enquiry_id FROM core.prospects p LEFT JOIN core.enquiries e ON e.prospect_id = p.id WHERE p.id = $1 AND p.partner_org_id = $2 LIMIT 1`, [input.prospectId, actor.orgId]), 'Customer') : undefined
 
       // One registration at a time, so two partners submitting together are still compared with each other.
@@ -58,11 +62,11 @@ export class LeadsService {
          WHERE l.product_id = $1 AND l.customer_id = ANY ($2) AND l.status IN ('submitted', 'info_requested', 'accepted') AND (l.protected_until > $3 OR o.stage_type = 'won')
            AND coalesce(o.stage_type, 'open') <> 'lost'`, [input.productId, matches.map((m) => m.id), now]) : []
       const exact = (r: Row) => matches.some((m) => m.level === 'exact' && m.id === r.customer_id)
-      if (rivals.some((r) => r.partner_org_id === actor.orgId && exact(r))) throw new RuleError('You have already registered this customer for this product')
-      const others = rivals.filter((r) => r.partner_org_id !== actor.orgId)
-      const risks = await this.risks(tx, actor, input, product, keys, now)
+      if (rivals.some((r) => r.partner_org_id === partnerId && exact(r))) throw new RuleError(direct ? 'Your team already has a deal with this customer for this product' : 'You have already registered this customer for this product')
+      const others = rivals.filter((r) => r.partner_org_id !== partnerId)
+      const risks = direct ? [] : await this.risks(tx, actor, input, product, keys, now)
       // Another partner's exclusive area or earlier referral is a question for the desk. The partner gets the usual answer.
-      const claims = await this.claims(tx, actor, input, product, keys, now)
+      const claims = await this.claims(tx, partnerId, input, product, keys, now)
       const level = others.some(exact) ? 'exact' : others.length || claims.length ? 'similar' : 'none'
       const expected = input.expectedValue ? money(input.expectedValue, product.currency) : null
       const { score, reasons } = scoreLead({
@@ -76,27 +80,35 @@ export class LeadsService {
            expected_value_minor, consent_confirmed, conflict_level, conflict_lead_ids, submitted_at, last_activity_at, protected_until,
            prospect_id, enquiry_id, industry, company_size, origin, expected_close, notes, score, score_reasons, risks)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, true, $16, $17, $18, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29) RETURNING id, ref`,
-        [actor.orgId, actor.userId, product.id, customerId, product.policy_id, product.agreement_version, input.companyName, input.country, input.website ?? null, input.regNo ?? null, input.contactName, keys.email, input.contactPhone ?? null, input.requirement,
+        [partnerId, actor.userId, product.id, customerId, product.policy_id, product.agreement_version, input.companyName, input.country, input.website ?? null, input.regNo ?? null, input.contactName, keys.email, input.contactPhone ?? null, input.requirement,
           expected, level, others.map((o) => o.id), now, addDays(now, days),
-          prospect?.id ?? null, prospect?.enquiry_id ?? null, input.industry ?? null, input.companySize ?? null, input.origin ?? null, input.expectedClose ?? null, input.notes ?? null, score, reasons, [...claims, ...risks]]), 'Lead')
+          prospect?.id ?? null, prospect?.enquiry_id ?? input.enquiryId ?? null, input.industry ?? null, input.companySize ?? null, input.origin ?? null, input.expectedClose ?? null, input.notes ?? null, score, reasons, [...claims, ...risks]]), 'Lead')
+      if (input.enquiryId) { await tx.rows(`UPDATE core.enquiries SET partner_org_id = $2 WHERE id = $1`, [input.enquiryId, partnerId]); await closeTask(tx, `enquiry:${input.enquiryId}`) }
       if (prospect) await tx.rows(`UPDATE core.prospects SET status = 'registered' WHERE id = $1`, [prospect.id])
       // What the customer has said themselves is never overwritten by a partner.
       for (const channel of input.channels ?? (input.contactPhone ? ['email', 'phone'] : ['email'])) {
-        await tx.rows(`INSERT INTO core.consents (customer_id, partner_org_id, channel, allowed, given_by, at) SELECT $1, $2, $3, true, 'partner', $4 WHERE NOT EXISTS (SELECT 1 FROM core.consents WHERE customer_id = $1 AND partner_org_id = $2 AND channel = $3 AND given_by = 'customer')`, [customerId, actor.orgId, channel, now])
+        await tx.rows(`INSERT INTO core.consents (customer_id, partner_org_id, channel, allowed, given_by, at) SELECT $1, $2, $3, true, 'partner', $4 WHERE NOT EXISTS (SELECT 1 FROM core.consents WHERE customer_id = $1 AND partner_org_id = $2 AND channel = $3 AND given_by = 'customer')`, [customerId, partnerId, channel, now])
       }
-      await recordEvent(tx, actor, { type: 'lead.registered', subject: ['lead', lead.id], partnerOrgId: actor.orgId, supplierOrgId: product.supplier_org_id, summary: `Lead ${lead.ref} registered`, details: { conflict: level, with: others.map((o) => o.ref) } })
-      if (level === 'none') await this.askDesk(tx, lead)
+      await recordEvent(tx, actor, { type: 'lead.registered', subject: ['lead', lead.id], partnerOrgId: partnerId, supplierOrgId: product.supplier_org_id, summary: `Lead ${lead.ref} registered`, details: { conflict: level, with: others.map((o) => o.ref) } })
+      // The desk needs no approval for its own customer.
+      if (level === 'none') { if (!direct) await this.askDesk(tx, lead) }
       else await openTask(tx, { key: `conflict:${lead.id}`, kind: 'resolve_conflict', title: `Possible duplicate: ${lead.ref}`, leadId: lead.id, dueAt: addDays(now, 2) })
-      return { id: lead.id, ref: lead.ref, status: 'submitted' as const }
+      return { id: lead.id, ref: lead.ref, level }
     })
   }
+  /** A customer the desk sells to itself. A possible clash with a partner's customer waits in the list of leads instead. */
+  async sellDirect(actor: Actor, input: LeadInput): Promise<{ leadId: string; dealId?: string; place: string }> {
+    const lead = await this.add(actor, input, true)
+    const { dealId } = lead.level === 'none' ? await this.decide(actor, lead.id, 'accepted') : {}
+    return { leadId: lead.id, dealId, place: dealId ? `deals/${dealId}` : 'leads' }
+  }
 
-  private async claims(tx: Tx, actor: Actor, input: LeadInput, product: Row, keys: CustomerKeys, now: Date): Promise<string[]> {
+  private async claims(tx: Tx, partnerId: string, input: LeadInput, product: Row, keys: CustomerKeys, now: Date): Promise<string[]> {
     const exclusive = await tx.rows(`SELECT o.name FROM core.exclusivities e JOIN core.organizations o ON o.id = e.partner_org_id WHERE e.product_id = $1 AND e.partner_org_id <> $2 AND e.ends_at > $3 AND (e.country IS NULL OR e.country = $4) AND (e.industry IS NULL OR lower(e.industry) = lower($5))`,
-      [product.id, actor.orgId, now, input.country, input.industry ?? ''])
+      [product.id, partnerId, now, input.country, input.industry ?? ''])
     const touches = product.attribution === 'lead_owner' ? [] : await tx.rows(`SELECT e.ref, e.partner_org_id, o.name FROM core.enquiries e JOIN core.organizations o ON o.id = e.partner_org_id WHERE e.product_id = $1 AND (e.contact_email = $2 OR ($3::text IS NOT NULL AND e.contact_email LIKE '%@' || $3)) ORDER BY e.created_at`, [product.id, keys.email, keys.domain])
     const touch = product.attribution === 'first_touch' ? touches[0] : touches.at(-1)
-    return [...exclusive.map((x) => `${x.name} has exclusivity here`), ...(touch && touch.partner_org_id !== actor.orgId ? [`${touch.name} brought the ${product.attribution === 'first_touch' ? 'first' : 'latest'} enquiry (${touch.ref})`] : [])]
+    return [...exclusive.map((x) => `${x.name} has exclusivity here`), ...(touch && touch.partner_org_id !== partnerId ? [`${touch.name} brought the ${product.attribution === 'first_touch' ? 'first' : 'latest'} enquiry (${touch.ref})`] : [])]
   }
   private async risks(tx: Tx, actor: Actor, input: LeadInput, product: Row, keys: CustomerKeys, now: Date): Promise<string[]> {
     const r = await must(tx.row(

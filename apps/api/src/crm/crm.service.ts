@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { Row, Tx } from '@app/db'
 import { addDays } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
+import { LeadsService } from '../leads/leads.service.ts'
 import { type Actor, Clock, closeTask, Db, must, notify, openTask, queueEmail, recordEvent, requireActive, RuleError } from '../shared/core.ts'
 
 export interface ProspectInput {
@@ -9,12 +10,12 @@ export interface ProspectInput {
   requirement?: string; budget?: string; timeline?: string; origin?: string; productId?: string; notes?: string; ownerId?: string
 }
 export interface ContactInput { name: string; title?: string; email?: string; phone?: string; buyingRole: string; preferredChannel?: string; consent: boolean }
-export interface EnquiryInput { companyName: string; country: string; website?: string; contactName: string; contactEmail: string; contactPhone?: string; message: string; wantsDemo: boolean }
+export interface EnquiryInput { companyName: string; country: string; website?: string; contactName: string; contactEmail: string; contactPhone?: string; message: string; wantsDemo: boolean; wantsQuote?: boolean }
 
 /** A partner's own customer list, its referral links, and the enquiries they bring in. */
 @Injectable()
 export class CrmService {
-  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock) {}
+  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(LeadsService) private leads: LeadsService) {}
 
   // Prospects -------------------------------------------------------------------------
   async saveProspect(me: Actor, p: ProspectInput, id?: string): Promise<{ id: string }> {
@@ -79,17 +80,19 @@ export class CrmService {
     await this.db.system((tx) => tx.rows(`INSERT INTO core.link_visits (link_id, day, visits) SELECT id, $2, 1 FROM core.referral_links WHERE code = $1 AND active ON CONFLICT (link_id, day) DO UPDATE SET visits = core.link_visits.visits + 1`, [code, this.clock.now()]))
   }
   /** Someone asked about a product. Through a referral page it goes straight to that partner; otherwise the platform picks one. */
-  async enquire(slug: string, e: EnquiryInput, from: { code?: string; customerId?: string; partnerOrgId?: string } = {}): Promise<{ ref: string }> {
+  async enquire(slug: string, e: EnquiryInput, from: { code?: string; customerId?: string; partnerOrgId?: string; accountId?: string } = {}): Promise<{ ref: string }> {
     return this.db.system(async (tx) => {
       const p = await must(tx.row(`SELECT id, name FROM core.products WHERE slug = $1 AND status = 'published'`, [slug]), 'Product')
-      const link = from.code ? await tx.row(`SELECT id, partner_org_id FROM core.referral_links WHERE code = $1 AND product_id = $2 AND active`, [from.code, p.id]) : undefined
+      // A customer who came through a partner's link stays with that partner for every product the partner sells.
+      const account = from.accountId ? await tx.row(`SELECT referral_link_id AS id, referred_partner_id AS partner_org_id FROM core.organizations WHERE id = $1 AND referred_partner_id IS NOT NULL`, [from.accountId]) : undefined
+      const link = account ?? (from.code ? await tx.row(`SELECT id, partner_org_id FROM core.referral_links WHERE code = $1 AND active`, [from.code]) : undefined)
       const wanted = link?.partner_org_id ?? from.partnerOrgId
       // A partner who may no longer sell this product does not receive the enquiry.
       const partner = wanted ? await tx.row(`SELECT o.id, o.name FROM core.organizations o JOIN core.partnerships ps ON ps.partner_org_id = o.id AND ps.product_id = $2 AND ps.status = 'approved' WHERE o.id = $1 AND o.status = 'active'`, [wanted, p.id]) : undefined
-      const row = await must(tx.row(`INSERT INTO core.enquiries (product_id, link_id, referred_by_customer_id, company_name, country, website, contact_name, contact_email, contact_phone, message, wants_demo, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
-        [p.id, link?.id ?? null, from.customerId ?? null, e.companyName, e.country, e.website ?? null, e.contactName, e.contactEmail, e.contactPhone ?? null, e.message, e.wantsDemo, this.clock.now()]), 'Enquiry')
+      const row = await must(tx.row(`INSERT INTO core.enquiries (product_id, link_id, referred_by_customer_id, company_name, country, website, contact_name, contact_email, contact_phone, message, wants_demo, created_at, wants_quote) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+        [p.id, link?.id ?? null, from.customerId ?? null, e.companyName, e.country, e.website ?? null, e.contactName, e.contactEmail, e.contactPhone ?? null, e.message, e.wantsDemo, this.clock.now(), e.wantsQuote ?? false]), 'Enquiry')
       if (partner) await this.give(tx, row, partner.id, p.name)
-      else await openTask(tx, { key: `enquiry:${row.id}`, kind: 'assign_enquiry', title: `Choose a partner for ${row.ref} (${p.name}, ${e.country})`, dueAt: addDays(this.clock.now(), 1) })
+      else await openTask(tx, { key: `enquiry:${row.id}`, kind: 'assign_enquiry', title: `Answer ${row.ref}, or choose a partner for it (${p.name}, ${e.country})`, dueAt: addDays(this.clock.now(), 1) })
       const { name: platform } = await must(tx.row(`SELECT name FROM core.organizations WHERE kind = 'platform'`), 'Platform')
       await queueEmail(tx, { to: e.contactEmail, template: 'enquiry', values: { name: e.contactName, product: p.name, ref: row.ref, partner: partner?.name ?? platform } })
       await recordEvent(tx, 'customer', { type: 'enquiry.received', subject: ['enquiry', row.id], partnerOrgId: partner?.id, summary: `Enquiry ${row.ref} received` })
@@ -106,11 +109,19 @@ export class CrmService {
       await recordEvent(tx, me, { type: 'enquiry.assigned', subject: ['enquiry', id], partnerOrgId, summary: `Enquiry ${e.ref} given to a partner` })
     })
   }
+  /** The desk answers this enquiry itself. Opens a deal unless the customer looks like one a partner already registered. */
+  async sellDirect(me: Actor, id: string): Promise<{ leadId: string; dealId?: string; place: string }> {
+    const e = await must(this.db.system((tx) => tx.row(`SELECT * FROM core.enquiries WHERE id = $1`, [id])), 'Enquiry')
+    if (e.partner_org_id) throw new RuleError('This enquiry is already being handled')
+    return this.leads.sellDirect(me, {
+      productId: e.product_id, enquiryId: id, companyName: e.company_name, country: e.country, website: e.website ?? undefined, contactName: e.contact_name, contactEmail: e.contact_email, contactPhone: e.contact_phone ?? undefined, requirement: e.message, consent: true, origin: 'Enquiry',
+    })
+  }
   private async give(tx: Tx, e: Row, partnerOrgId: string, product: string): Promise<void> {
     const p = await must(tx.row(`INSERT INTO core.prospects (partner_org_id, name, country, website, requirement, origin, product_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
       [partnerOrgId, e.company_name, e.country, e.website, e.message, e.link_id ? 'Referral link' : e.referred_by_customer_id ? 'Customer recommendation' : 'Platform enquiry', e.product_id, this.clock.now()]), 'Customer')
     await tx.rows(`INSERT INTO core.prospect_contacts (prospect_id, name, email, phone, consent, consent_at) VALUES ($1, $2, $3, $4, true, $5)`, [p.id, e.contact_name, e.contact_email, e.contact_phone, this.clock.now()])
     await tx.rows(`UPDATE core.enquiries SET partner_org_id = $2, prospect_id = $3 WHERE id = $1`, [e.id, partnerOrgId, p.id])
-    await notify(tx, { orgId: partnerOrgId, action: 'leads', title: `New enquiry about ${product} from ${e.company_name}${e.wants_demo ? ', asking for a demo' : ''}`, place: 'prospects', email: true })
+    await notify(tx, { orgId: partnerOrgId, action: 'leads', title: `New enquiry about ${product} from ${e.company_name}${e.wants_demo ? ', asking for a demo' : e.wants_quote ? ', asking for a quote' : ''}`, place: 'prospects', email: true })
   }
 }

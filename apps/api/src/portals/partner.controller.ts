@@ -14,7 +14,7 @@ export const Stage = z.object({ to: text(60), evidence: z.record(z.string(), z.s
 export const Activity = z.object({ kind: z.enum(['call', 'email', 'whatsapp', 'meeting', 'demo', 'visit', 'proposal', 'feedback', 'negotiation', 'objection', 'note']), summary: text(), nextStep: optionalText(500), occurredAt: z.iso.datetime({ offset: true }).optional() })
 export const Message = z.object({ body: text(5000) })
 const Apply = z.object({ agreementVersion: z.number().int(), pitch: optionalText() })
-const Lead = z.object({
+export const Lead = z.object({
   productId: uuid, companyName: text(200), country, website: optionalText(200), regNo: optionalText(60), contactName: text(120),
   contactEmail: email, contactPhone: optionalText(40), requirement: text(), expectedValue: amount.optional(), consent: z.boolean(),
   industry: optionalText(60), companySize: optionalText(40), origin: optionalText(80), expectedClose: day.optional(), notes: optionalText(), prospectId: uuid.optional(), channels: z.array(z.enum(['email', 'phone', 'whatsapp'])).max(3).optional(),

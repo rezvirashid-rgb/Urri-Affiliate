@@ -4,7 +4,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { assertHidden, hiddenNames } from '../catalogue/catalogue.service.ts'
 import { readPolicy } from '../catalogue/policy.ts'
 import { LeadsService } from '../leads/leads.service.ts'
-import { type Actor, Clock, Db, must, NotFound, notify, notifyDesk, openTask, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
+import { type Actor, Clock, Db, HOUSE, must, NotFound, notify, notifyDesk, openTask, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
 
 @Injectable()
 export class PipelineService {
@@ -43,7 +43,7 @@ export class PipelineService {
 
   /** Pay for a step before the sale is never automatic: the platform looks at the evidence first. */
   private async askMilestones(tx: Tx, deal: Row, reached: StageType): Promise<void> {
-    if (reached === 'lost' || reached === 'open') return
+    if (reached === 'lost' || reached === 'open' || deal.partner_org_id === HOUSE) return
     const { components } = await must(tx.row(`SELECT cp.components FROM core.leads l JOIN core.commission_policies cp ON cp.id = l.policy_id WHERE l.id = $1`, [deal.lead_id]), 'Policy')
     for (const c of readPolicy(components).components) {
       if (c.kind !== 'milestone' || (c.stage === 'demo' && reached !== 'demo')) continue

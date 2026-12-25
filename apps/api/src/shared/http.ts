@@ -16,7 +16,12 @@ export const Public = () => SetMetadata(AUDIENCE, 'public')
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES, roles)
 /** The kind of work a partner or company member's role must cover. Platform routes use @Roles. */
 export const Can = (action: Action) => SetMetadata(CAN, action)
-export const Me = createParamDecorator((_: unknown, ctx: ExecutionContext): Actor => ctx.switchToHttp().getRequest().actor)
+export const Me = createParamDecorator((_: unknown, ctx: ExecutionContext): Actor<OrgKind> => ctx.switchToHttp().getRequest().actor)
+
+/** The key to a customer's own pages: a private link, or `me` with a signed-in session. */
+export interface PortalKey { token: string; session?: string }
+const bearer = (req: Request) => /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
+export const Key = createParamDecorator((_: unknown, ctx: ExecutionContext): PortalKey => { const req = ctx.switchToHttp().getRequest<Request>(); return { token: String(req.params.token), session: bearer(req) } })
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -25,8 +30,8 @@ export class AuthGuard implements CanActivate {
     const targets = [ctx.getHandler(), ctx.getClass()]
     const audience = this.reflector.getAllAndOverride<OrgKind[] | 'public' | undefined>(AUDIENCE, targets)
     if (audience === 'public') return true
-    const req = ctx.switchToHttp().getRequest<Request & { actor?: Actor }>()
-    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
+    const req = ctx.switchToHttp().getRequest<Request & { actor?: Actor<OrgKind> }>()
+    const token = bearer(req)
     const actor = token ? await this.identity.actorFor(token) : undefined
     if (!actor) throw new UnauthorizedException('Please sign in')
     if (!audience?.includes(actor.kind)) throw new ForbiddenException('Not available for your account')

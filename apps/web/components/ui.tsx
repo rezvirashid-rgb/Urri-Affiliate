@@ -12,6 +12,7 @@ type Item = [href: string, label: string, needs?: string]
 const NAV: Record<Me['kind'], Item[][]> = {
   partner: [[['/partner', 'Today'], ['/partner/tasks', 'Tasks']], [['/partner/products', 'Products'], ['/partner/training', 'Training']], [['/partner/customers', 'My customers', 'leads'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals']],
     [['/partner/earnings', 'Earnings', 'money'], ['/partner/insights', 'Results', 'insights']], [['/partner/support', 'Support', 'support'], ['/partner/team', 'Team'], ['/partner/account', 'Account']]],
+  customer: [[['/my', 'Overview'], ['/my/ask', 'Ask or get a quote']], [['/#products', 'All products'], ['/my/saved', 'Saved products']], [['/my/company', 'Company and team']]],
   platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/training', 'Training']], [['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Demos'], ['/desk/quotes', 'Quotes']],
     [['/desk/messages', 'Held messages'], ['/desk/support', 'Support']], [['/desk/sales', 'Sales and profit'], ['/desk/money', 'Money'], ['/desk/insights', 'Results']], [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
 }
@@ -26,7 +27,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
       <aside className="spine">
         <Link href="/" className="brand">{PLATFORM}</Link>
         <nav aria-label="Main">{NAV[kind].map((group, i) => <div key={i}>{group.filter(([, , needs]) => !needs || user.can.includes(needs)).map(([href, label]) => <NavLink key={href} href={href}>{label}</NavLink>)}</div>)}</nav>
-        <div className="who"><strong>{user.orgName}</strong><Link href={`${home}/profile`}>{user.name}</Link><Link href={`${home}/news`}>{user.unread ? <strong>{user.unread} new</strong> : 'Notifications'}</Link><form action={signOut}><button>Sign out</button></form></div>
+        <div className="who"><strong>{user.orgName}</strong><Link href={`${home}/profile`}>{user.name}</Link>{kind !== 'customer' && <Link href={`${home}/news`}>{user.unread ? <strong>{user.unread} new</strong> : 'Notifications'}</Link>}<form action={signOut}><button>Sign out</button></form></div>
       </aside>
       <main className="page">
         {user.orgStatus !== 'active' && <p className="notice">{user.orgStatus === 'pending' ? 'Your account is waiting for approval. You can look around, and start work once it is approved.' : 'Your account is suspended. Contact the platform team.'}</p>}
@@ -110,10 +111,10 @@ export function Thread({ messages, base, hint }: { messages: Row[]; base: string
   )
 }
 
-export function Activities({ items, base }: { items: Row[]; base: string }) {
+export function Activities({ items, base, empty = 'Log your calls and meetings here. Each entry extends your lead protection.' }: { items: Row[]; base: string; empty?: string }) {
   return (
     <section><h2>Activity log</h2>
-      {items.length === 0 ? <Empty>Log your calls and meetings here. Each entry extends your lead protection.</Empty> :
+      {items.length === 0 ? <Empty>{empty}</Empty> :
         <ul className="notes">{items.map((a) => <li key={a.id}><strong>{a.kind.charAt(0).toUpperCase() + a.kind.slice(1)}, {day(a.occurred_at)}</strong><p>{a.summary}</p>{a.next_step && <p className="next">Next: {a.next_step}</p>}<small>{a.author}{a.org ? `, ${a.org}` : ''}</small></li>)}</ul>}
       <details className="open"><summary>Log an activity</summary><div>
         <Form to={{ path: `${base}/activities`, done: 'Logged' }} submit="Save activity">

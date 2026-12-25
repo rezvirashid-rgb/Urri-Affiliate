@@ -1,16 +1,21 @@
 import Link from 'next/link'
-import { Field, Form } from '@/components/form.tsx'
-import { countryName, day, Empty, Head, Money, Status } from '@/components/ui.tsx'
+import { Field, Form, Open } from '@/components/form.tsx'
+import { CountrySelect, countryName, day, Empty, Head, Money, Status } from '@/components/ui.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
 export default async function Leads() {
-  const leads = await load<Row[]>('/desk/leads')
-  return <><Head title="Leads" />{leads.length === 0 ? <Empty>No leads yet.</Empty> : <ul className="review">{leads.map((l) => {
+  const [leads, { products }] = await Promise.all([load<Row[]>('/desk/leads'), load('/desk/products')])
+  const live = products.filter((p: Row) => p.status === 'published')
+  return <><Head title="Leads">Businesses your partners want to sell to. Customers you sell to yourself go straight to Deals.</Head>
+    {live.length > 0 && <Open label="Add your own customer"><Form to={{ path: '/desk/leads', next: '/desk/:place' }} submit="Open a direct deal">
+      <Field label="Product" wide><select name="productId">{live.map((p: Row) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field><Field label="Company"><input name="companyName" required /></Field><Field label="Country"><CountrySelect /></Field><Field label="Contact person"><input name="contactName" required /></Field><Field label="Email"><input name="contactEmail" type="email" required /></Field><Field label="Phone"><input name="contactPhone" type="tel" /></Field><Field label="Website"><input name="website" /></Field><Field label="What do they need?" wide><textarea name="requirement" rows={3} required /></Field>
+      <label className="check wide"><input type="checkbox" name="consent:bool" required /><span>The customer agreed to be contacted.</span></label></Form></Open>}
+    {leads.length === 0 ? <Empty>No leads yet.</Empty> : <ul className="review">{leads.map((l) => {
     const open = l.status === 'submitted' || l.status === 'info_requested'
     return <li key={l.id}>
       <div className="title"><h2>{l.company_name}</h2><Status v={l.status} label={l.status === 'submitted' ? 'To decide' : undefined} /><small>{l.ref}, {l.product_name}, {countryName(l.country)}, {day(l.submitted_at)}</small></div>
       <p>{l.requirement}</p>
-      <p>Introduced by {l.partner_name}, supplied by {l.supplier_name}</p>
+      <p>{l.partner_name === 'Direct sales' ? 'Your own customer' : `Introduced by ${l.partner_name}`}, supplied by {l.supplier_name}</p>
       <p>{[l.contact_name, l.contact_email, l.contact_phone, l.website].filter(Boolean).join(', ')}{l.expected_value_minor && <>, expected value <Money v={l.expected_value_minor} c={l.currency} /></>}</p>
       {l.score !== null && <p>Lead score {l.score} of 100{l.score_reasons.length > 0 && <small>. {l.score_reasons.join(', ')}</small>}</p>}
       {l.risks.length > 0 && <p className="notice"><strong>Check:</strong> {l.risks.join(', ')}</p>}

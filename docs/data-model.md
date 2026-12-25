@@ -57,10 +57,13 @@ erDiagram
   quotes |o--o| orders : "becomes when accepted"
   orders ||--o{ onboarding_steps : needs
   customers ||--o{ customer_links : "opens the portal with"
+  organizations ||--o{ saved_products : "keeps, as a customer"
   customers ||--o{ ratings : gives
   customers ||--o{ consents : decides
   tickets ||--o{ ticket_messages : contains
 ```
+
+A customer account is an organization of kind `customer`. It is not tied to one `customers` row: confirmed email addresses decide which deals it opens.
 
 `payables` holds both what a supplier is owed and what a partner is owed. `domain_events`, `tasks`, `notifications`, `outbox`, `files` and `settings` apply across the system.
 

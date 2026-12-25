@@ -25,7 +25,7 @@ flowchart LR
 | `apps/api/leads` | Registration, duplicate check, score, warnings, decision |
 | `apps/api/pipeline` | Stages, activities, messages, shares, demos |
 | `apps/api/billing` | Quotes, orders, invoices, payments, refunds, chargebacks, ledger, plan fees, payouts |
-| `apps/api/customers` | Private customer links and everything a customer can do |
+| `apps/api/customers` | Private customer links, customer accounts, and everything a customer can do in both |
 | `apps/api/support` | Support requests, disputes and appeals |
 | `apps/api/insights` | Results, forecast, statements, spreadsheets |
 | `apps/api/files`, `outbox`, `assistant` | Documents, email and webhook delivery, AI drafts |

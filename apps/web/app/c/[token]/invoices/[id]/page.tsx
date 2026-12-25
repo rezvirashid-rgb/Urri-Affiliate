@@ -2,12 +2,13 @@ import Link from 'next/link'
 import { Sums } from '@/components/deal.tsx'
 import { Form, Print } from '@/components/form.tsx'
 import { day, DealFacts, Head, Money, Status } from '@/components/ui.tsx'
+import { placeOf } from '@/components/portal.tsx'
 import { load } from '@/lib/api.ts'
 
 export default async function Invoice({ params }: { params: Promise<{ token: string; id: string }> }) {
   const p = await params, token = encodeURIComponent(p.token), path = `/portal/${token}/invoices/${encodeURIComponent(p.id)}`
   const { invoice: i, order: o, testPayments } = await load(path)
-  return <article className="paper"><p className="screen-only"><Link href={`/c/${token}`}>All orders and invoices</Link></p>
+  return <article className="paper"><p className="screen-only"><Link href={placeOf(token)}>All orders and invoices</Link></p>
     <Head title={`Invoice ${i.ref}`}>{o.product_name} for {o.customer_name}</Head>
     <DealFacts rows={[['Sold by', o.seller_name], ['Order', o.ref], ['Period', o.billing === 'one_time' ? null : `Payment ${i.period_no}`], ['Date', day(i.created_at)], ['Due', day(i.due_at)], ['Status', <Status key="s" v={i.status} />], ['Paid on', day(i.paid_at)]]} />
     <Sums d={i} />{i.refunded_minor !== '0' && <p>Refunded <Money v={i.refunded_minor} c={i.currency} /></p>}

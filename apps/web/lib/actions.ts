@@ -2,7 +2,7 @@
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
-import { api, homeOf, SESSION } from './api.ts'
+import { api, homeOf, refCode, SESSION } from './api.ts'
 import { toBody } from './form.ts'
 
 export interface FormState { error?: string; done?: string; link?: string; secret?: string; text?: string }
@@ -35,7 +35,9 @@ export async function send(target: Target, _previous: FormState, form: FormData)
 export type SignIn = '/auth/login' | '/auth/register' | `/auth/invites/${string}`
 export async function signIn(path: SignIn, _previous: FormState, form: FormData): Promise<FormState> {
   if (!/^\/auth\/(login|register|invites\/[\w-]+)$/.test(path)) return { error: 'Invalid request' }
-  const r = await api(path, { method: 'POST', body: await toBody(form) }).catch(() => null)
+  const input = await toBody(form) as Record<string, unknown>
+  if (input.kind === 'customer') input.code = await refCode()
+  const r = await api(path, { method: 'POST', body: input }).catch(() => null)
   if (!r) return { error: FAILED }
   const body = await r.json()
   if (!r.ok) return { error: String(body.message) }

@@ -14,7 +14,7 @@ export const signIn = async (browser: Browser, email: string) => {
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Password').fill(DEMO)
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await page.getByRole('heading', { name: 'Today' }).waitFor()
+  await page.getByRole('heading', { name: /^(Today|Hello)/ }).first().waitFor()
   return page
 }
 export const row = (page: Page, text: string) => page.locator('.review > li, .shelf > li, tbody tr').filter({ hasText: text }).first()

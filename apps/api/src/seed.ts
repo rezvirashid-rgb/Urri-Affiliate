@@ -34,7 +34,7 @@ const portalOf = async (email: string) => /\/c\/([\w-]+)/.exec((await db.system(
 
 try {
   await loadReference(db, { name: 'Nadia Karim', email: 'desk@demo.test', password: PASSWORD }, process.env.PLATFORM_NAME ?? 'Referral Program')
-  if (await db.system((tx) => tx.row(`SELECT 1 FROM core.organizations WHERE kind <> 'platform'`))) throw new Error('The database already has data. Run "pnpm db:reset" first.')
+  if (await db.system((tx) => tx.row(`SELECT 1 FROM core.organizations WHERE kind <> 'platform' AND id <> core.house()`))) throw new Error('The database already has data. Run "pnpm db:reset" first.')
   const desk = as((await http('POST', '/auth/login', { email: 'desk@demo.test', password: PASSWORD })).token)
 
   const join = async (orgName: string, country: string, name: string, email: string, more: object = {}, approve = true) => {
@@ -207,6 +207,14 @@ try {
   await http('GET', `/public/links/${code}`)
   const ask = (more: object) => http('POST', '/public/enquiries', { product: 'people-desk', contactPhone: '+971 50 000 0000', wantsDemo: true, consent: true, ...more })
   await ask({ code, companyName: 'Oasis Laundry', country: 'AE', contactName: 'Layla Nasser', contactEmail: 'layla@oasislaundry.example', message: '45 staff in two shifts. We need attendance and payslips.' })
+  // Two customers without a partner's help: one the desk sold to itself, and one with an account.
+  const own = await desk('POST', '/desk/leads', { productId: hr, companyName: 'Fjord Dental', country: 'NO', website: 'fjorddental.example', contactName: 'Ingrid Dahl', contactEmail: 'ingrid@fjorddental.example', requirement: 'Shifts and payslips for 30 people in three clinics.', consent: true })
+  await payAll((await desk('POST', `/desk/deals/${own.dealId}/win`, { quantity: 1, taxBps: 2500 })).customerToken)
+  const account = as((await http('POST', '/auth/register', { kind: 'customer', orgName: 'Lotus Cafes', country: 'SG', name: 'Hana Ong', email: 'hana@lotuscafes.example', password: PASSWORD })).token)
+  await db.system((tx) => tx.rows(`UPDATE core.users SET email_verified_at = $1 WHERE email = 'hana@lotuscafes.example'`, [new Date(now)]))
+  const { products: shelf } = await http('GET', '/public/products')
+  for (const p of shelf.filter((x: Json) => x.id !== hr).slice(0, 2)) await account('POST', `/my/saved/${p.id}`)
+  await account('POST', '/my/enquiries', { product: shelf.find((x: Json) => x.id !== hr).slug, message: 'Would this work next to People Desk? We have nine cafes.', wantsQuote: true, consent: true })
   await ask({ companyName: 'Penang Books', country: 'MY', contactName: 'Jun Ho', contactEmail: 'jun@penangbooks.example', message: 'Six shops. How long does the start take?' })
   await lumen('POST', `/work/deals/${kit}/quotes`, { quantity: 1, discountBps: 2000, scope: 'People Desk for six shops', terms: 'Billed every month' })
   await rafi('POST', `/account/deals/${delta}/comments`, { body: 'Omar decides alone. Keep emails short.' })

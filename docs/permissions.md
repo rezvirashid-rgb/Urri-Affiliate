@@ -9,6 +9,7 @@
 | Add, check or see a full payout account | Own, last 4 digits | | ✓ | ✓ |
 | Approve or suspend accounts | | | | ✓ |
 | Register a lead | ✓ | | | |
+| Open a direct deal, from an enquiry or for a known customer | | ✓ | ✓ | ✓ |
 | Move a deal | If shared or partner-led | ✓ | ✓ | ✓ |
 | Confirm a win or a delivery | | ✓ | ✓ | ✓ |
 | Review held messages and files | | ✓ | ✓ | ✓ |
@@ -26,5 +27,12 @@ The first person is the admin and invites others by email. "All" includes the te
 | Admin | All |
 | Salesperson | Products, customers, leads, deals, support |
 | Finance | Money and results |
+
+| Customer role | Can do |
+|---|---|
+| Admin | All: company details and the team as well |
+| Member | Ask, save products, accept quotes, pay, get support |
+
+A customer account opens the deals whose contact email equals a **confirmed** email of someone in the account. Until then it shows only what the account did itself. Private links keep working without an account.
 
 An API key has the role of the person who made it and stops when that person is removed.

@@ -27,7 +27,7 @@ The platform is always the seller or authorised reseller. The owner adds every p
 | 5 Demos | Request, free times, schedule, confirm, reminders, calendar file, attendance, result, rating | Two-way calendar sync |
 | 6 Quotes and orders | Options, discounts, approval, versions, acceptance by name, printable quote and invoice, documents | Certified e-signature |
 | 7 Commission and payouts | Every commission type in the brief, shares, ledger, statements, tax kept back, limits, requests, chargebacks | Real gateways, automatic bank payouts, bank statement matching |
-| 8 Customer portal | Quotes, orders, invoices, onboarding, demos, support, documents, ratings, contact choices, referring others | |
+| 8 Customer portal | Account with a team and saved products, or a private link without one. Questions, quotes, orders, invoices, onboarding, demos, support, documents, ratings, contact choices, referring others | |
 | 9 Communication | Screened messages, notes with mentions, notifications, email texts, webhooks, click to email, call or WhatsApp | Automatic WhatsApp and SMS, video calls |
 | 10 Enablement | Sales material with a hidden-name check, courses, tests, certificates, referral pages, QR codes | Video hosting |
 | 11 Analytics | Results for the owner and partners, forecast, renewals, customer health, demand, winning patterns, spreadsheets | Prediction by machine learning |
@@ -47,6 +47,8 @@ An AI sales assistant drafts emails, answers and next steps for partners once an
 | A quote by email is easy to dispute | The customer accepts with name, role, time, internet address and a fingerprint of the terms | Built |
 | Paying early leaves the platform carrying refunds | Money is released after payment, delivery and a refund period | Built |
 | A price could sell at a loss | A margin guard blocks it unless finance or an admin gives a reason | Built |
+| A stranger could register with a customer's address | Orders appear only after the address is confirmed from inside the same account. A new password by email ends every other session | Built |
+| A customer who came through a partner returns alone | The link is remembered for 90 days, and the account stays with that partner | Built |
 | Two partners register the same customer | Both see "under review". Only the desk sees the conflict | Built |
 | Industries sell differently | Four workflow templates share fixed stage types | Built |
 | "Lifetime Revenue Rights" can read as an investment | Renamed to revenue entitlement: contractual, not transferable, with clear end conditions | Built |

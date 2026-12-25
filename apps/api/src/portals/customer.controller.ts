@@ -11,7 +11,7 @@ import { Db, must, NotFound } from '../shared/core.ts'
 import { country, email, Id, Input, limit, optionalText, Public, Query, text } from '../shared/http.ts'
 
 export const Enquiry = z.object({
-  product: text(120), companyName: text(200), country, website: optionalText(200), contactName: text(120), contactEmail: email, contactPhone: optionalText(40), message: text(), wantsDemo: z.boolean().default(false),
+  product: text(120), companyName: text(200), country, website: optionalText(200), contactName: text(120), contactEmail: email, contactPhone: optionalText(40), message: text(), wantsDemo: z.boolean().default(false), wantsQuote: z.boolean().default(false),
   consent: z.literal(true, 'Please confirm that we may contact you'),
 })
 

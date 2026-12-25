@@ -29,7 +29,7 @@ export class AdminController {
   // Organizations
   @Get('organizations/:id') organization(@Id() id: string) {
     return this.read(async (tx) => ({
-      organization: await must(tx.row(`SELECT o.*, l.name AS lead_partner, coalesce(o.plan_id, (SELECT d.id FROM core.plans d WHERE d.kind = o.kind AND d.is_default)) AS plan FROM core.organizations o LEFT JOIN core.organizations l ON l.id = o.lead_partner_id WHERE o.id = $1 AND o.kind <> 'supplier'`, [id]), 'Organization'),
+      organization: await must(tx.row(`SELECT o.*, l.name AS lead_partner, coalesce(o.plan_id, (SELECT d.id FROM core.plans d WHERE d.kind = o.kind AND d.is_default)) AS plan FROM core.organizations o LEFT JOIN core.organizations l ON l.id = o.lead_partner_id WHERE o.id = $1 AND o.id <> core.house() AND o.kind <> 'supplier'`, [id]), 'Organization'),
       members: await tx.rows(`SELECT u.id, u.name, u.email, u.phone, u.email_verified_at IS NOT NULL AS email_verified, m.role, m.joined_at FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY m.joined_at`, [id]),
       documents: await tx.rows(`SELECT id, label, mime, size, created_at FROM core.files WHERE org_id = $1 AND purpose = 'verification' ORDER BY created_at DESC`, [id]),
       payoutAccounts: await tx.rows(`SELECT id, method, holder, institution, country, hint, status, created_at FROM core.payout_accounts WHERE org_id = $1 AND status <> 'replaced' ORDER BY created_at DESC`, [id]),

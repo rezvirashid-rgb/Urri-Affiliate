@@ -31,6 +31,7 @@ Open http://localhost:3000. `db:reset` erases the database it points at. Demo ac
 | desk@demo.test | Platform team |
 | rafi@demo.test, lumen@demo.test | Sales partners. Lumen leads a team |
 | mira@demo.test | Sales partner invited by Lumen |
+| hana@lotuscafes.example | Customer with an account |
 
 `pnpm db:seed` also prints two private customer pages: a full customer portal and a single order page.
 
@@ -78,7 +79,7 @@ The assistant sends published product facts and the partner's question to Anthro
 | `pnpm test` | Money, commission, attribution and rules |
 | `pnpm test:db` | Ledger, permissions and append-only records in PostgreSQL |
 | `pnpm test:api` | Whole deals through the API, including the search for leaked supplier names |
-| `pnpm --filter @app/web build && pnpm test:e2e` | In a browser: one sale from a new product to payout, a spreadsheet import, one customer from a referral link to a rating, and every screen for each role on desktop and phone width |
+| `pnpm --filter @app/web build && pnpm test:e2e` | In a browser: one sale from a new product to payout, a customer who registers and buys without a partner, a spreadsheet import, one customer from a referral link to a rating, and every screen for each role on desktop and phone width |
 
 ## Read more
 

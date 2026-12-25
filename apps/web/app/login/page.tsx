@@ -16,7 +16,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
           <Field label="Password" wide><input name="password" type="password" autoComplete="current-password" required /></Field>
         </Form>
         <p><Link href="/forgot">Forgot your password?</Link></p>
-        <p>New here? <Link href="/register">Create a partner account</Link>.</p>
+        <p>New here? <Link href="/register">Create a customer account</Link>, or <Link href="/register/partner">register as a sales partner</Link>.</p>
       </main>
     </div>
   )

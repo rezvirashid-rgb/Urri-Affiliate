@@ -22,10 +22,13 @@ export class NotFound extends HttpException {
 }
 
 /** Kinds that can sign in. Suppliers are organizations too, but only as private records of the desk. */
-export type OrgKind = 'platform' | 'partner'
+export type OrgKind = 'platform' | 'partner' | 'customer'
+/** Holds the deals of the owner's own team. See migration 007. */
+export const HOUSE = 'd1ec7000-0000-4000-8000-000000000001'
 /** One of the roles listed for this kind of organization in the domain library. */
 export type Role = string
-export interface Actor { userId: string; userName: string; orgId: string; orgName: string; kind: OrgKind; role: Role }
+/** Without a type argument: someone who sells, on the desk or for a partner. */
+export interface Actor<K extends OrgKind = 'platform' | 'partner'> { userId: string; userName: string; orgId: string; orgName: string; kind: K; role: Role }
 
 export async function must<T extends Row = Row>(row: Promise<T | undefined>, what: string): Promise<T> {
   const found = await row
@@ -48,7 +51,7 @@ export interface EventInput {
 }
 
 /** Adds to the audit log in the same transaction as the change it describes. */
-export async function recordEvent(tx: Tx, actor: Actor | 'system' | 'customer', e: EventInput): Promise<void> {
+export async function recordEvent(tx: Tx, actor: Actor<OrgKind> | 'system' | 'customer', e: EventInput): Promise<void> {
   const who = typeof actor === 'string' ? { userId: null, orgId: null, kind: actor } : actor
   await tx.rows(
     `INSERT INTO core.domain_events (type, actor_user_id, actor_org_id, actor_kind, subject_type, subject_id, opportunity_id, partner_org_id, supplier_org_id, visible_to, summary, details)
@@ -61,7 +64,7 @@ export async function recordEvent(tx: Tx, actor: Actor | 'system' | 'customer', 
   const deal = e.opportunityId ? await tx.row(`SELECT o.ref, o.partner_org_id, l.company_name FROM core.opportunities o JOIN core.leads l ON l.id = o.lead_id WHERE o.id = $1`, [e.opportunityId]) : undefined
   const notice = { action: /^(payment|payout|invoice)/.test(e.type) ? 'money' : 'deals', title: deal ? `${e.summary}: ${deal.company_name}` : e.summary, opportunityId: e.opportunityId, email: EMAILED.has(e.type) } as const
   const partner: string | undefined = e.partnerOrgId ?? deal?.partner_org_id
-  if (partner && e.visibleTo.includes('partner') && partner !== who.orgId) {
+  if (partner && partner !== HOUSE && e.visibleTo.includes('partner') && partner !== who.orgId) {
     await notify(tx, { ...notice, orgId: partner })
     await queueWebhooks(tx, partner, { type: e.type, summary: e.summary, dealId: e.opportunityId ?? null, dealRef: deal?.ref ?? null })
   }
@@ -74,6 +77,7 @@ const EMAILED = new Set(['deal.opened', 'order.created', 'payment.received', 'pa
 export interface Notice { orgId: string; action?: Action; userId?: string; title: string; opportunityId?: string | null; place?: string; email?: boolean }
 /** Tells the people in an organization whose role covers this kind of work. */
 export async function notify(tx: Tx, n: Notice): Promise<void> {
+  if (n.orgId === HOUSE) return notifyDesk(tx, n)
   const people = await tx.rows(`SELECT u.id, u.email, u.notify_email, m.role, o.kind FROM core.memberships m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id WHERE m.org_id = $1 AND ($2::uuid IS NULL OR u.id = $2)`, [n.orgId, n.userId ?? null])
   for (const p of people) {
     if (n.action && !ORG_ROLES[p.kind as OrgKind]?.[p.role]?.can.includes(n.action)) continue
@@ -108,16 +112,16 @@ export async function setting(tx: Tx, key: string): Promise<number> {
   return (await must(tx.row(`SELECT value FROM core.settings WHERE key = $1`, [key]), `Setting ${key}`)).value
 }
 
-export async function requireActive(tx: Tx, actor: Actor): Promise<void> {
+export async function requireActive(tx: Tx, actor: Actor<OrgKind>): Promise<void> {
   const org = await must(tx.row(`SELECT status FROM core.organizations WHERE id = $1`, [actor.orgId]), 'Organization')
   if (org.status !== 'active') throw new RuleError(org.status === 'pending' ? 'Your account is waiting for approval' : 'Your account is suspended')
 }
 
-/** Adds a to-do once per situation. `orgId` null assigns it to the platform desk. */
+/** Adds a to-do once per situation. `orgId` null assigns it to the platform desk, which also does the partner's part of a direct sale. */
 export async function openTask(tx: Tx, t: { key: string; kind: string; title: string; orgId?: string | null; leadId?: string | null; opportunityId?: string | null; dueAt: Date }): Promise<void> {
   await tx.rows(
     `INSERT INTO core.tasks (dedupe_key, kind, title, org_id, lead_id, opportunity_id, due_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (dedupe_key) DO NOTHING`,
-    [t.key, t.kind, t.title, t.orgId ?? null, t.leadId ?? null, t.opportunityId ?? null, t.dueAt],
+    [t.key, t.kind, t.title, t.orgId === HOUSE ? null : t.orgId ?? null, t.leadId ?? null, t.opportunityId ?? null, t.dueAt],
   )
 }
 export async function closeTask(tx: Tx, key: string): Promise<void> {

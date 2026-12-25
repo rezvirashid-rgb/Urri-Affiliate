@@ -2,7 +2,7 @@ import type { Row, Tx } from '@app/db'
 import { addDays, calculateCommission, formatMoney, type Share, splitCommission, splitPayment, splitRefund, type Trigger } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { readPolicy } from '../catalogue/policy.ts'
-import { type Actor, Clock, closeTask, Db, must, openTask, queueEmail, recordEvent, RuleError, setting } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, HOUSE, must, openTask, queueEmail, recordEvent, RuleError, setting } from '../shared/core.ts'
 import { credit, debit, type Entry, post } from './ledger.ts'
 
 export interface IncomingPayment { provider: string; providerRef: string; invoiceId: string; amountMinor: bigint; currency: string; feeMinor: bigint }
@@ -86,7 +86,8 @@ export class PaymentsService {
     return lines.flatMap((line) => splitCommission(line.amountMinor, list).map((s, i) => ({
       orgId: s.partnerOrgId, active: shares[i]!.status === 'active', key: line.key, amountMinor: s.amountMinor, entitlementId: ent.id,
       explanation: s.shareBps === 10_000 ? line.explanation : `${line.explanation} × ${s.shareBps / 100}% share`,
-    }))).filter((e) => e.amountMinor > 0n)
+    // The house part of a direct sale stays with the owner.
+    }))).filter((e) => e.amountMinor > 0n && e.orgId !== HOUSE)
   }
 
   /** Records a refund, or money the customer's bank took back, and recovers each party's part of it. A bank's chargeback fee is the platform's cost. */
