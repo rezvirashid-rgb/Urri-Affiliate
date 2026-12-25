@@ -190,6 +190,9 @@ describe('refunds', () => {
     await refund(o.invoice, '1000')
     expect(await h.owed(o.partner.id)).toEqual({ held: 0n, released: -10_000n })
     expect(await h.payout()).toEqual({ created: 0, carriedForward: 2 })
+    const seen = await o.partner.ok('GET', '/partner/earnings')
+    expect(seen.totals[0].payable).toBe('-10000')
+    expect(seen.items.find((e: Json) => e.amount_minor === '-10000')).toMatchObject({ explanation: 'Customer refund', opportunity_id: o.deal, status: 'payable' })
 
     const next = await h.win(await h.deal(o.partner, o.product), { quantity: 3 })
     await h.pay(next.customerToken)
