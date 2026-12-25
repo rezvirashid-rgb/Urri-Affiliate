@@ -5,27 +5,38 @@ import { revalidatePath } from 'next/cache'
 import { api, homeOf, SESSION } from './api.ts'
 import { toBody } from './form.ts'
 
-export interface FormState { error?: string; done?: string; link?: string }
-export interface Target { method?: 'POST' | 'PUT'; path: string; done?: string }
+export interface FormState { error?: string; done?: string; link?: string; secret?: string; text?: string }
+/** `done` and `next` may use :id, :ref or another value from the answer. */
+export interface Target { method?: 'POST' | 'PUT' | 'DELETE'; path: string; done?: string; next?: string }
+const FAILED = 'The server cannot be reached. Try again in a moment.'
 
 /** Sends any form to the API. The API checks who is calling and what they may do. */
 export async function send(target: Target, _previous: FormState, form: FormData): Promise<FormState> {
   if (!target.path.startsWith('/')) return { error: 'Invalid request' }
+  const method = target.method ?? 'POST'
   let r: Response
-  try { r = await api(target.path, { method: target.method ?? 'POST', body: toBody(form) }) } catch { return { error: 'The server cannot be reached. Try again in a moment.' } }
+  try { r = await api(target.path, { method, ...(method !== 'DELETE' && { body: await toBody(form) }) }) } catch { return { error: FAILED } }
   if (r.status === 401) redirect('/login')
   const text = await r.text()
   const body = text ? JSON.parse(text) : {}
   if (!r.ok) return { error: String(body.message ?? 'Something went wrong. Please try again.') }
+  if (body.text !== undefined) return { text: body.text, done: `${body.left} more today` }
   revalidatePath('/', 'layout')
+  const fill = (s: string) => s.replace(/:([a-z]\w*)/gi, (all, key) => (body[key] === undefined ? all : String(body[key])))
+  if (target.next && /^\/[^/]/.test(target.next)) redirect(fill(target.next))
   if (body.status === 'held') return { done: 'Held for a quick check. It will be delivered after review.' }
+  if (body.status === 'waiting_approval') return { done: 'Saved. The platform checks it before it can be sent.' }
+  if (body.passed !== undefined) return { done: body.passed ? `Passed with ${body.scoreBps / 100}%. Your certificate is ready.` : `You got ${body.scoreBps / 100}%. Read the lessons again and retry.` }
   if (body.contact_email) return { done: [body.contact_name, body.contact_email, body.contact_phone, body.website].filter(Boolean).join(', ') }
-  return { done: target.done ?? 'Saved', link: body.customerToken ? `/pay/${body.customerToken}` : undefined }
+  if (body.accountNumber) return { done: 'This view was recorded', secret: [body.accountNumber, body.routing].filter(Boolean).join(', ') }
+  return { done: fill(target.done ?? 'Saved'), link: body.customerToken ? `/pay/${body.customerToken}` : body.link, secret: body.key ?? body.secret }
 }
 
-export async function signIn(path: '/auth/login' | '/auth/register', _previous: FormState, form: FormData): Promise<FormState> {
-  const r = await api(path, { method: 'POST', body: toBody(form) }).catch(() => null)
-  if (!r) return { error: 'The server cannot be reached. Try again in a moment.' }
+export type SignIn = '/auth/login' | '/auth/register' | `/auth/invites/${string}`
+export async function signIn(path: SignIn, _previous: FormState, form: FormData): Promise<FormState> {
+  if (!/^\/auth\/(login|register|invites\/[\w-]+)$/.test(path)) return { error: 'Invalid request' }
+  const r = await api(path, { method: 'POST', body: await toBody(form) }).catch(() => null)
+  if (!r) return { error: FAILED }
   const body = await r.json()
   if (!r.ok) return { error: String(body.message) }
   ;(await cookies()).set(SESSION, body.token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' && process.env.INSECURE_COOKIES !== 'yes', path: '/', maxAge: 14 * 86_400 })

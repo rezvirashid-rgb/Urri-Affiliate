@@ -1,26 +1,7 @@
-import { mkdirSync } from 'node:fs'
-import { type Browser, expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
+import { DEMO, HIDDEN, open, row, shot, signIn } from './shared.ts'
 
 /** One complete sale through the screens: offer, listing, lead, win, payment, delivery, payout. */
-const SHOTS = process.env.SHOTS ?? 'test-results/shots'
-const DEMO = 'demo-password-1'
-// Every hidden company in the demo data, plus the one this test creates.
-const HIDDEN = ['Nimbus', 'Orbit', 'Vega ', 'Vega_', 'vegacloud', 'nimbus.test']
-mkdirSync(SHOTS, { recursive: true })
-
-const open = async (browser: Browser) => (await browser.newContext({ deviceScaleFactor: 2, viewport: { width: 1360, height: 900 } })).newPage()
-const signIn = async (browser: Browser, email: string) => {
-  const page = await open(browser)
-  await page.goto('/login')
-  await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Password').fill(DEMO)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await page.getByRole('heading', { name: 'Today' }).waitFor()
-  return page
-}
-const row = (page: Page, text: string) => page.locator('.review > li, .shelf > li, tbody tr').filter({ hasText: text }).first()
-const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true })
-
 test('a sale goes from offer to payout, and the company stays hidden', async ({ browser }) => {
   const [desk, rafi] = await Promise.all([signIn(browser, 'desk@demo.test'), signIn(browser, 'rafi@demo.test')])
   const company = await open(browser)
@@ -87,7 +68,7 @@ test('a sale goes from offer to payout, and the company stays hidden', async ({ 
   await rafi.getByLabel('Contact person').fill('Tom Reed')
   await rafi.getByLabel('Contact email').fill('tom@harbour-hotels.example')
   await rafi.getByLabel('What they need').fill('12 hotels, one support team, too many mailboxes.')
-  await rafi.getByRole('checkbox').check()
+  await rafi.getByLabel('The customer agreed').check()
   await shot(rafi, 'partner-register-lead')
   await rafi.getByRole('button', { name: 'Register lead' }).click()
   await expect(rafi.getByText('Lead registered')).toBeVisible()
@@ -155,6 +136,20 @@ test('a sale goes from offer to payout, and the company stays hidden', async ({ 
   await expect(company.getByText('Delivered').first()).toBeVisible()
   await shot(company, 'company-deal')
 
+  // Money goes only to an account the desk has checked
+  await company.goto('/supplier/account')
+  await company.getByText('Add an account').click()
+  await company.getByLabel('Account holder').fill('Nimbus Works')
+  await company.getByLabel('Bank or wallet').fill('Harbour Bank')
+  await company.locator('select[name="country"]').selectOption('SG')
+  await company.getByLabel('Account number or IBAN').fill('000999888777')
+  await company.getByRole('button', { name: 'Save account' }).click()
+  await expect(company.getByText('Being checked')).toBeVisible()
+  await desk.goto('/desk/approvals')
+  await desk.getByRole('link', { name: 'Nimbus Works' }).first().click()
+  await desk.getByRole('button', { name: 'Confirm account' }).click()
+  await expect(desk.getByRole('button', { name: 'Confirm account' })).toHaveCount(0)
+
   // Payout. The timer that releases money is off in tests, so it is run once by hand.
   const api = 'http://localhost:4100'
   const { token } = await (await desk.request.post(`${api}/auth/login`, { data: { email: 'desk@demo.test', password: DEMO } })).json()
@@ -197,23 +192,4 @@ test('a sale goes from offer to payout, and the company stays hidden', async ({ 
   for (const path of pages) await check(rafi, path)
   await check(customer, link!)
   await check(customer, '/')
-})
-
-test('screens for review', async ({ browser }) => {
-  const visitor = await open(browser)
-  await visitor.goto('/'); await shot(visitor, 'storefront')
-  await visitor.goto('/register'); await shot(visitor, 'register')
-  await visitor.goto('/partner'); await expect(visitor).toHaveURL(/login/)
-  const [desk, rafi, company] = await Promise.all(['desk@demo.test', 'rafi@demo.test', 'orbit@demo.test'].map((e) => signIn(browser, e)))
-  await shot(rafi!, 'partner-today'); await shot(desk!, 'desk-today'); await shot(company!, 'company-today')
-  await rafi!.goto('/partner/deals'); await rafi!.getByRole('link', { name: /ABC/ }).click(); await rafi!.locator('.track').waitFor(); await shot(rafi!, 'partner-deal')
-  await desk!.goto('/desk/deals'); await desk!.getByRole('link', { name: /ABC/ }).click(); await desk!.locator('.track').waitFor(); await shot(desk!, 'desk-deal')
-  await desk!.goto('/desk/approvals'); await shot(desk!, 'desk-approvals')
-  await rafi!.goto('/desk'); await expect(rafi!).not.toHaveURL(/desk/)
-  for (const [page, path, name] of [[visitor, '/', 'phone-storefront'], [rafi!, '/partner/earnings', 'phone-earnings'], [rafi!, '/partner', 'phone-today'], [desk!, '/desk/money', 'phone-desk-money']] as const) {
-    await page.setViewportSize({ width: 390, height: 844 })
-    await page.goto(path)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} scrolls sideways`).toBeLessThanOrEqual(390)
-    await shot(page, name)
-  }
 })

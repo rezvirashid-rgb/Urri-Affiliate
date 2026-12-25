@@ -54,8 +54,9 @@ export class TicketsService {
     if (who.kind === 'platform') return
     if (t.kind === 'appeal' && !t.appealsId) throw new RuleError('Choose the decision you want to appeal')
     if (who.kind === 'customer') {
-      if (!t.orderId && !t.dealId) throw new RuleError('Choose what this is about')
       await this.db.run({ as: 'customer', customerId: who.customerId, partnerId: who.partnerOrgId }, async (tx) => {
+        // Without a choice, the request belongs to the newest deal, so the right partner sees it.
+        if (!t.orderId && !t.dealId) t.dealId = (await must(tx.row(`SELECT id FROM customer_api.deals ORDER BY created_at DESC LIMIT 1`), 'Order')).id
         if (t.orderId) await must(tx.row(`SELECT id FROM customer_api.account_orders WHERE id = $1`, [t.orderId]), 'Order')
         if (t.dealId) await must(tx.row(`SELECT id FROM customer_api.deals WHERE id = $1`, [t.dealId]), 'Order')
       })

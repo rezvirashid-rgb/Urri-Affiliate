@@ -12,6 +12,8 @@ export default async function Leads() {
       <p>{l.requirement}</p>
       <p>Introduced by {l.partner_name}, supplied by {l.supplier_name}</p>
       <p>{[l.contact_name, l.contact_email, l.contact_phone, l.website].filter(Boolean).join(', ')}{l.expected_value_minor && <>, expected value <Money v={l.expected_value_minor} c={l.currency} /></>}</p>
+      {l.score !== null && <p>Lead score {l.score} of 100{l.score_reasons.length > 0 && <small>. {l.score_reasons.join(', ')}</small>}</p>}
+      {l.risks.length > 0 && <p className="notice"><strong>Check:</strong> {l.risks.join(', ')}</p>}
       {l.supplier_note && <p><strong>Company note:</strong> {l.supplier_note}</p>}
       {l.deal_id && <p><Link href={`/desk/deals/${l.deal_id}`}>Open the deal</Link></p>}
       {open && l.conflict_level !== 'none' && <div className="notice"><p><strong>Possible duplicate.</strong> {l.conflicts.map((c: Row) => `${c.partner} registered ${c.company} on ${day(c.submitted_at)} (${c.ref}, ${c.status})`).join('; ')}. The partner sees only "Under review".</p>

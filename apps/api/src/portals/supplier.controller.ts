@@ -87,6 +87,8 @@ export class SupplierController {
       comments: await tx.rows(`SELECT * FROM supplier_api.comments WHERE opportunity_id = $1 ORDER BY created_at`, [id]),
       tasks: await tx.rows(`SELECT * FROM supplier_api.tasks WHERE opportunity_id = $1 ORDER BY due_at`, [id]),
       team: await tx.rows(`SELECT id, name, role FROM supplier_api.team ORDER BY name`),
+      // Decides whether the company may prepare quotes: only where it sets the selling price itself.
+      offer: await tx.row(`SELECT f.pricing_model, f.currency, f.billing, f.list_price_minor AS price_minor FROM supplier_api.deals d JOIN supplier_api.products p ON p.id = d.product_id JOIN supplier_api.offers f ON f.id = p.offer_id WHERE d.id = $1`, [id]),
     }))
   }
   @Post('deals/:id/contact') @Can('deals') @HttpCode(200) contact(@Me() me: Actor, @Id() id: string) { return this.pipeline.revealContact(me, id) }

@@ -28,6 +28,9 @@ const http = async (method: string, path: string, body?: unknown, token?: string
 const as = (token: string) => (method: string, path: string, body?: unknown) => http(method, path, body, token)
 const sweep = () => app.get(SweepService).run()
 const days = async (n: number) => { now += n * DAY; await sweep() }
+const later = (n: number, hour = 9) => { const d = new Date(now + n * DAY); d.setUTCHours(hour, 0, 0, 0); return d.toISOString() }
+/** The customer's private link is only ever sent by email, so read it from the outbox. */
+const portalOf = async (email: string) => /\/c\/([\w-]+)/.exec((await db.system((tx) => tx.row(`SELECT body FROM core.outbox WHERE recipient = $1 AND body LIKE '%/c/%' ORDER BY created_at DESC LIMIT 1`, [email])))!.body)![1]!
 
 try {
   await loadReference(db, { name: 'Nadia Karim', email: 'desk@demo.test', password: PASSWORD }, process.env.PLATFORM_NAME ?? 'Referral Program')
@@ -48,13 +51,36 @@ try {
   const lumen = await join('partner', 'Lumen Partners', 'SG', 'Priya Nair', 'lumen@demo.test', { industries: ['Retail', 'Logistics'] })
   await join('partner', 'Okafor Sales', 'NG', 'Chidi Okafor', 'chidi@demo.test', { industries: ['Hospitality'] }, false)
 
+  const mira = await (async () => {
+    const { link } = await lumen('POST', '/account/team/partners', { email: 'mira@demo.test', overrideBps: 1000 })
+    const { token } = await http('POST', `/auth/invites/${link.split('/').pop()}`, { name: 'Mira Das', password: PASSWORD, orgName: 'Das Retail Advisory', country: 'IN' })
+    const org = (await desk('GET', '/desk/approvals')).organizations.find((o: Json) => o.email === 'mira@demo.test')
+    if (org.status !== 'active') await desk('POST', `/desk/organizations/${org.id}/approve`)
+    return Object.assign(as(token), { id: org.id as string })
+  })()
+  await db.system((tx) => tx.rows(`UPDATE core.users SET email_verified_at = $1 WHERE email_verified_at IS NULL`, [new Date(now)]))
+  const profile = (more: object) => ({ industries: [], segments: [], coverage: [], publicProfile: true, brandWords: [], ...more })
+  await rafi('PUT', '/account', profile({ partnerType: 'consultant', about: 'ERP advisor to garment factories', industries: ['Manufacturing', 'Textiles'], segments: ['Mid-size companies'], coverage: ['BD', 'AE'] }))
+  await lumen('PUT', '/account', profile({ partnerType: 'agency', about: 'We help shops and delivery companies choose and start new software.', industries: ['Retail', 'Logistics'], segments: ['Small business', 'Mid-size companies'], coverage: ['SG', 'MY', 'BD'] }))
+  await mira('PUT', '/account', profile({ partnerType: 'individual', about: 'Retail advisor', industries: ['Retail'], coverage: ['IN'] }))
+  await orbit('PUT', '/account', profile({ website: 'https://orbitsys.example', about: 'ERP and HR software', industries: ['Manufacturing'], brandWords: ['OrbitERP'] }))
+  const accounts: Array<[typeof orbit, string, string, string]> = [[rafi, 'Rafi Ahmed', 'City Bank', 'BD'], [lumen, 'Lumen Partners', 'Harbour Bank', 'SG'], [mira, 'Mira Das', 'Metro Bank', 'IN'], [orbit, 'Orbit Systems Ltd.', 'City Bank', 'BD'], [vega, 'Vega Cloudworks', 'Harbour Bank', 'SG']]
+  for (const [i, [who, holder, institution, country]] of accounts.entries()) {
+    await who('POST', '/account/payout-accounts', { method: 'bank', holder, institution, country, accountNumber: `00012345${6780 + i}` })
+    const [account] = (await desk('GET', `/desk/organizations/${who.id}`)).payoutAccounts
+    await desk('POST', `/desk/payout-accounts/${account.id}/decision`, { status: 'verified' })
+  }
+  for (const [country, rateBps] of [['SG', 900], ['GB', 2000]]) await desk('POST', '/desk/tax-rates', { country, rateBps, note: 'Demo rate. Confirm with an accountant.' })
+
   const { categories } = await orbit('GET', '/supplier/offers')
   const cat = (name: string) => categories.find((c: Json) => c.name === name).id
+  const offerOf: Record<string, string> = {}
   const list = async (supplier: typeof orbit, offer: object, product: object) => {
     const { id: offerId } = await supplier('POST', '/supplier/offers', { whiteLabelAllowed: true, ...offer })
     await desk('POST', `/desk/offers/${offerId}/approve`)
     const { id } = await desk('POST', '/desk/products', { offerId, brandMode: 'platform', salesControl: 'shared', ...product })
     await desk('POST', `/desk/products/${id}/publish`, { filesRebranded: true, metadataRemoved: true, neutralDemoAddress: true, noCompanyLinks: true })
+    offerOf[id] = offerId
     return id as string
   }
   const pct = (key: string, rate: number, ...triggers: string[]) => ({ key, kind: 'percent', rateBps: rate * 100, triggers })
@@ -66,6 +92,21 @@ try {
     { name: 'Route Planner', summary: 'Plan deliveries and track drivers from one screen', description: 'Plans daily routes, tracks drivers and proves delivery. For fleets of 5 vehicles or more.', workflow: 'subscription', commission: [pct('First year', 15, 'first_sale'), pct('Renewals', 8, 'renewal')] })
   await list(forge, { title: 'FL-200 Packing Line', description: 'Semi-automatic packing line.', categoryId: cat('Machinery and equipment'), billing: 'one_time', currency: 'USD', pricingModel: 'share', listPrice: '48000', totalCommissionBps: 1600 },
     { name: 'FL-200 Packing Line', summary: 'Semi-automatic packing for food and consumer goods', description: 'Packs up to 40 units a minute. Price includes installation and a 24-month warranty.', brandMode: 'supplier', salesControl: 'supplier_led', workflow: 'goods', commission: [{ key: 'Sale', kind: 'tiered', tiers: [{ from: '0', rateBps: 500 }, { from: '100000', rateBps: 700 }], triggers: ['first_sale', 'upsell'] }] })
+  const page = (more: object) => ({ productType: 'saas', maxDiscountBps: 500, attribution: 'lead_owner', recruitment: 'approval', allowCompeting: true, allowSubPartners: true, ...more })
+  await desk('PUT', `/desk/products/${erp}`, page({ industries: ['Manufacturing', 'Textiles'], segments: ['Mid-size companies'], countries: ['BD', 'AE', 'SG', 'IN'], problems: 'Stock, production and payroll live in separate spreadsheets, so nobody trusts the numbers.', features: ['Stock for every branch', 'Production planning', 'Payroll and attendance', 'Finance reports', 'Barcode scanning'], alternatives: 'Costs less than international systems and needs no servers.', requirements: 'One person who knows the current stock lists.', support: 'Phone and email, Sunday to Thursday.', volumeBreaks: [{ fromQuantity: 5, discountBps: 500 }], onboarding: ['Create your workspace', 'Import stock and staff lists', 'Train the team'] }))
+  await desk('PUT', `/desk/products/${hr}`, page({ industries: ['Retail', 'Hospitality'], segments: ['Small business', 'Mid-size companies'], problems: 'Paper timesheets cause wrong pay and long month-ends.', features: ['Staff records', 'Attendance by phone', 'Leave requests', 'Payslips'], requirements: 'A staff list in a spreadsheet.', support: 'Chat and email on working days.', maxDiscountBps: 1000, onboarding: ['Create your workspace', 'Import the staff list', 'Train shop managers'] }))
+  await desk('PUT', `/desk/products/${route}`, page({ industries: ['Logistics'], problems: 'Drivers plan their own routes and customers call to ask where the van is.', features: ['Daily route plans', 'Live driver map', 'Proof of delivery'], onboarding: ['Add vehicles and drivers', 'Plan the first week'] }))
+  const setup = async (product: string, name: string, unitPrice: string, unitNet: string | undefined, description: string) => desk('POST', `/desk/products/${product}/options`, { name, unitPrice, unitNet, description })
+  await setup(hr, 'Data import', '250', '150', 'We move your staff records for you.')
+  await setup(hr, 'Manager training', '180', '100', 'A two-hour online class.')
+  await setup(erp, 'On-site training', '60000', '40000', 'Two days at your office.')
+  await desk('PUT', `/desk/products/${hr}/featured`, { until: new Date(realNow + 60 * DAY).toISOString() })
+  const sent = await orbit('POST', `/supplier/offers/${offerOf[erp]}/content`, { kind: 'objection', title: 'It costs more than our spreadsheets', body: 'Ask what one wrong stock count costs. Most factories we help lose more than a month of fees on a single late order.' })
+  await desk('POST', `/desk/content/${sent.id}/approve`, {})
+  for (const [product, kind, title, body] of [[hr, 'faq', 'How long does it take to start?', 'About one week. You send the staff list and we do the rest.'], [hr, 'script', 'First call', 'Ask how many people work in shifts, who prepares the payroll and how long the month-end takes.'], [erp, 'success_story', 'A garment factory with five branches', 'Stock counts went from three days to four hours in the first quarter.'], [route, 'overview', 'Route Planner on one page', 'Plan the day, follow the vans and keep the proof of delivery.']] as const) await desk('POST', `/desk/products/${product}/content`, { kind, title, body })
+  const { id: course } = await desk('POST', '/desk/courses', { productId: hr, title: 'Selling People Desk', summary: 'Who needs it, what to ask and how to answer', passBps: 6000, validMonths: 12, lessons: [{ title: 'Who needs it', body: 'Companies with 20 to 300 staff who work in shifts. Look for paper timesheets and late payslips.' }, { title: 'What to ask first', body: 'How do you know who worked yesterday?\nWho prepares the payroll, and how long does it take?' }],
+    questions: [{ prompt: 'Which company fits best?', options: ['A freelancer', 'A chain with 80 staff on shifts', 'A company that wants its own servers'], answer: 1 }, { prompt: 'How long does the start take?', options: ['About one week', 'About six months'], answer: 0 }] })
+  await desk('POST', `/desk/courses/${course}/status`, { status: 'published' })
   await vega('POST', '/supplier/offers', { title: 'Vega ERP', description: 'Finance and stock.', categoryId: cat('Business software'), billing: 'monthly', currency: 'BDT', pricingModel: 'net', netPrice: '70000', whiteLabelAllowed: true })
 
   const sell = async (partner: typeof rafi, productId: string, pitch: string, approve = true) => {
@@ -74,14 +115,27 @@ try {
   }
   await sell(rafi, erp, 'I advise 14 garment factories.')
   await sell(rafi, hr, 'My factory clients also need HR.')
+  await sell(mira, hr, 'I know 20 shop owners.')
   await sell(lumen, hr, 'We serve 60 retail chains.')
+  for (const lesson of [0, 1]) await lumen('POST', `/partner/courses/${course}/lessons`, { lesson })
+  await lumen('POST', `/partner/courses/${course}/test`, { answers: [1, 0] })
+  await rafi('POST', `/partner/courses/${course}/lessons`, { lesson: 0 })
   await sell(lumen, route, 'Logistics is our main practice.')
   await sell(lumen, erp, 'Two clients are expanding to Bangladesh.')
 
-  const lead = async (partner: typeof rafi, productId: string, companyName: string, country: string, website: string, contactName: string, requirement: string, expectedValue: string) =>
-    partner('POST', '/partner/leads', { productId, companyName, country, website, contactName, contactEmail: `${contactName.split(' ')[0]!.toLowerCase()}@${website}`, contactPhone: '+880 1700 000000', requirement, expectedValue, consent: true })
+  let phone = 0
+  const lead = async (partner: typeof rafi, productId: string, companyName: string, country: string, website: string, contactName: string, requirement: string, expectedValue: string, more: object = {}) =>
+    partner('POST', '/partner/leads', { productId, companyName, country, website, contactName, contactEmail: `${contactName.split(' ')[0]!.toLowerCase()}@${website}`, contactPhone: `+880 1700 0001${10 + phone++}`, requirement, expectedValue, consent: true, channels: ['email', 'phone'], ...more })
   const accept = async (supplier: typeof orbit, l: Json) => { await supplier('POST', `/supplier/leads/${l.id}/response`, { canServe: true }); return (await desk('POST', `/desk/leads/${l.id}/decision`, { decision: 'accepted' })).dealId as string }
   const payAll = async (token: string) => { for (const i of (await http('GET', `/pay/${token}`)).invoices) if (i.status === 'open') await http('POST', `/pay/${token}/invoices/${i.id}`) }
+
+  const meet = async (partner: typeof rafi, supplier: typeof orbit, deal: string, focus: string, attendees: string, inDays: number) => {
+    const { id } = await partner('POST', `/work/deals/${deal}/demos`, { mode: 'online', attendees, focus, preferredTimes: 'Mornings' })
+    await supplier('POST', `/work/demos/${id}/schedule`, { startsAt: later(inDays), minutes: 45 })
+    await desk('POST', `/work/demos/${id}/schedule`, { startsAt: later(inDays), minutes: 45, meetingLink: 'https://meet.example/demo' })
+    await partner('POST', `/work/demos/${id}/confirm`)
+    return id as string
+  }
 
   // A monthly customer who has been paying since the start.
   const abc = await accept(orbit, await lead(rafi, erp, 'ABC Manufacturing Ltd.', 'BD', 'abc-manufacturing.example', 'Karim Uddin', '5 branches, 120 users. Replacing spreadsheets for stock and payroll.', '1200000'))
@@ -109,7 +163,26 @@ try {
     await desk('POST', '/desk/payouts', {})
     for (const p of (await desk('GET', '/desk/money')).payouts) if (p.status === 'processing') await desk('POST', `/desk/payouts/${p.id}/settle`, { status: 'paid', bankReference: `TRF-${p.ref}` })
   }
-  for (let i = 0; i < 2; i++) { await days(31); await payAll(abcOrder.customerToken); await settle() }
+  // A customer who came through a demo, a quote and their own private page.
+  const lotus = await accept(vega, await lead(lumen, hr, 'Lotus Cafes', 'SG', 'lotuscafes.example', 'Hana Ong', '9 cafes, 70 staff, paper timesheets.', '4800', { industry: 'Hospitality', companySize: '70 people', origin: 'Trade fair' }))
+  await lumen('POST', `/partner/deals/${lotus}/stage`, { to: 'qualified', evidence: { need: 'Budget is ready this quarter' } })
+  const shown = await meet(lumen, vega, lotus, 'Attendance by phone and payslips', 'Hana Ong, owner, and two shop managers', 2)
+  await days(3)
+  await vega('POST', `/work/demos/${shown}/complete`, { attended: 'Hana Ong and two managers', outcome: 'They want to start with all nine cafes', questions: 'Can staff clock in without internet?', nextStep: 'Send a quote' })
+  const { options } = await lumen('GET', '/partner/products/people-desk')
+  const { id: quote } = await lumen('POST', `/work/deals/${lotus}/quotes`, { quantity: 1, options: options.map((o: Json) => ({ id: o.id, quantity: 1 })), discountBps: 500, scope: 'People Desk for nine cafes, with data import and one training class.', terms: 'Billed every month. Cancel with 30 days of notice.' })
+  if ((await desk('GET', '/desk/quotes')).find((q: Json) => q.id === quote).status === 'waiting_approval') await desk('POST', `/desk/quotes/${quote}/decision`, { status: 'approved', taxBps: 900 })
+  await lumen('POST', `/work/quotes/${quote}/send`)
+  const lotusPage = await portalOf('hana@lotuscafes.example'), hana = (method: string, path: string, body?: unknown) => http(method, `/portal/${lotusPage}${path}`, body)
+  await hana('POST', `/demos/${shown}/rating`, { stars: 5, comment: 'Clear and to the point' })
+  const { orderId: lotusOrder } = await hana('POST', `/quotes/${quote}/accept`, { name: 'Hana Ong', title: 'Owner', agree: true })
+  const payLotus = async () => { for (const i of (await hana('GET', '')).invoices) if (i.status === 'open') await hana('POST', `/invoices/${i.id}/pay`) }
+  await payLotus()
+  await days(6)
+  for (const s of (await desk('GET', `/desk/deals/${lotus}`)).steps) await desk('POST', `/work/steps/${s.id}/done`)
+  await vega('POST', `/supplier/orders/${lotusOrder}/delivered`, { note: 'All nine cafes are live' })
+  await hana('POST', `/orders/${lotusOrder}/rating`, { stars: 4, comment: 'Quick start, helpful training' })
+  for (let i = 0; i < 2; i++) { await days(31); await payAll(abcOrder.customerToken); await payLotus(); await settle() }
 
   // Work in progress.
   const kit = await accept(vega, await lead(lumen, hr, 'Kite & Co Retail', 'SG', 'kiteretail.example', 'Aisha Rahman', '80 staff over 6 shops, paper timesheets.', '4800'))
@@ -121,9 +194,28 @@ try {
   await rafi('POST', `/partner/deals/${delta}/activities`, { kind: 'call', summary: 'Intro call. Wants to compare two options.', nextStep: 'Send feature summary' })
   await lead(rafi, erp, 'Greenfield Textiles', 'BD', 'greenfieldtex.example', 'Farah Islam', '3 plants, wants production planning.', '1200000')
   await lead(lumen, erp, 'Greenfield Textiles Ltd', 'BD', 'www.greenfieldtex.example', 'Farah Islam', 'ERP for a textile group.', '1500000')
+  // Everyday work: own customers, referral links, tasks, support and things that wait for a decision.
+  const { id: mill } = await rafi('POST', '/partner/prospects', { name: 'Meghna Knitwear', country: 'BD', city: 'Gazipur', industry: 'Textiles', size: '400 people', requirement: 'Wants to know stock at each site every evening', timeline: 'This year', origin: 'Client introduction', productId: erp })
+  await rafi('POST', `/partner/prospects/${mill}/contacts`, { name: 'Shirin Akter', title: 'Finance head', email: 'shirin@meghna.example', phone: '+880 1700 000001', buyingRole: 'decision_maker', preferredChannel: 'phone', consent: true })
+  await rafi('PUT', `/partner/prospects/${mill}/status`, { status: 'interested' })
+  await rafi('POST', '/account/tasks', { title: 'Call Shirin Akter about a site visit', priority: 'high', dueAt: later(8), prospectId: mill })
+  await rafi('POST', '/partner/prospects/import', { rows: [{ name: 'Padma Ceramics', country: 'BD', industry: 'Manufacturing' }, { name: 'Gulf Print House', country: 'AE', industry: 'Printing' }] })
+  const { code } = await rafi('POST', '/partner/links', { productId: hr, campaign: 'Factory newsletter', headline: 'Payslips without the paperwork', message: 'I have used People Desk with two factories. Ask me anything.' })
+  await http('GET', `/public/links/${code}`)
+  const ask = (more: object) => http('POST', '/public/enquiries', { product: 'people-desk', contactPhone: '+971 50 000 0000', wantsDemo: true, consent: true, ...more })
+  await ask({ code, companyName: 'Oasis Laundry', country: 'AE', contactName: 'Layla Nasser', contactEmail: 'layla@oasislaundry.example', message: '45 staff in two shifts. We need attendance and payslips.' })
+  await ask({ companyName: 'Penang Books', country: 'MY', contactName: 'Jun Ho', contactEmail: 'jun@penangbooks.example', message: 'Six shops. How long does the start take?' })
+  await lumen('POST', `/work/deals/${kit}/quotes`, { quantity: 1, discountBps: 2000, scope: 'People Desk for six shops', terms: 'Billed every month' })
+  await rafi('POST', `/account/deals/${delta}/comments`, { body: 'Omar decides alone. Keep emails short.' })
+  await hana('POST', '/tickets', { kind: 'support', subject: 'A new cafe opens next month', body: 'Please tell us how to add the tenth cafe.', priority: 'normal', orderId: lotusOrder })
+  await rafi('POST', '/account/tickets', { kind: 'co_marketing', subject: 'Shared stand at the textile fair', body: 'Could we share the cost of a stand?', priority: 'normal' })
+  await vega('POST', `/supplier/offers/${offerOf[hr]}/content`, { kind: 'comparison', title: 'Vega People and paper timesheets', body: 'Vega People saves a manager about five hours a month.' })
+  await desk('POST', `/desk/products/${route}/exclusivities`, { partnerOrgId: lumen.id, country: 'SG', endsAt: new Date(realNow + 180 * DAY).toISOString() })
   now = realNow
+  await meet(rafi, vega, delta, 'Shift planning for 150 staff', 'Omar Said, operations manager', 4)
+  for (const [n, hour] of [[3, 8], [5, 10], [6, 13]]) await vega('POST', '/work/demo-slots', { offerId: offerOf[hr], startsAt: later(n!, hour), minutes: 45, mode: 'online' })
   await sweep()
-  console.log(`Demo data loaded. Sign in with password "${PASSWORD}":\n  desk@demo.test    platform\n  rafi@demo.test    sales partner\n  lumen@demo.test   sales partner\n  orbit@demo.test   company (hidden)\n  vega@demo.test    company (hidden)\n  forge@demo.test   company (own brand)\nCustomer page: /pay/${abcOrder.customerToken}`)
+  console.log(`Demo data loaded. Sign in with password "${PASSWORD}":\n  desk@demo.test    platform\n  rafi@demo.test    sales partner\n  lumen@demo.test   sales partner with a team\n  mira@demo.test    sales partner invited by lumen\n  orbit@demo.test   company (hidden)\n  vega@demo.test    company (hidden)\n  forge@demo.test   company (own brand)\nCustomer pages: /c/${lotusPage} and /pay/${abcOrder.customerToken}`)
 } finally {
   await app.close()
 }

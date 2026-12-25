@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { CommissionFields, countryName, day, amountOf, billing, Empty, Head, Status } from '@/components/ui.tsx'
 import { Field, Form, Open } from '@/components/form.tsx'
 import { load, type Row } from '@/lib/api.ts'
@@ -25,14 +26,14 @@ export default async function Approvals() {
       </Form></Open>}
     </li>)}</ul>}</section>
     <section><h2>Partner applications</h2>{partnerships.length === 0 ? <Empty>No applications yet.</Empty> : <ul className="review">{partnerships.map((p: Row) => <li key={p.id}>
-      <div className="title"><h3>{p.partner_name} for {p.product_name}</h3><Status v={p.status} label={p.status === 'applied' ? 'To review' : undefined} /><small>{countryName(p.country)}{p.industries.length ? `, knows ${p.industries.join(', ')}` : ''}, {day(p.applied_at)}</small></div>
-      {p.pitch && <p>{p.pitch}</p>}
+      <div className="title"><h3><Link href={`/desk/organizations/${p.partner_org_id}`}>{p.partner_name}</Link> for {p.product_name}</h3><Status v={p.status} label={p.status === 'applied' ? 'To review' : undefined} /><small>{countryName(p.country)}{p.industries.length ? `, knows ${p.industries.join(', ')}` : ''}, {day(p.applied_at)}</small></div>
+      {p.pitch && <p>{p.pitch}</p>}{p.flags.length > 0 && <p className="notice"><strong>Check:</strong> {p.flags.join(', ')}</p>}{p.supplier_opinion && <p><strong>The company says:</strong> {p.supplier_opinion === 'yes' ? 'good fit' : 'not a good fit'}{p.supplier_note && `. ${p.supplier_note}`}</p>}
       <div className="inline">{p.status !== 'approved' && <Form to={{ path: `/desk/partnerships/${p.id}/decision` }} submit="Approve partner"><input type="hidden" name="status" value="approved" /></Form>}
         {p.status === 'applied' && <Form to={{ path: `/desk/partnerships/${p.id}/decision` }} submit="Decline" quiet><input type="hidden" name="status" value="rejected" /></Form>}
         {p.status === 'approved' && <Form to={{ path: `/desk/partnerships/${p.id}/decision` }} submit="Suspend" quiet><input type="hidden" name="status" value="suspended" /></Form>}</div></li>)}</ul>}</section>
     <section><h2>Accounts</h2><ul className="review">{organizations.map((o: Row) => <li key={o.id}>
-      <div className="title"><h3>{o.name}</h3><Status v={o.status} label={o.status === 'pending' ? 'To review' : undefined} /><small>{o.kind === 'supplier' ? 'Company' : 'Sales partner'}, {countryName(o.country)}, {o.contact}, {o.email}</small></div>
-      {o.about && <p>{o.about}</p>}
+      <div className="title"><h3><Link href={`/desk/organizations/${o.id}`}>{o.name}</Link></h3><Status v={o.status} label={o.status === 'pending' ? 'To review' : undefined} /><small>{o.kind === 'supplier' ? 'Company' : 'Sales partner'}, {countryName(o.country)}, {o.contact}, {o.email}</small></div>
+      {o.about && <p>{o.about}</p>}{o.verification === 'pending' && <p><Link href={`/desk/organizations/${o.id}`}>Identity documents to check</Link></p>}
       {o.status !== 'active' ? <div className="inline"><Form to={{ path: `/desk/organizations/${o.id}/approve` }} submit="Approve account" /></div> : <Open label="Suspend account"><Form to={{ path: `/desk/organizations/${o.id}/suspend` }} submit="Suspend account" danger>{reason}</Form></Open>}
     </li>)}</ul></section></>
 }

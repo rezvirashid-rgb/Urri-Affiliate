@@ -6,7 +6,7 @@ import { defineConfig, devices } from '@playwright/test'
 const urls = databaseUrls('partner_platform_e2e')
 const browser = '/opt/pw-browsers/chromium'
 export default defineConfig({
-  testDir: 'e2e', timeout: 120_000, workers: 1, reporter: 'list', outputDir: 'test-results',
+  testDir: 'e2e', timeout: 120_000, workers: 3, reporter: 'list', outputDir: 'test-results',
   use: { baseURL: 'http://localhost:3100', actionTimeout: 10_000, ...devices['Desktop Chrome'], ...(existsSync(browser) && { launchOptions: { executablePath: browser } }) },
   webServer: [
     { command: 'pnpm --filter @app/db reset && pnpm --filter @app/api seed && pnpm --filter @app/api start', url: 'http://localhost:4100/health', timeout: 120_000, env: { DATABASE_ADMIN_URL: urls.admin, DATABASE_URL: urls.app, PORT: '4100', SWEEP: 'off' } },

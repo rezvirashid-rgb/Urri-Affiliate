@@ -1,0 +1,120 @@
+import Link from 'next/link'
+import { load, me, type Row } from '@/lib/api.ts'
+import { Field, Form, Open, Print } from './form.tsx'
+import { AddTask, amountOf, Choices, Countries, countryName, CountrySelect, day, DealFacts, Empty, Head, label, moment, Money, Status, Table, Todo } from './ui.tsx'
+
+/** Screens that partners and companies share. `base` is /partner or /supplier. */
+type P = { base: '/partner' | '/supplier' }
+
+export function Talk({ messages, path, children }: { messages: Row[]; path: string; children?: React.ReactNode }) {
+  return <section><h2>Conversation</h2><ul className="thread">{messages.map((m) => <li key={m.id} className={m.mine ? 'mine' : ''}><small>{m.sender ?? (m.mine ? 'You' : 'Us')}, {moment(m.created_at)}</small><p className="pre">{m.body}</p>{m.internal && <Status v="internal" label="Only our team sees this" />}{m.status && m.status !== 'delivered' && <Status v={m.status} label={m.status === 'held' ? 'Held for a check' : 'Not delivered'} />}</li>)}</ul>
+    <Form to={{ path, done: 'Sent' }} submit="Send reply"><Field label="Your reply" wide><textarea name="body" rows={3} required /></Field>{children}</Form></section>
+}
+
+export async function Tasks({ base }: P) {
+  const { tasks, team } = await load('/account/tasks')
+  const extra = base === '/partner' ? '/partner/leads' : '/supplier/leads'
+  return <><Head title="Tasks">Your own tasks and the ones that come from leads, demos and quotes.</Head>
+    <Todo tasks={tasks} base="/account/tasks" hrefOf={(t) => (t.opportunity_id ? `${base}/deals/${t.opportunity_id}` : t.prospect_id ? `${base}/customers/${t.prospect_id}` : t.lead_id ? extra : `${base}/tasks`)} /><AddTask path="/account/tasks" team={team} /></>
+}
+
+const KINDS: Record<string, string> = { support: 'Help with the platform or a customer', expansion: 'Customer wants more', renewal: 'Renewal', lead_dispute: 'I disagree with a lead decision', attribution_dispute: 'I disagree about who brought the customer', commission_dispute: 'I disagree with an amount', violation: 'Someone broke the rules', appeal: 'Appeal a decision', co_marketing: 'Joint marketing idea', privacy: 'Personal data', other: 'Something else' }
+export async function Support({ base }: P) {
+  const [tickets, deals] = await Promise.all([load<Row[]>('/account/tickets'), load<Row[]>(`${base}/deals`)])
+  return <><Head title="Support">Ask for help, report a problem or disagree with a decision.</Head>
+    <Table cols={['Request', 'About', 'Status', 'Opened']} empty="No requests yet." rows={tickets.map((t) => [<><Link href={`${base}/support/${t.id}`}>{t.subject}</Link><small>{t.ref}{t.customer_name ? `, ${t.customer_name}` : ''}</small></>, KINDS[t.kind] ?? label(t.kind), <Status key="s" v={t.status} label={t.status === 'resolved' ? 'Solved' : 'Open'} />, day(t.created_at)])} />
+    <Open label="Open a request"><Form to={{ path: '/account/tickets', next: `${base}/support/:id` }} submit="Send request">
+      <Field label="About"><select name="kind"><Choices from={Object.entries(KINDS).filter(([k]) => k !== 'appeal')} /></select></Field>
+      <Field label="Priority"><select name="priority" defaultValue="normal"><Choices from={['low', 'normal', 'high']} /></select></Field>
+      {deals.length > 0 && <Field label="Deal"><select name="dealId"><option value="">None</option>{deals.map((d) => <option key={d.id} value={d.id}>{d.customer_name}, {d.ref}</option>)}</select></Field>}
+      <Field label="Subject" wide><input name="subject" required /></Field><Field label="What happened?" wide><textarea name="body" rows={4} required /></Field></Form></Open></>
+}
+export async function Ticket({ base, id }: P & { id: string }) {
+  const { ticket: t, messages } = await load(`/account/tickets/${encodeURIComponent(id)}`)
+  return <><Head title={t.subject}>{`${KINDS[t.kind] ?? label(t.kind)}, ${t.ref}${t.customer_name ? `, ${t.customer_name}` : ''}`}</Head>
+    <p><Status v={t.status} label={t.status === 'resolved' ? 'Solved' : `Answer due ${day(t.due_at)}`} /></p>{t.opportunity_id && <p><Link href={`${base}/deals/${t.opportunity_id}`}>Open the deal</Link></p>}
+    {t.resolution && <p className="sealed pre">{t.resolution}</p>}<Talk messages={messages} path={`/account/tickets/${t.id}/messages`} />
+    {t.status === 'resolved' && t.mine && t.kind !== 'appeal' && <Open label="Appeal this decision"><Form to={{ path: '/account/tickets', next: `${base}/support/:id` }} submit="Send appeal"><input type="hidden" name="kind" value="appeal" /><input type="hidden" name="appealsId" value={t.id} /><input type="hidden" name="subject" value={`Appeal: ${t.subject}`.slice(0, 200)} /><Field label="Why should we look again?" wide><textarea name="body" rows={4} required /></Field></Form></Open>}</>
+}
+
+export async function Team({ base }: P) {
+  const [{ members, invites, roles, subPartners }, user] = await Promise.all([load('/account/team'), me()])
+  const may = user!.can.includes('team'), name = (k: string) => roles.find((r: Row) => r.key === k)?.label ?? k
+  const pick = (now?: string) => <select name="role" defaultValue={now}>{roles.map((r: Row) => <option key={r.key} value={r.key}>{r.label}</option>)}</select>
+  return <><Head title="Team" />
+    <Table cols={['Name', 'Role', 'Since', ...(may ? ['Change'] : [])]} empty="Nobody yet." keys={members.map((m: Row) => m.id)} rows={members.map((m: Row) => [<><strong>{m.name}{m.me ? ' (you)' : ''}</strong><small>{m.email}</small></>, name(m.role), day(m.joined_at),
+      ...(may ? [<Open key="o" label="Change"><Form to={{ method: 'PUT', path: `/account/team/${m.id}`, done: 'Role saved' }} submit="Save role"><Field label="Role">{pick(m.role)}</Field></Form>{!m.me && <Form to={{ method: 'DELETE', path: `/account/team/${m.id}`, done: 'Removed' }} submit="Remove from team" danger />}</Open>] : [])])} />
+    {may && <Open label="Invite someone"><Form to={{ path: '/account/team/invites', done: 'Invitation sent by email' }} submit="Send invitation" linkLabel="You can also share this link"><Field label="Email"><input name="email" type="email" required /></Field><Field label="Role">{pick()}</Field></Form></Open>}
+    {invites.length > 0 && <section><h2>Open invitations</h2><Table cols={['Email', 'Role', 'Valid until', 'Action']} empty="" keys={invites.map((i: Row) => i.id)} rows={invites.map((i: Row) => [i.email, i.override_bps !== null && i.override_bps !== undefined ? `Partner, you earn ${i.override_bps / 100}%` : name(i.role), day(i.expires_at), may ? <Form key="d" to={{ method: 'DELETE', path: `/account/team/invites/${i.id}`, done: 'Withdrawn' }} submit="Withdraw" quiet /> : ''])} /></section>}
+    <section><h2>What each role can do</h2><DealFacts rows={roles.map((r: Row) => [r.label, r.can.map((c: string) => ({ team: 'manage the team', account: 'change the account', catalogue: 'products and sales material', leads: 'leads', deals: 'deals', delivery: 'delivery', support: 'support', money: 'payments', insights: 'results' })[c] ?? c).join(', ')])} /></section>
+    {base === '/partner' && <section><h2>Partners you brought</h2><p>Invite another sales business and earn a part of their commission. This works for one level only.</p>
+      <Table cols={['Partner', 'Status', { label: 'Your part', num: true }, { label: 'Leads', num: true }, { label: 'Active deals', num: true }, { label: 'Won', num: true }]} empty="Nobody yet." rows={subPartners.map((s: Row) => [<><strong>{s.name}</strong><small>{countryName(s.country)}</small></>, <Status key="s" v={s.status} />, `${s.override_bps / 100}%`, s.leads, s.active, s.won])} />
+      {may && <Open label="Invite a partner business"><Form to={{ path: '/account/team/partners', done: 'Invitation sent by email' }} submit="Send invitation" linkLabel="You can also share this link"><Field label="Email"><input name="email" type="email" required /></Field><Field label="Your part of their commission, %" hint="Up to 50%"><input name="overrideBps:percent" inputMode="decimal" required /></Field></Form></Open>}</section>}</>
+}
+
+const TYPES = ['individual', 'freelancer', 'consultant', 'agency', 'implementer', 'reseller', 'distributor', 'creator', 'specialist', 'customer']
+export async function Account({ base }: P) {
+  const [{ account: a, documents, payoutAccounts }, { keys, webhooks, allowed }, user] = await Promise.all([load('/account'), load('/account/integrations'), me()])
+  const partner = base === '/partner', may = user!.can.includes('account'), money = user!.can.includes('money')
+  return <><Head title="Account">{a.ref}</Head>
+    <div className="split"><div>
+      <section><h2>Profile</h2><Form to={{ method: 'PUT', path: '/account', done: 'Profile saved' }} submit="Save profile">
+        <Field label="Website"><input name="website" type="url" placeholder="https://" defaultValue={a.website ?? ''} /></Field>
+        {partner && <Field label="Type of partner"><select name="partnerType" defaultValue={a.partner_type ?? ''}><option value="">Not given</option><Choices from={TYPES} /></select></Field>}
+        <Field label="Industries" hint="Separated by commas"><input name="industries:list" defaultValue={a.industries.join(', ')} /></Field>
+        <Field label="Kinds of customers" hint="For example small business, hospitals"><input name="segments:list" defaultValue={a.segments.join(', ')} /></Field>
+        <Field label="Countries you cover" hint="Hold Ctrl or Command to choose several" wide><Countries name="coverage" value={a.coverage} /></Field>
+        {!partner && <Field label="Brand and product names" hint="We use these to keep your name private where you sell under ours" wide><input name="brandWords:list" defaultValue={a.brand_words.join(', ')} /></Field>}
+        <Field label="About you" wide><textarea name="about" rows={4} defaultValue={a.about ?? ''} /></Field>
+        {partner && <label className="check wide"><input type="checkbox" name="publicProfile:bool" defaultChecked={a.public_profile} /><span>Show my profile in the public list of sales partners.</span></label>}</Form>
+        {partner && a.public_profile && <p><Link href={`/partners/${a.ref}`}>See your public profile</Link></p>}</section>
+      <section><h2>Where we send your money</h2><Table cols={['Account', 'Country', 'Status']} empty="No account yet. We pay out only to an account we have checked." rows={payoutAccounts.map((x: Row) => [<><strong>{x.institution} {x.hint}</strong><small>{x.holder}</small></>, countryName(x.country), <Status key="s" v={x.status} label={x.status === 'submitted' ? 'Being checked' : undefined} />])} />
+        {money && <><Open label={payoutAccounts.length ? 'Use another account' : 'Add an account'}><Form to={{ path: '/account/payout-accounts', done: 'Saved. We check it before the next payout.' }} submit="Save account"><Field label="Type"><select name="method"><Choices from={[['bank', 'Bank account'], ['mobile_wallet', 'Mobile wallet']]} /></select></Field><Field label="Account holder"><input name="holder" required /></Field><Field label="Bank or wallet"><input name="institution" required /></Field><Field label="Country"><CountrySelect value={a.country} /></Field><Field label="Account number or IBAN"><input name="accountNumber" autoComplete="off" required /></Field><Field label="Routing or SWIFT code"><input name="routing" /></Field></Form></Open>
+          <Form to={{ method: 'PUT', path: '/account/payout-schedule', done: 'Saved' }} submit="Save" quiet><Field label="When to pay"><select name="schedule" defaultValue={a.payout_schedule}><Choices from={[['automatic', 'With every payout run'], ['on_request', 'Only when I ask']]} /></select></Field></Form>
+          {a.payout_schedule === 'on_request' && <Form to={{ path: '/account/payout-requests', done: 'Asked. It joins the next payout run.' }} submit="Ask for a payout" quiet />}</>}</section>
+    </div><div>
+      <section><h2>Identity check</h2><p><Status v={a.verification === 'none' ? 'waiting' : a.verification} label={{ none: 'Not checked yet', pending: 'We are checking your documents' }[a.verification as string]} /></p>{a.verification_note && <p>{a.verification_note}</p>}
+        {documents.length > 0 && <ul className="bullets">{documents.map((d: Row) => <li key={d.id}>{d.label}, {day(d.created_at)}</li>)}</ul>}
+        {may && a.verification !== 'verified' && <Open label="Send a document"><Form to={{ path: '/account/verification', done: 'Received. We will check it.' }} submit="Send document"><Field label="Company registration or identity document" hint="PDF or picture, up to 10 MB" wide><input type="file" name="_:file" required /></Field></Form></Open>}</section>
+      <section><h2>Plan</h2><DealFacts rows={[['Plan', a.plan_name], ['Price', a.plan_minor === '0' ? 'Free' : a.plan_minor && `${amountOf(a.plan_minor, a.plan_currency)} a month`], ['Products', a.max_products ?? 'No limit'], ['People', a.max_team ?? 'No limit'], ['Connect other software', a.api_access ? 'Yes' : 'No']]} /><p><Link href={`${base}/support`}>Ask us to change your plan</Link></p></section>
+      <section><h2>Connect other software</h2>{!allowed ? <Empty>Not part of your plan.</Empty> : <>
+        <Table cols={['Access key', 'Last used', 'Action']} empty="No keys yet." keys={keys.map((k: Row) => k.id)} rows={keys.map((k: Row) => [<><strong>{k.name}</strong><small>{k.hint}</small></>, day(k.last_used_at) || 'Never', may ? <Form key="d" to={{ method: 'DELETE', path: `/account/api-keys/${k.id}`, done: 'Stopped' }} submit="Stop key" quiet /> : ''])} />
+        {may && <Open label="Create a key"><Form to={{ path: '/account/api-keys', done: 'Copy the key now. It is shown once.' }} submit="Create key"><Field label="Name" wide><input name="name" required /></Field></Form></Open>}
+        <Table cols={['Send updates to', 'Status', 'Action']} empty="No address yet." keys={webhooks.map((w: Row) => w.id)} rows={webhooks.map((w: Row) => [<><code>{w.url}</code>{w.failures > 0 && <small className="late">{w.failures} could not be delivered</small>}</>, <Status key="s" v={w.active ? 'active' : 'paused'} />, may ? <Form key="f" to={{ method: 'PUT', path: `/account/webhooks/${w.id}`, done: 'Saved' }} submit={w.active ? 'Pause' : 'Start again'} quiet><input type="hidden" name="active:bool" value={String(!w.active)} /></Form> : ''])} />
+        {may && <Open label="Add an address"><Form to={{ path: '/account/webhooks', done: 'Copy the signing secret now. It is shown once.' }} submit="Add address"><Field label="Address" hint="We send a signed message here when something changes" wide><input name="url" type="url" placeholder="https://" required /></Field></Form></Open>}</>}</section>
+    </div></div></>
+}
+
+export async function Profile() {
+  const user = (await me())!
+  return <><Head title="Your profile">{user.email}</Head>
+    <section><h2>About you</h2><Form to={{ method: 'PUT', path: '/auth/me', done: 'Saved' }} submit="Save"><Field label="Name"><input name="name" defaultValue={user.name} required /></Field><Field label="Phone"><input name="phone" type="tel" defaultValue={user.phone ?? ''} /></Field>
+      <Field label="Notifications by email"><select name="notifyEmail:bool" defaultValue={String(user.notifyEmail)}><option value="true">Yes</option><option value="false">No, only here</option></select></Field></Form></section>
+    <section><h2>Password</h2><Form to={{ method: 'PUT', path: '/auth/password', done: 'Password changed' }} submit="Change password"><Field label="Current password"><input name="current" type="password" autoComplete="current-password" required /></Field><Field label="New password" hint="At least 10 characters"><input name="password" type="password" autoComplete="new-password" minLength={10} required /></Field></Form></section></>
+}
+
+const PLACE: Record<string, Record<string, string>> = {
+  '/partner': { prospects: 'customers', money: 'earnings' }, '/supplier': { products: 'offers' }, '/desk': { account: 'approvals', tasks: '' },
+}
+export async function News({ base }: { base: P['base'] | '/desk' }) {
+  const list = await load<Row[]>('/auth/notifications')
+  const to = (n: Row) => (n.opportunity_id ? `${base}/deals/${n.opportunity_id}` : n.place ? `${base}/${PLACE[base]![n.place] ?? n.place}` : base)
+  return <><Head title="Notifications" />{list.some((n) => !n.read_at) && <Form to={{ path: '/auth/notifications/read', done: '' }} submit="Mark all as read" quiet />}
+    {list.length === 0 ? <Empty>Nothing yet.</Empty> : <ul className="todo">{list.map((n) => <li key={n.id}><Link href={to(n)}>{n.read_at ? n.title : <strong>{n.title}</strong>}</Link><small>{moment(n.created_at)}</small></li>)}</ul>}</>
+}
+
+/** Links to twelve monthly statements and to the lists as spreadsheets. */
+export function Exports({ base, lists }: { base: string; lists: Array<[string, string]> }) {
+  const now = new Date(), months = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)))
+  return <section><h2>Statements and spreadsheets</h2><p className="moves">{base && months.map((m) => <Link key={m.toISOString()} href={`${base}/statements/${m.toISOString().slice(0, 7)}`}>{m.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</Link>)}</p>
+    <p className="moves">{lists.map(([k, l]) => <a key={k} href={`/download/insights/export/${k}`}>{l} as a spreadsheet</a>)}</p></section>
+}
+export async function Statement({ month }: { month: string }) {
+  const s = await load(`/insights/statements/${encodeURIComponent(month)}`)
+  const name = new Date(`${s.month}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+  return <article className="paper"><Head title={`Statement for ${name}`}>{`${s.account.name}, ${countryName(s.account.country)}, ${s.account.ref}`}</Head>
+    {s.totals.length === 0 ? <Empty>Nothing happened in this month.</Empty> : s.totals.map((t: Row) => <section key={t.currency}><h2>{t.currency}</h2><div className="sum">{([['Owed at the start', t.opening ?? '0'], ['Earned', t.earned], ['Taken back', t.returned], ['Paid out', t.paid === '0' ? '0' : `-${t.paid}`], ['Owed at the end', t.closing]] as Array<[string, string]>).map(([k, v]) => <div key={k}><span>{k}</span><Money v={v} c={t.currency} /></div>)}</div></section>)}
+    {s.items.length > 0 && <section><h2>Changes</h2><Table cols={['Date', 'For', { label: 'Amount', num: true }]} empty="" rows={s.items.map((i: Row) => [day(i.created_at), <><strong>{i.customer_name ?? label(i.kind)}</strong><small>{[i.explanation, i.product_name, i.invoice_ref].filter(Boolean).join(', ')}</small></>, <Money key="m" v={i.amount_minor} c={i.currency} />])} /></section>}
+    {s.payouts.length > 0 && <section><h2>Payouts</h2><Table cols={['Payout', 'Paid on', 'Bank reference', { label: 'Tax kept back', num: true }, { label: 'Sent', num: true }]} empty="" rows={s.payouts.map((x: Row) => [x.ref, day(x.paid_at), x.bank_reference, <Money key="t" v={x.tax_minor} c={x.currency} />, <Money key="m" v={(BigInt(x.amount_minor) - BigInt(x.tax_minor)).toString()} c={x.currency} />])} /></section>}
+    <Print label="Print or save as PDF" /></article>
+}

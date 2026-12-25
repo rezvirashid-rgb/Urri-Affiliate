@@ -1,0 +1,2 @@
+import { Ticket } from '@/components/office.tsx'
+export default async function Page({ params }: { params: Promise<{ id: string }> }) { return <Ticket base="/partner" id={(await params).id} /> }

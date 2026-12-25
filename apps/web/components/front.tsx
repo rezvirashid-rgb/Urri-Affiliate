@@ -1,0 +1,76 @@
+import Link from 'next/link'
+import type { ReactNode } from 'react'
+import { homeOf, me, PLATFORM, type Row } from '@/lib/api.ts'
+import { Field, Form } from './form.tsx'
+import { amountOf, billing, CountrySelect, countryName, Empty, Stars, Status } from './ui.tsx'
+
+/** The outside of the book: what visitors and customers see. */
+export async function Front({ children, cover, plain }: { children: ReactNode; cover?: ReactNode; plain?: boolean }) {
+  const user = plain ? null : await me()
+  return <div className="front">
+    <div className={cover ? 'cover' : 'cover slim'}><header>{plain ? <strong className="brand">{PLATFORM}</strong> : <Link href="/" className="brand">{PLATFORM}</Link>}
+      {!plain && <nav><Link href="/#products">Products</Link><Link href="/partners">Sales partners</Link>{user ? <Link href={homeOf(user.kind)}>Open your account</Link> : <Link href="/login">Sign in</Link>}</nav>}</header>{cover}</div>
+    <main className="inside">{children}</main>
+  </div>
+}
+export function Entry({ title, cover, children }: { title: string; cover?: ReactNode; children: ReactNode }) {
+  return <div className="entry"><div className="cover"><Link href="/" className="brand">{PLATFORM}</Link>{cover}</div><main><h1>{title}</h1>{children}</main></div>
+}
+
+export const TYPES: Array<[string, string]> = [['saas', 'Online software'], ['software', 'Installed software'], ['hardware', 'Hardware'], ['goods', 'Physical goods'], ['service', 'Service'], ['training', 'Training']]
+export function Filters({ q, categories, industries, products }: { q: Record<string, string | undefined>; categories?: string[]; industries: string[]; products?: boolean }) {
+  return <form className="filters" role="search">
+    {products && <label>Search<input name="q" type="search" defaultValue={q.q} /></label>}
+    {categories && <label>Category<select name="category" defaultValue={q.category ?? ''}><option value="">All</option>{categories.map((c) => <option key={c}>{c}</option>)}</select></label>}
+    {products && <label>Type<select name="type" defaultValue={q.type ?? ''}><option value="">All</option>{TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}
+    <label>Industry<select name="industry" defaultValue={q.industry ?? ''}><option value="">All</option>{industries.map((c) => <option key={c}>{c}</option>)}</select></label>
+    <label>Country<CountrySelect any="All" value={q.country} /></label>
+    {products && <label>Order<select name="sort" defaultValue={q.sort ?? 'featured'}><option value="featured">Featured first</option><option value="rating">Best rated</option><option value="name">Name</option></select></label>}
+    <button className="button quiet">Show</button></form>
+}
+
+export const priceOf = (p: Row) => (p.price_on_request ? 'Price on request' : `${amountOf(p.price_minor, p.currency)} ${billing(p.billing)}`)
+export function Price({ p }: { p: Row }) { return p.price_on_request ? <span className="price">On request</span> : <><span className="price">{amountOf(p.price_minor, p.currency)}</span> <small>{billing(p.billing)}</small></> }
+/** `href` says where each product opens, so visitors and partners share one list. */
+export function Shelf({ products, href, empty, middle, note }: { products: Row[]; href: (p: Row) => string; empty: string; middle?: (p: Row) => ReactNode; note?: (p: Row) => ReactNode }) {
+  if (products.length === 0) return <Empty>{empty}</Empty>
+  return <ul className="shelf">{products.map((p) => <li key={p.id ?? p.slug}>
+    <div><h3><Link href={href(p)}>{p.name}</Link></h3><p>{p.summary}</p><small>{[p.category, p.brand_name && `by ${p.brand_name}`].filter(Boolean).join(', ')} {p.featured && <Status v="featured" label="Featured" />}</small></div>
+    <div>{middle ? middle(p) : <Stars v={p.stars} n={p.ratings} />}</div><div><Price p={p} />{note?.(p)}</div></li>)}</ul>
+}
+
+const KIND: Record<string, string> = { deck: 'Presentation', use_case: 'Use case', success_story: 'Success story', pricing_guide: 'Price guide', objection: 'Answer to an objection', faq: 'Question', script: 'Call script', email: 'Email text', social: 'Social post' }
+export const kindName = (k: string) => KIND[k] ?? k.charAt(0).toUpperCase() + k.slice(1)
+export function Material({ items, files }: { items: Row[]; files: string }) {
+  return <ul className="notes">{items.map((c) => <li key={c.id}><strong>{c.title}</strong> <small>{kindName(c.kind)}{c.industry ? `, for ${c.industry}` : ''}</small>{c.body && <p className="pre">{c.body}</p>}
+    {(c.link || c.file_id) && <p>{c.link && <a href={c.link} target="_blank" rel="noreferrer">Open link</a>}{c.link && c.file_id && ', '}{c.file_id && <a href={`/download/${files}/${c.file_id}`}>Download file</a>}</p>}</li>)}</ul>
+}
+
+/** What a buyer needs to know. The same facts for visitors, customers and partners. */
+export function About({ p, children }: { p: Row; children?: ReactNode }) {
+  const d = p.details ?? {}
+  return <>
+    {p.image_file_id && <img className="photo" src={`/download/public/files/${p.image_file_id}`} alt={p.name} />}
+    <p className="pre">{p.description}</p>
+    {d.problems && <section><h2>What it solves</h2><p className="pre">{d.problems}</p></section>}
+    {d.features?.length > 0 && <section><h2>What it does</h2><ul className="bullets">{d.features.map((f: string) => <li key={f}>{f}</li>)}</ul></section>}
+    {d.alternatives && <section><h2>How it compares</h2><p className="pre">{d.alternatives}</p></section>}
+    {d.requirements && <section><h2>What you need first</h2><p className="pre">{d.requirements}</p></section>}
+    {d.support && <section><h2>Support</h2><p className="pre">{d.support}</p></section>}{children}</>
+}
+export const placesOf = (list: string[]) => (list?.length ? list.map(countryName).join(', ') : 'Worldwide')
+
+export function Enquire({ path, products, code, submit = 'Send enquiry', done = 'Thank you. We received your enquiry (:ref) and will contact you.' }: { path: string; products: Row[]; code?: string; submit?: string; done?: string }) {
+  return <Form to={{ path, done }} submit={submit}>
+    {code && <input type="hidden" name="code" value={code} />}
+    {products.length === 1 ? <input type="hidden" name="product" value={products[0]!.slug} /> : <Field label="Product" wide><select name="product">{products.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}</select></Field>}
+    <Field label="Company"><input name="companyName" autoComplete="organization" required /></Field>
+    <Field label="Country"><CountrySelect /></Field>
+    <Field label="Contact person"><input name="contactName" autoComplete="name" required /></Field>
+    <Field label="Email"><input name="contactEmail" type="email" autoComplete="email" required /></Field>
+    <Field label="Phone"><input name="contactPhone" type="tel" autoComplete="tel" /></Field>
+    <Field label="Website"><input name="website" /></Field>
+    <Field label="What do you need?" wide><textarea name="message" rows={4} required /></Field>
+    <label className="check wide"><input type="checkbox" name="wantsDemo:bool" /><span>I would like a demo.</span></label>
+    <label className="check wide"><input type="checkbox" name="consent:bool" required /><span>{code || path === '/public/enquiries' ? 'You may contact me about this product.' : 'This person agreed that you may contact them about this product.'}</span></label></Form>
+}

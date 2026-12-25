@@ -1,16 +1,23 @@
-import { Field, Form } from '@/components/form.tsx'
-import { amountOf, billing, CountrySelect, DealFacts, Head, Status, Terms } from '@/components/ui.tsx'
+import Link from 'next/link'
+import { Assistant } from '@/components/deal.tsx'
+import { Field, Form, Open } from '@/components/form.tsx'
+import { About, Material, placesOf, Price } from '@/components/front.tsx'
+import { amountOf, billing, CountrySelect, DealFacts, Head, Stars, Status, Terms } from '@/components/ui.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
 const LEAD: Record<string, string> = { shared: 'You and the product team share the work', partner_led: 'You lead the sale', supplier_led: 'The product team leads the sale after your introduction' }
 export default async function Product({ params }: { params: Promise<{ slug: string }> }) {
-  const { product: p, agreement } = await load<{ product: Row; agreement: Row }>(`/partner/products/${encodeURIComponent((await params).slug)}`)
+  const [{ product: p, agreement, options, content, courses }, assistant] = await Promise.all([load(`/partner/products/${encodeURIComponent((await params).slug)}`), load('/partner/assistant')])
+  const sells = p.partnership_status === 'approved', apply = !p.partnership_status || p.partnership_status === 'invited' || p.partnership_status === 'rejected'
   return <>
     <Head title={p.name}>{p.summary}</Head>
     <div className="split">
       <div>
-        <p>{p.description}</p>
-        {p.partnership_status === 'approved' ? (
+        {sells && p.training_required && !p.certified && <p className="notice">Pass the training before you register a lead for this product. {courses[0] && <Link href={`/partner/training/${courses[0].id}`}>Start the course</Link>}</p>}
+        <About p={p}>
+          {options.length > 0 && <section><h2>Options</h2><ul className="notes">{options.map((o: Row) => <li key={o.id}><strong>{o.name}</strong>, {amountOf(o.unit_price_minor, p.currency)} {o.recurring ? billing(p.billing) : 'once'}{o.description && <p>{o.description}</p>}</li>)}</ul></section>}
+          {content.length > 0 && <section><h2>Sales material</h2><Material items={content} files="account/files" /></section>}</About>
+        {sells ? (
           <section><h2>Register a lead</h2>
             <Form to={{ path: '/partner/leads', done: 'Lead registered. You will see the decision under Leads.' }} submit="Register lead">
               <input type="hidden" name="productId" value={p.id} />
@@ -22,21 +29,30 @@ export default async function Product({ params }: { params: Promise<{ slug: stri
               <Field label="Contact email"><input name="contactEmail" type="email" required /></Field>
               <Field label="Contact phone"><input name="contactPhone" type="tel" /></Field>
               <Field label={`Expected value in ${p.currency}`}><input name="expectedValue" inputMode="decimal" /></Field>
+              <Field label="Industry"><input name="industry" /></Field>
+              <Field label="Company size"><input name="companySize" placeholder="50 people" /></Field>
+              <Field label="Likely to close on"><input name="expectedClose" type="date" /></Field>
+              <Field label="Where you met"><input name="origin" /></Field>
               <Field label="What they need" wide><textarea name="requirement" rows={4} required /></Field>
+              <fieldset className="field wide"><legend>The customer may be contacted by</legend>{[['email', 'Email'], ['phone', 'Phone'], ['whatsapp', 'WhatsApp']].map(([v, l]) => <label className="check" key={v}><input type="checkbox" name="channels:many" value={v} defaultChecked={v === 'email'} />{l}</label>)}</fieldset>
               <label className="check wide"><input type="checkbox" name="consent:bool" required /><span>The customer agreed that I share these details to discuss this product.</span></label>
             </Form></section>
-        ) : p.partnership_status ? <p><Status v={p.partnership_status} label={p.partnership_status === 'applied' ? 'Application sent. We will review it soon.' : undefined} /></p> : (
-          <section><h2>Apply to sell this</h2>
-            <Form to={{ path: `/partner/products/${p.id}/apply`, done: 'Application sent' }} submit="Send application">
+        ) : apply ? (
+          <section><h2>{p.partnership_status === 'invited' ? 'You are invited to sell this' : 'Apply to sell this'}</h2>
+            {p.partnership_status === 'rejected' && <p className="notice">Your last application was not accepted. You can apply again.</p>}
+            <Form to={{ path: `/partner/products/${p.id}/apply`, done: 'Application sent' }} submit={p.partnership_status === 'invited' ? 'Accept invitation' : 'Send application'}>
               <input type="hidden" name="agreementVersion:int" value={agreement.version} />
               <Field label="Who would you sell it to?" wide><textarea name="pitch" rows={3} /></Field>
               <details className="open wide"><summary>Read the partner agreement</summary><div><p>{agreement.body}</p></div></details>
               <label className="check wide"><input type="checkbox" name="$agree" required /><span>I accept the partner agreement, version {agreement.version}.</span></label>
-            </Form></section>)}
+            </Form></section>) : <p><Status v={p.partnership_status} label={p.partnership_status === 'applied' ? 'Application sent. We will review it soon.' : undefined} /></p>}
       </div>
       <div>
         <section><h2>What you earn</h2><Terms components={p.components} currency={p.currency} /><p><small>Based on money received, before tax. These terms are fixed for each customer on the day you register the lead.</small></p></section>
-        <DealFacts rows={[['Price', `${amountOf(p.price_minor, p.currency)} ${billing(p.billing)}`], ['Category', p.category], ['Made by', p.brand_name], ['Who sells', LEAD[p.sales_control]]]} />
+        <DealFacts rows={[['Price', <Price key="p" p={p} />], ['Volume prices', p.volume_breaks.map((v: Row) => `${v.discountBps / 100}% off from ${v.fromQuantity}`).join(', ')], ['Your discount limit', p.max_discount_bps > 0 && `${p.max_discount_bps / 100}% without approval`], ['Rating', p.stars && <Stars v={p.stars} n={p.ratings} />], ['Category', p.category], ['Made for', p.industries.join(', ')], ['Company size', p.segments.join(', ')], ['Sold in', placesOf(p.countries)], ['Made by', p.brand_name], ['Who sells', LEAD[p.sales_control]], ['Competing products', p.allow_competing ? 'Allowed' : 'Not allowed while you sell this']].map(([k, v]) => [k, v || null] as [string, React.ReactNode])} />
+        {courses.length > 0 && <section><h2>Training</h2><ul className="todo">{courses.map((c: Row) => <li key={c.id}><Link href={`/partner/training/${c.id}`}>{c.title}</Link>{c.passed ? <Status v="completed" label="Passed" /> : <small>{c.done} of {c.lessons} lessons read</small>}</li>)}</ul></section>}
+        {sells && <section><h2>Your link</h2><p>Share a page for this product. People who ask through it become your customers.</p><Open label="Create a link"><Form to={{ path: '/partner/links', done: 'Link created. Find it under My customers.' }} submit="Create link"><input type="hidden" name="productId" value={p.id} /><Field label="Name for this link" wide><input name="campaign" required /></Field><Field label="Headline on the page" wide><input name="headline" /></Field></Form></Open></section>}
+        {sells && <Assistant enabled={assistant.enabled} productId={p.id} />}
       </div>
     </div>
   </>

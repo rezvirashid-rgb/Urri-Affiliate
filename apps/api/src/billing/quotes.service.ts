@@ -122,12 +122,16 @@ export class QuotesService {
       await requireActive(tx, actor)
       const q = await this.load(tx, quoteId)
       if (actor.kind !== 'platform' && q.org_id !== actor.orgId) throw new RuleError('Only the side that prepared this quote can send it')
-      if (q.status !== 'approved') throw new RuleError(q.status === 'waiting_approval' ? 'This quote is still waiting for approval' : 'This quote cannot be sent')
+      const again = actor.kind === 'platform' && (q.status === 'sent' || q.status === 'viewed')
+      if (q.status !== 'approved' && !again) throw new RuleError(q.status === 'waiting_approval' ? 'This quote is still waiting for approval' : 'This quote cannot be sent')
       if (q.valid_until <= now) throw new RuleError('This quote has expired. Prepare a new one.')
-      await tx.rows(`UPDATE core.quotes SET status = 'replaced' WHERE opportunity_id = $1 AND status IN ('sent', 'viewed')`, [q.opportunity_id])
-      await tx.rows(`UPDATE core.quotes SET status = 'sent', sent_at = $2 WHERE id = $1`, [quoteId, now])
+      if (!again) {
+        await tx.rows(`UPDATE core.quotes SET status = 'replaced' WHERE opportunity_id = $1 AND status IN ('sent', 'viewed')`, [q.opportunity_id])
+        await tx.rows(`UPDATE core.quotes SET status = 'sent', sent_at = $2 WHERE id = $1`, [quoteId, now])
+      }
       const link = await portalLink(tx, q.customer_id, q.partner_org_id, now, `/quotes/${quoteId}`)
       await queueEmail(tx, { to: q.contact_email, template: 'quote', values: { name: q.contact_name, quote: q.ref, until: q.valid_until.toISOString().slice(0, 10), link } })
+      if (again) return { link }
       const order = STAGE_TYPES as readonly string[]
       const next = (q.workflow as Workflow).find((s) => s.type === 'proposal')
       const deal = { ...q, id: q.opportunity_id, ref: q.deal_ref }

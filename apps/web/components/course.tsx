@@ -1,0 +1,12 @@
+import type { Row } from '@/lib/api.ts'
+import { Field, Form, Repeat } from './form.tsx'
+
+export function CourseForm({ c, products }: { c?: Row; products: Row[] }) {
+  const L = c?.lessons ?? [], Q = c?.questions ?? []
+  return <Form to={{ path: '/desk/courses', done: 'Saved. Publish it when it is ready.', next: c ? undefined : '/desk/training/:id' }} submit="Save course">{c && <input type="hidden" name="id" value={c.id} />}
+    <Field label="Title"><input name="title" defaultValue={c?.title} required /></Field><Field label="Product"><select name="productId" defaultValue={c?.product_id ?? ''}><option value="">For every product</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
+    <Field label="Summary" wide><input name="summary" defaultValue={c?.summary} required /></Field>
+    <Field label="Needed to pass, %"><input name="passBps:percent" inputMode="decimal" defaultValue={(c?.pass_bps ?? 8000) / 100} required /></Field><Field label="Certificate is valid for months" hint="Leave empty for no end date"><input name="validMonths:int" type="number" min={1} max={60} defaultValue={c?.valid_months ?? ''} /></Field>
+    <Repeat add="Add a lesson" start={Math.max(1, L.length)} rows={Array.from({ length: 20 }, (_, i) => <fieldset key={`l${i}`} className="field wide"><legend>Lesson {i + 1}</legend><div className="form"><Field label="Title"><input name={`lessons.${i}.title`} defaultValue={L[i]?.title} required={i === 0} /></Field><Field label="Video or page link"><input name={`lessons.${i}.link`} type="url" placeholder="https://" defaultValue={L[i]?.link} /></Field><Field label="Text" wide><textarea name={`lessons.${i}.body`} rows={4} defaultValue={L[i]?.body} required={i === 0} /></Field></div></fieldset>)} />
+    <Repeat add="Add a question" start={Math.max(1, Q.length)} rows={Array.from({ length: 30 }, (_, i) => <fieldset key={`q${i}`} className="field wide"><legend>Question {i + 1}</legend><div className="form"><Field label="Question" wide><input name={`questions.${i}.prompt`} defaultValue={Q[i]?.prompt} /></Field><Field label="Answers" hint="Two to six, one on each line" wide><textarea name={`questions.${i}.options:lines`} rows={3} defaultValue={Q[i]?.options.join('\n')} /></Field><Field label="Correct answer"><select name={`questions.${i}.answer:if`} defaultValue={Q[i]?.answer ?? 0}>{['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'].map((w, n) => <option key={n} value={n}>{w}</option>)}</select></Field></div></fieldset>)} /></Form>
+}

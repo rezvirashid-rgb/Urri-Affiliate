@@ -7,8 +7,8 @@ export default async function Records() {
   const [settings, audit] = await Promise.all([load<Row[]>('/desk/settings'), load<Row[]>('/desk/audit')])
   return <><Head title="Records">Rules in force, and everything that happened. Records cannot be edited or deleted.</Head>
     <section><h2>Rules</h2><Table cols={['Rule', 'Value', 'Change']} empty="No settings." keys={settings.map((x: Row) => x.key)} rows={settings.map((s) => {
-      const percent = s.key.endsWith('_bps'); const label = s.label.replace(/ \(.*\)/, '')
-      return [label, percent ? `${s.value / 100}%` : `${s.value} days`, <Open key="o" label="Change"><Form to={{ method: 'PUT', path: '/desk/settings', done: 'Saved' }} submit="Save rule"><input type="hidden" name="key" value={s.key} /><Field label={percent ? 'New value, %' : 'New value in days'}><input name={percent ? 'value:percent' : 'value:int'} required /></Field></Form></Open>]
+      const percent = s.key.endsWith('_bps'), yes = s.label.includes('1 = yes'); const label = s.label.replace(/ \(.*\)/, '')
+      return [label, percent ? `${s.value / 100}%` : yes ? (s.value ? 'Yes' : 'No') : `${s.value} days`, <Open key="o" label="Change"><Form to={{ method: 'PUT', path: '/desk/settings', done: 'Saved' }} submit="Save rule"><input type="hidden" name="key" value={s.key} />{yes ? <Field label="New value"><select name="value:int" defaultValue={s.value}><option value="1">Yes</option><option value="0">No</option></select></Field> : <Field label={percent ? 'New value, %' : 'New value in days'}><input name={percent ? 'value:percent' : 'value:int'} required /></Field>}</Form></Open>]
     })} /></section>
     <section><h2>Last 200 events</h2><Table cols={['When', 'What', 'Who']} empty="Nothing recorded yet." rows={audit.map((e) => [moment(e.at), e.opportunity_id ? <Link key="l" href={`/desk/deals/${e.opportunity_id}`}>{e.summary}</Link> : e.summary, [e.actor, e.actor_org].filter(Boolean).join(', ')])} /></section></>
 }

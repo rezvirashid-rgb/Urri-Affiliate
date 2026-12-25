@@ -3,6 +3,8 @@ import type { NextConfig } from 'next'
 const config: NextConfig = {
   transpilePackages: ['@app/domain'],
   poweredByHeader: false,
+  // Files are limited to 10 MB. The form around them needs a little more.
+  experimental: { serverActions: { bodySizeLimit: '11mb' } },
   headers: async () => [{
     source: '/:path*',
     headers: [

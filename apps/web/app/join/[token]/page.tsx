@@ -1,0 +1,16 @@
+import type { Metadata } from 'next'
+import { Field, Form } from '@/components/form.tsx'
+import { Entry } from '@/components/front.tsx'
+import { CountrySelect, label } from '@/components/ui.tsx'
+import { load } from '@/lib/api.ts'
+
+export const metadata: Metadata = { robots: { index: false }, referrer: 'no-referrer' }
+export default async function Join({ params }: { params: Promise<{ token: string }> }) {
+  const token = encodeURIComponent((await params).token)
+  const invite = await load(`/auth/invites/${token}`)
+  return <Entry title={invite.new_partner ? 'Create your partner account' : `Join ${invite.organization}`} cover={<p>{invite.new_partner ? `${invite.organization} invited you to sell as part of their partner network.` : `You were invited as ${label(invite.role)}.`}</p>}>
+    <Form auth={`/auth/invites/${token}`} submit="Accept invitation"><p className="wide">Your account uses {invite.email}.</p>
+      {invite.new_partner && <><Field label="Business or trading name"><input name="orgName" required /></Field><Field label="Country"><CountrySelect /></Field></>}
+      <Field label="Your name"><input name="name" autoComplete="name" required /></Field>
+      <Field label="Password" hint="At least 10 characters"><input name="password" type="password" autoComplete="new-password" minLength={10} required /></Field></Form></Entry>
+}

@@ -1,0 +1,12 @@
+import Link from 'next/link'
+import { QuoteDecision } from '@/components/deal.tsx'
+import { countryName, day, Empty, Head, Money, Status, Table } from '@/components/ui.tsx'
+import { load, type Row } from '@/lib/api.ts'
+
+export default async function Quotes() {
+  const quotes = await load<Row[]>('/desk/quotes'), waiting = quotes.filter((q) => q.status === 'waiting_approval'), rest = quotes.filter((q) => q.status !== 'waiting_approval')
+  return <><Head title="Quotes" />
+    <section><h2>Need your decision</h2>{waiting.length === 0 ? <Empty>No quote is waiting.</Empty> : <ul className="review">{waiting.map((q) => <li key={q.id}><div className="title"><h3><Link href={`/desk/deals/${q.opportunity_id}`}>{q.ref}</Link></h3><small>{q.customer_name}, {countryName(q.country)}, {q.product_name}, made by {q.author}, {q.org_name}</small></div>
+      <p>{q.lines.map((l: Row) => `${l.quantity} × ${l.name}`).join(', ')}. <Money v={q.base_minor} c={q.currency} /> before tax{q.discount_bps ? `, ${q.discount_bps / 100}% off` : ''}</p><p><strong>Check:</strong> {q.approval_reasons.join(', ')}</p><details className="open"><summary>Read the text</summary><div><p className="pre">{q.scope}</p><p className="pre">{q.terms}</p></div></details><QuoteDecision q={q} /></li>)}</ul>}</section>
+    <section><h2>All quotes</h2><Table cols={['Quote', 'Customer', 'Made by', 'Status', 'Valid until', { label: 'Before tax', num: true }]} empty="No quotes yet." rows={rest.map((q) => [<><Link href={`/desk/deals/${q.opportunity_id}`}>{q.ref}</Link><small>Version {q.version}</small></>, <>{q.customer_name}<small>{q.product_name}</small></>, q.org_name, <><Status v={q.status} />{q.decline_reason && <small>{q.decline_reason}</small>}{q.accepted_name && <small>By {q.accepted_name}</small>}</>, day(q.valid_until), <Money key="m" v={q.base_minor} c={q.currency} />])} /></section></>
+}

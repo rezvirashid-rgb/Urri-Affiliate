@@ -2,31 +2,38 @@ import { formatMoney } from '@app/domain'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import type { Me, Row } from '@/lib/api.ts'
-import { me, PLATFORM } from '@/lib/api.ts'
+import { homeOf, me, PLATFORM } from '@/lib/api.ts'
 import { signOut } from '@/lib/actions.ts'
 import { redirect } from 'next/navigation'
-import { Field, Form } from './form.tsx'
+import { Field, Form, Open } from './form.tsx'
 import { NavLink } from './nav.tsx'
 
-const NAV: Record<Me['kind'], Array<[string, string]>> = {
-  partner: [['/partner', 'Today'], ['/partner/products', 'Products'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals'], ['/partner/earnings', 'Earnings']],
-  supplier: [['/supplier', 'Today'], ['/supplier/offers', 'Offers'], ['/supplier/leads', 'Leads'], ['/supplier/deals', 'Deals'], ['/supplier/money', 'Payments']],
-  platform: [['/desk', 'Today'], ['/desk/approvals', 'Approvals'], ['/desk/products', 'Products'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/messages', 'Held messages'], ['/desk/money', 'Money'], ['/desk/records', 'Records']],
+type Item = [href: string, label: string, needs?: string]
+const OFFICE = (base: string): Item[] => [[`${base}/support`, 'Support', 'support'], [`${base}/team`, 'Team'], [`${base}/account`, 'Account']]
+const NAV: Record<Me['kind'], Item[][]> = {
+  partner: [[['/partner', 'Today'], ['/partner/tasks', 'Tasks']], [['/partner/products', 'Products'], ['/partner/training', 'Training']], [['/partner/customers', 'My customers', 'leads'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals']],
+    [['/partner/earnings', 'Earnings', 'money'], ['/partner/insights', 'Results', 'insights']], OFFICE('/partner')],
+  supplier: [[['/supplier', 'Today'], ['/supplier/tasks', 'Tasks']], [['/supplier/offers', 'Offers'], ['/supplier/content', 'Sales material'], ['/supplier/partners', 'Partners']], [['/supplier/leads', 'Leads'], ['/supplier/deals', 'Deals'], ['/supplier/demos', 'Demos']],
+    [['/supplier/money', 'Payments', 'money'], ['/supplier/insights', 'Results', 'insights']], OFFICE('/supplier')],
+  platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/content', 'Sales material'], ['/desk/training', 'Training']], [['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Demos'], ['/desk/quotes', 'Quotes']],
+    [['/desk/messages', 'Held messages'], ['/desk/support', 'Support']], [['/desk/money', 'Money'], ['/desk/insights', 'Results']], [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
 }
 
 export async function Shell({ kind, children }: { kind: Me['kind']; children: ReactNode }) {
   const user = await me()
   if (!user) redirect('/login')
   if (user.kind !== kind) redirect('/')
+  const home = homeOf(kind)
   return (
     <div className="book">
       <aside className="spine">
         <Link href="/" className="brand">{PLATFORM}</Link>
-        <nav aria-label="Main">{NAV[kind].map(([href, label]) => <NavLink key={href} href={href}>{label}</NavLink>)}</nav>
-        <div className="who"><strong>{user.orgName}</strong><span>{user.name}</span><form action={signOut}><button>Sign out</button></form></div>
+        <nav aria-label="Main">{NAV[kind].map((group, i) => <div key={i}>{group.filter(([, , needs]) => !needs || user.can.includes(needs)).map(([href, label]) => <NavLink key={href} href={href}>{label}</NavLink>)}</div>)}</nav>
+        <div className="who"><strong>{user.orgName}</strong><Link href={`${home}/profile`}>{user.name}</Link><Link href={`${home}/news`}>{user.unread ? <strong>{user.unread} new</strong> : 'Notifications'}</Link><form action={signOut}><button>Sign out</button></form></div>
       </aside>
       <main className="page">
         {user.orgStatus !== 'active' && <p className="notice">{user.orgStatus === 'pending' ? 'Your account is waiting for approval. You can look around, and start work once it is approved.' : 'Your account is suspended. Contact the platform team.'}</p>}
+        {!user.emailVerified && kind !== 'platform' && <div className="notice">Confirm your email address with the link we sent to {user.email}.<Form to={{ path: '/auth/verify', done: 'Sent. Look in your inbox.' }} submit="Send it again" quiet /></div>}
         {children}
       </main>
     </div>
@@ -39,15 +46,17 @@ export const day = (v: string | null | undefined) => (v ? new Date(v).toLocaleDa
 export const moment = (v: string) => new Date(v).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
 export const billing = (b: string) => ({ monthly: 'a month', annual: 'a year', one_time: 'one-time' })[b] ?? b
 
-const GOOD = new Set(['active', 'approved', 'accepted', 'published', 'paid', 'won', 'delivered', 'completed', 'can_serve', 'payable'])
-const BAD = new Set(['rejected', 'suspended', 'lost', 'reversed', 'clawed_back', 'refunded', 'blocked', 'failed', 'cancelled', 'cannot_serve', 'disputed', 'expired', 'void'])
-const WORDS: Record<string, string> = { pending: 'Waiting', approved: 'Approved', payable: 'Ready to pay', processing: 'Being paid', on_hold: 'On hold', clawed_back: 'Taken back', part_refunded: 'Partly refunded', info_requested: 'Needs information', can_serve: 'Can serve', cannot_serve: 'Cannot serve', applied: 'Applied', open: 'Unpaid' }
+const GOOD = new Set(['verified', 'confirmed', 'scheduled', 'sent', 'viewed', 'resolved', 'interested', 'active', 'approved', 'accepted', 'published', 'paid', 'won', 'delivered', 'completed', 'can_serve', 'payable'])
+const BAD = new Set(['rejected', 'suspended', 'lost', 'reversed', 'clawed_back', 'refunded', 'charged_back', 'declined', 'no_show', 'blocked', 'failed', 'cancelled', 'cannot_serve', 'disputed', 'expired', 'void'])
+const WORDS: Record<string, string> = { pending: 'Waiting', approved: 'Approved', payable: 'Ready to pay', processing: 'Being paid', on_hold: 'On hold', clawed_back: 'Taken back', part_refunded: 'Partly refunded', info_requested: 'Needs information', can_serve: 'Can serve', cannot_serve: 'Cannot serve', applied: 'Applied', open: 'Unpaid', waiting_approval: 'Being checked', replaced: 'Replaced', no_show: 'Did not take place', none: 'Not checked', submitted: 'Submitted', not_now: 'Not now' }
 export function Status({ v, label }: { v: string; label?: string }) {
   const word = label ?? WORDS[v] ?? v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' ')
   return <span className={`status ${GOOD.has(v) ? 'good' : BAD.has(v) ? 'bad' : 'wait'}`}>{word}</span>
 }
 
 export function Head({ title, children }: { title: string; children?: ReactNode }) { return <header className="head"><h1>{title}</h1>{children && <p>{children}</p>}</header> }
+/** 1 deal, 2 deals. */
+export const many = (n: number, one: string, more = '') => `${n} ${one}${n === 1 ? '' : 's'}${more}`
 export function Empty({ children }: { children: ReactNode }) { return <p className="empty">{children}</p> }
 
 /** Rows that hold a form need `keys`: without them, an open form could move to another record when the list changes. */
@@ -70,16 +79,17 @@ export function Track({ workflow, at }: { workflow: Row[]; at: string }) {
   return <ol className={`track ${type === 'lost' ? 'lost' : ''}`} aria-label="Deal stage">{steps.map((s, i) => <li key={s.key} className={i < here ? 'past' : i === here ? 'now' : ''} aria-current={i === here ? 'step' : undefined}>{s.label}</li>)}</ol>
 }
 
-export function StageForms({ base, deal, exclude = [] }: { base: string; deal: Row; exclude?: string[] }) {
+export function StageForms({ base, deal, exception }: { base: string; deal: Row; exception?: boolean }) {
   if (deal.stage_type === 'won' || deal.stage_type === 'lost') return null
   const here = deal.workflow.findIndex((s: Row) => s.key === deal.stage_key)
-  const next = deal.workflow.filter((s: Row, i: number) => i !== here && s.type !== 'won' && !exclude.includes(s.type))
+  const next = deal.workflow.filter((s: Row, i: number) => i !== here && s.type !== 'won')
   return (
     <div className="moves">{next.map((s: Row) => (
       <details className="open" key={s.key}><summary>{s.type === 'lost' ? 'Mark as lost' : `Move to ${s.label.toLowerCase()}`}</summary><div>
         <Form to={{ path: `${base}/stage`, done: `Moved to ${s.label.toLowerCase()}` }} submit="Move" danger={s.type === 'lost'}>
           <input type="hidden" name="to" value={s.key} />
-          {s.requires.map((q: Row) => <Field key={q.key} label={q.label}><input name={`evidence.${q.key}`} type={q.input} required /></Field>)}
+          {s.requires.map((q: Row) => <Field key={q.key} label={q.label}><input name={`evidence.${q.key}`} type={q.input} required={!exception} /></Field>)}
+          {exception && s.requires.length > 0 && <Field label="Reason, if you skip a field or a step" wide><input name="exceptionReason" /></Field>}
         </Form></div></details>))}
     </div>
   )
@@ -110,7 +120,7 @@ export function Activities({ items, base }: { items: Row[]; base: string }) {
         <ul className="notes">{items.map((a) => <li key={a.id}><strong>{a.kind.charAt(0).toUpperCase() + a.kind.slice(1)}, {day(a.occurred_at)}</strong><p>{a.summary}</p>{a.next_step && <p className="next">Next: {a.next_step}</p>}<small>{a.author}{a.org ? `, ${a.org}` : ''}</small></li>)}</ul>}
       <details className="open"><summary>Log an activity</summary><div>
         <Form to={{ path: `${base}/activities`, done: 'Logged' }} submit="Save activity">
-          <Field label="Type"><select name="kind">{['call', 'meeting', 'email', 'whatsapp', 'demo', 'visit', 'note'].map((k) => <option key={k} value={k}>{k === 'whatsapp' ? 'WhatsApp' : k.charAt(0).toUpperCase() + k.slice(1)}</option>)}</select></Field>
+          <Field label="Type"><select name="kind">{['call', 'meeting', 'email', 'whatsapp', 'demo', 'visit', 'proposal', 'feedback', 'negotiation', 'objection', 'note'].map((k) => <option key={k} value={k}>{k === 'whatsapp' ? 'WhatsApp' : k.charAt(0).toUpperCase() + k.slice(1)}</option>)}</select></Field>
           <Field label="What happened" wide><textarea name="summary" rows={2} required /></Field>
           <Field label="Next step" wide><input name="nextStep" /></Field>
         </Form></div></details>
@@ -132,8 +142,8 @@ export function Totals({ rows, waiting = 'Waiting' }: { rows: Row[]; waiting?: s
 const WHEN: Record<string, string> = { first_sale: 'the first sale', recurring: 'each later payment', renewal: 'each renewal', upsell: 'more of the same product', cross_sell: 'other products' }
 export function Terms({ components, currency }: { components: Row[]; currency: string }) {
   return <ul className="terms">{components.map((c) => (
-    <li key={c.key}><strong>{c.kind === 'percent' ? `${c.rateBps / 100}%` : c.kind === 'fixed' ? amountOf(c.amountMinor, currency) : c.tiers.map((t: Row, i: number) => i === 0 ? `${t.rateBps / 100}%` : `${t.rateBps / 100}% above ${amountOf(t.fromMinor, currency)}`).join(', then ')}</strong>
-      <span>on {c.triggers.map((t: string) => WHEN[t]).join(' and ')}{c.maxPeriods === 1 ? ', once' : c.maxPeriods ? `, for up to ${c.maxPeriods} payments` : c.kind !== 'fixed' && c.triggers.some((t: string) => t === 'recurring' || t === 'renewal') ? ', for as long as the customer pays' : ''}{c.capMinor ? `, up to ${amountOf(c.capMinor, currency)}` : ''}</span></li>))}</ul>
+    <li key={c.key}><strong>{c.kind === 'percent' ? `${c.rateBps / 100}%` : c.kind === 'fixed' || c.kind === 'milestone' ? amountOf(c.amountMinor, currency) : c.tiers.map((t: Row, i: number) => i === 0 ? `${t.rateBps / 100}%` : `${t.rateBps / 100}% above ${amountOf(t.fromMinor, currency)}`).join(', then ')}</strong>
+      <span>{c.kind === 'milestone' ? (c.stage === 'demo' ? 'for each completed demo' : 'for each qualified customer') : <>on {c.triggers.map((t: string) => WHEN[t]).join(' and ')}{c.maxPeriods === 1 ? ', once' : c.maxPeriods ? `, for up to ${c.maxPeriods} payments` : c.kind !== 'fixed' && c.triggers.some((t: string) => t === 'recurring' || t === 'renewal') ? ', for as long as the customer pays' : ''}{c.capMinor ? `, up to ${amountOf(c.capMinor, currency)}` : ''}</>}</span></li>))}</ul>
 }
 
 export function CommissionFields() {
@@ -144,6 +154,9 @@ export function CommissionFields() {
     <Field label="Fixed amount" hint="For a fixed commission"><input name="commission.0.amount" inputMode="decimal" /></Field>
     <Field label="Stop after payments" hint="Empty means for as long as the customer pays"><input name="commission.0.maxPeriods:int" inputMode="numeric" /></Field>
     <fieldset className="field wide"><legend>Pay it on</legend>{Object.entries({ first_sale: 'First sale', recurring: 'Later payments', renewal: 'Yearly renewals', upsell: 'Upsells', cross_sell: 'Cross-sells' }).map(([v, l]) => <label className="check" key={v}><input type="checkbox" name="commission.0.triggers:many" value={v} defaultChecked={v === 'first_sale' || v === 'recurring'} />{l}</label>)}</fieldset>
+    <input type="hidden" name="commission.1.key:if" value="Step payment" /><input type="hidden" name="commission.1.kind:if" value="milestone" />
+    <Field label="Extra payment for a step" hint="Optional. Paid once, after you confirm it."><input name="commission.1.amount" inputMode="decimal" /></Field>
+    <Field label="Which step"><select name="commission.1.stage:if"><option value="demo">Completed demo</option><option value="qualified">Qualified customer</option></select></Field>
   </>
 }
 
@@ -156,18 +169,37 @@ const COUNTRIES = (() => {
     .flatMap((code) => { const name = names.of(code); return name ? [{ code, name }] : [] }).sort((a, b) => a.name.localeCompare(b.name))
 })()
 export const countryName = (code: string) => COUNTRIES.find((c) => c.code === code)?.name ?? code
-export function CountrySelect() { return <select name="country" required defaultValue=""><option value="" disabled>Choose a country</option>{COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select> }
+export function CountrySelect({ name = 'country', value = '', any }: { name?: string; value?: string; any?: string }) { return <select name={name} required={!any} defaultValue={value}><option value="" disabled={!any}>{any ?? 'Choose a country'}</option>{COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select> }
+export function Countries({ name, value }: { name: string; value: string[] }) { return <select multiple name={`${name}:many`} defaultValue={value}>{COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select> }
+export function Stars({ v, n }: { v: number | null | undefined; n?: number }) { return v ? <span className="stars"><b aria-hidden="true">{'★'.repeat(Math.round(v))}</b> {v}{n ? ` (${n})` : ''}</span> : null }
+export const label = (v: string) => v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' ')
+export const Choices = ({ from }: { from: Array<[string, string]> | string[] }) => <>{from.map((o) => { const [v, l] = typeof o === 'string' ? [o, label(o)] : o; return <option key={v} value={v}>{l}</option> })}</>
 
-export function Todo({ tasks, hrefOf, done }: { tasks: Row[]; hrefOf: (t: Row) => string; done?: boolean }) {
+export function Todo({ tasks, hrefOf, base }: { tasks: Row[]; hrefOf: (t: Row) => string; base?: string }) {
   if (tasks.length === 0) return <Empty>Nothing is waiting for you.</Empty>
   return <ul className="todo">{tasks.map((t) => {
     const late = new Date(t.due_at) < new Date()
-    return <li key={t.id}><Link href={hrefOf(t)}>{t.title}</Link><div className="inline"><small className={late ? 'late' : ''}>{late ? 'Was due' : 'Due'} {day(t.due_at)}</small>{done && ['bypass_check', 'customer_credit', 'overdue_task'].includes(t.kind) && <Form to={{ path: `/desk/tasks/${t.id}/done` }} submit="Mark done" quiet />}</div></li>
+    return <li key={t.id}><div><Link href={hrefOf(t)}>{t.title}</Link>{t.notes && <small className="pre">{t.notes}</small>}</div><div className="inline"><small className={late ? 'late' : ''}>{t.priority === 'high' ? 'Urgent. ' : ''}{late ? 'Was due' : 'Due'} {day(t.due_at)}{t.assignee ? `, ${t.assignee}` : ''}</small>
+      {base && (t.manual || ['manual', 'follow_up', 'bypass_check', 'customer_credit', 'overdue_task', 'invite_partner'].includes(t.kind)) && <Form to={{ path: `${base}/${t.id}/done`, done: 'Done' }} submit="Mark done" quiet />}</div></li>
   })}</ul>
+}
+export function AddTask({ path, team, children }: { path: string; team: Row[]; children?: ReactNode }) {
+  return <Open label="Add a task"><Form to={{ path, done: 'Task added' }} submit="Add task">{children}
+    <Field label="What to do" wide><input name="title" required /></Field>
+    <Field label="Due (UTC)"><input name="dueAt:utc" type="datetime-local" required /></Field>
+    <Field label="Priority"><select name="priority" defaultValue="normal"><Choices from={['low', 'normal', 'high']} /></select></Field>
+    {team.length > 1 && <Field label="For"><select name="assigneeId"><option value="">Me</option>{team.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>}
+    <Field label="Notes" wide><textarea name="notes" rows={2} /></Field></Form></Open>
 }
 
 export function DealFacts({ rows }: { rows: Array<[string, ReactNode]> }) {
   return <dl className="facts">{rows.filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+}
+
+/** What must happen after an order is paid. Each side ticks off its own steps. */
+export function Steps({ steps, base, others = 'by the other side' }: { steps: Row[]; base: string; others?: string }) {
+  if (steps.length === 0) return null
+  return <ul className="steps">{steps.map((s) => <li key={s.id} className={s.done_at ? 'done' : ''}><span>{s.title}{!s.yours && !s.done_at && <small> {others}</small>}</span>{s.done_at ? <small>Done {day(s.done_at)}</small> : s.yours && <Form to={{ path: `${base}/${s.id}/done`, done: 'Done' }} submit="Mark done" quiet className="inline" />}</li>)}</ul>
 }
 
 export function Orders({ orders, children }: { orders: Row[]; children?: (o: Row) => ReactNode }) {
@@ -177,5 +209,5 @@ export function Orders({ orders, children }: { orders: Row[]; children?: (o: Row
     <p>{o.product_name ?? o.offer_title}, quantity {o.quantity}, {billing(o.billing) === 'one-time' ? 'one-time' : `billed every ${o.billing === 'monthly' ? 'month' : 'year'}`}</p>{children?.(o)}</li>)}</ul>
 }
 export function Payouts({ payouts }: { payouts: Row[] }) {
-  return <Table cols={['Payout', 'Status', 'Paid on', 'Bank reference', { label: 'Amount', num: true }]} empty="No payouts yet." rows={payouts.map((p) => [p.ref, <Status key="s" v={p.status} />, day(p.paid_at), p.bank_reference ?? '', <Money key="m" v={p.amount_minor} c={p.currency} />])} />
+  return <Table cols={['Payout', 'Status', 'Paid on', 'Bank reference', { label: 'Sent to you', num: true }]} empty="No payouts yet." rows={payouts.map((p) => [<>{p.ref}{p.tax_minor && p.tax_minor !== '0' && <small>Tax kept back: <Money v={p.tax_minor} c={p.currency} /></small>}</>, <Status key="s" v={p.status} />, day(p.paid_at), p.bank_reference ?? '', <Money key="m" v={(BigInt(p.amount_minor) - BigInt(p.tax_minor ?? 0)).toString()} c={p.currency} />])} />
 }

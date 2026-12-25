@@ -1,15 +1,12 @@
-import Link from 'next/link'
-import { amountOf, billing, Empty, Head, Status, Terms } from '@/components/ui.tsx'
-import { load, type Row } from '@/lib/api.ts'
+import { Filters, Shelf } from '@/components/front.tsx'
+import { Head, Stars, Status, Terms } from '@/components/ui.tsx'
+import { load, search } from '@/lib/api.ts'
 
-export default async function Products() {
-  const products = await load<Row[]>('/partner/products')
+export default async function Products({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const q = await searchParams
+  const { products, categories, industries } = await load(`/partner/products?${search(q, 'q', 'category', 'industry', 'country', 'type', 'sort')}`)
   return <><Head title="Products">Open a product to read about it and apply to sell it.</Head>
-    {products.length === 0 ? <Empty>No products are published yet.</Empty> :
-      <ul className="shelf">{products.map((p) => <li key={p.id}>
-        <div><h2><Link href={`/partner/products/${p.slug}`}>{p.name}</Link></h2><p>{p.summary}</p><small>{p.category}{p.brand_name ? `, by ${p.brand_name}` : ''}</small></div>
-        <div><Terms components={p.components} currency={p.currency} /></div>
-        <div><span className="price">{amountOf(p.price_minor, p.currency)}</span> <small>{billing(p.billing)}</small>{p.partnership_status && <div><Status v={p.partnership_status} label={{ applied: 'Application sent', approved: 'You sell this' }[p.partnership_status as string]} /></div>}</div>
-      </li>)}</ul>}
-  </>
+    <Filters q={q} categories={categories} industries={industries} products />
+    <Shelf products={products} href={(p) => `/partner/products/${p.slug}`} empty="No product matches. Try fewer filters." middle={(p) => <><Terms components={p.components} currency={p.currency} /><Stars v={p.stars} n={p.ratings} /></>}
+      note={(p) => p.partnership_status && <div><Status v={p.partnership_status} label={{ applied: 'Application sent', approved: 'You sell this', invited: 'You are invited' }[p.partnership_status as string]} /></div>} /></>
 }

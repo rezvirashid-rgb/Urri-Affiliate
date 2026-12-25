@@ -1,5 +1,5 @@
 import { Field, Form, Open } from '@/components/form.tsx'
-import { amountOf, billing, Head, Status, Table } from '@/components/ui.tsx'
+import { amountOf, Countries, billing, Head, Status, Table } from '@/components/ui.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
 export default async function Offers() {
@@ -19,6 +19,16 @@ export default async function Offers() {
       <Field label="Selling price" hint="If you set the selling price"><input name="listPrice" inputMode="decimal" /></Field>
       <Field label="Total commission, %" hint="If you set the selling price. Covers us and the partner."><input name="totalCommissionBps:percent" inputMode="decimal" /></Field>
       <Field label="May we sell it under our name?"><select name="whiteLabelAllowed:bool"><option value="true">Yes, your name stays private</option><option value="false">No, show our brand</option></select></Field>
+      <h3 className="wide">Help partners sell it</h3>
+      <Field label="Problems it solves" wide><textarea name="details.problems" rows={2} /></Field>
+      <Field label="Features" hint="One on each line" wide><textarea name="details.features:lines" rows={4} /></Field>
+      <Field label="What the customer needs first" wide><textarea name="details.requirements" rows={2} /></Field>
+      <Field label="Support" wide><textarea name="details.support" rows={2} /></Field>
+      <Field label="Best customers"><input name="details.targetCustomers" /></Field>
+      <Field label="Industries" hint="Separated by commas"><input name="details.industries:list" /></Field>
+      <Field label="Company sizes" hint="Separated by commas"><input name="details.segments:list" /></Field>
+      <Field label="Setup steps after the sale" hint="One on each line"><textarea name="details.onboarding:lines" rows={3} /></Field>
+      <Field label="Countries you can serve" hint="Choose none if you serve every country" wide><Countries name="details.countries" value={[]} /></Field>
       <Field label="Delivery and support terms" wide><textarea name="deliveryTerms" rows={2} /></Field>
     </Form></Open></>
 }

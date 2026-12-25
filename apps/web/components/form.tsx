@@ -1,15 +1,15 @@
 'use client'
-import { type ReactNode, startTransition, useActionState, useEffect, useRef } from 'react'
-import { type FormState, send, signIn, type Target } from '@/lib/actions.ts'
+import { type ReactNode, startTransition, useActionState, useEffect, useRef, useState } from 'react'
+import { type FormState, send, type SignIn, signIn, type Target } from '@/lib/actions.ts'
 
-type Props = { children?: ReactNode; submit: string; quiet?: boolean; danger?: boolean; className?: string } & ({ to: Target; auth?: never } | { auth: '/auth/login' | '/auth/register'; to?: never })
+type Props = { children?: ReactNode; submit: string; quiet?: boolean; danger?: boolean; className?: string; linkLabel?: string } & ({ to: Target; auth?: never } | { auth: SignIn; to?: never })
 
 /** Submits to the API, keeps what was typed if it is refused, and says what happened. */
-export function Form({ children, submit, quiet, danger, className, ...rest }: Props) {
+export function Form({ children, submit, quiet, danger, className, linkLabel = 'Customer page, shown once', ...rest }: Props) {
   const ref = useRef<HTMLFormElement>(null)
   const action = rest.auth ? signIn.bind(null, rest.auth) : send.bind(null, rest.to!)
   const [state, run, pending] = useActionState<FormState, FormData>(action, {})
-  useEffect(() => { if (state.done) ref.current?.reset() }, [state])
+  useEffect(() => { if (state.done && !state.text) ref.current?.reset() }, [state])
   return (
     <form ref={ref} className={`form ${className ?? ''}`} onSubmit={(e) => { e.preventDefault(); const data = new FormData(e.currentTarget); startTransition(() => run(data)) }}>
       {children}
@@ -17,7 +17,9 @@ export function Form({ children, submit, quiet, danger, className, ...rest }: Pr
         <button className={quiet ? 'button quiet' : danger ? 'button danger' : 'button'} disabled={pending}>{pending ? 'Working…' : submit}</button>
         <p role="status" className={state.error ? 'said error' : 'said'}>{state.error ?? state.done}</p>
       </div>
-      {state.link && <p className="link-out">Customer page, shown once: <a href={state.link}>{state.link.slice(0, 24)}…</a></p>}
+      {state.link && <p className="link-out">{linkLabel}: <a href={state.link}>{state.link.replace(/^https?:\/\//, '').slice(0, 44)}…</a> <Copy text={state.link} /></p>}
+      {state.secret && <p className="link-out"><code>{state.secret}</code> <Copy text={state.secret} /></p>}
+      {state.text && <div className="draft"><p>{state.text}</p><Copy text={state.text} /></div>}
     </form>
   )
 }
@@ -29,4 +31,41 @@ export function Field({ label, hint, wide, children }: { label: string; hint?: s
 /** A small form tucked behind its own button. */
 export function Open({ label, children }: { label: string; children: ReactNode }) {
   return <details className="open"><summary>{label}</summary><div>{children}</div></details>
+}
+
+export function Copy({ text, label = 'Copy' }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false)
+  const copy = () => { const full = text.startsWith('/') ? location.origin + text : text; void navigator.clipboard.writeText(full).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }) }
+  return <button type="button" className="plain" onClick={copy}>{done ? 'Copied' : label}</button>
+}
+export function Print({ label }: { label: string }) { return <button type="button" className="button quiet screen-only" onClick={() => print()}>{label}</button> }
+
+/** Shows the first rows of a repeated group and adds more on request. Hidden rows are not sent. */
+export function Repeat({ rows, start = 1, add }: { rows: ReactNode[]; start?: number; add: string }) {
+  const [n, setN] = useState(start)
+  return <>{rows.slice(0, n)}{n < rows.length && <p className="wide"><button type="button" className="plain" onClick={() => setN(n + 1)}>{add}</button></p>}</>
+}
+
+/** Reads one line of a spreadsheet export, including quoted cells. */
+function cells(line: string, by: string): string[] {
+  const out: string[] = []
+  let cell = '', quoted = false
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!
+    if (quoted && c === '"' && line[i + 1] === '"') { cell += c; i++ } else if (c === '"') quoted = !quoted
+    else if (c === by && !quoted) { out.push(cell.trim()); cell = '' } else cell += c
+  }
+  return [...out, cell.trim()]
+}
+/** Lets someone bring a customer list as a CSV file. The first line names the columns. */
+export function SheetInput({ columns }: { columns: Record<string, string[]> }) {
+  const [rows, setRows] = useState<Array<Record<string, string>>>([])
+  const read = async (file?: File) => {
+    const [head = '', ...lines] = (await file?.text() ?? '').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim())
+    const by = head.includes(';') && !head.includes(',') ? ';' : ','
+    const keys = cells(head, by).map((h) => Object.keys(columns).find((k) => columns[k]!.includes(h.toLowerCase())))
+    setRows(lines.map((l) => Object.fromEntries(cells(l, by).flatMap((v, i) => (keys[i] && v ? [[keys[i], keys[i] === 'country' ? v.toUpperCase() : v]] : [])))))
+  }
+  return <><input type="file" accept=".csv,text/csv" required onChange={(e) => void read(e.target.files?.[0])} />
+    <input type="hidden" name="rows:json" value={JSON.stringify(rows)} />{rows.length > 0 && <small>{rows.length} customers found. First: {rows[0]!.name}, {rows[0]!.country}</small>}</>
 }
