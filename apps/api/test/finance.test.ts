@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { csvRows, statementLines } from '../src/billing/bank.ts'
-import { Harness, type Json } from './harness.ts'
+import { Harness } from './harness.ts'
 
 describe('finance files', () => {
   const h = new Harness()
@@ -26,13 +26,12 @@ describe('finance files', () => {
     await h.win(await h.deal(partner, product.id))
     const [inv] = await sql(`SELECT ref, total_minor::text AS total FROM core.invoices WHERE status = 'open'`)
     const amount = (Number(inv.total) / 100).toFixed(2), text = `Date,Description,Amount\n2026-01-05,TRF ${inv.ref},${amount}\n2026-01-05,Unknown,5`
-    expect(await h.admin.ok('POST', '/desk/bank', upload(text))).toEqual({ added: 2, repeated: 0 })
-    expect(await h.admin.ok('POST', '/desk/bank', upload(text))).toEqual({ added: 0, repeated: 2 })
+    expect(await h.admin.ok('POST', '/desk/bank', upload(text))).toEqual({ added: 2, repeated: 0, booked: 1 })
+    expect(await h.admin.ok('POST', '/desk/bank', upload(text))).toEqual({ added: 0, repeated: 2, booked: 0 })
     const { lines } = await h.admin.ok('GET', '/desk/bank')
-    const match = lines.find((l: Json) => l.suggestion === inv.ref)
-    await h.admin.ok('POST', `/desk/bank/${match.id}/match`)
+    expect(lines).toHaveLength(1)
     expect((await sql(`SELECT status FROM core.invoices WHERE ref = $1`, [inv.ref]))[0].status).toBe('paid')
-    expect(await h.admin.no('POST', `/desk/bank/${lines.find((l: Json) => !l.suggestion).id}/match`)).toMatch(/Nothing matches/)
+    expect(await h.admin.no('POST', `/desk/bank/${lines[0].id}/match`)).toMatch(/Nothing matches/)
   })
 
   it('exports a journal whose sides are equal and agree with the books', async () => {

@@ -30,13 +30,17 @@ export class FinanceController {
   @Get('bank') @Roles('finance') async bank() {
     return { lines: await this.db.system((tx) => tx.rows(`${SUGGEST} WHERE b.status = 'open' ORDER BY b.line_date, b.imported_at LIMIT 300`)) }
   }
-  @Post('bank') @Roles('finance') async load(@Input(Upload.extend({ currency })) u: z.infer<typeof Upload> & { currency: string }) {
+  @Post('bank') @Roles('finance') async load(@Me() me: Actor, @Input(Upload.extend({ currency })) u: z.infer<typeof Upload> & { currency: string }) {
     const bytes = Buffer.from(u.data, 'base64')
     const rows = csvRows((bytes.subarray(0, 2).toString() === 'PK' ? fromXlsx(bytes) : bytes.toString('utf8')).replace(/^\uFEFF/, ''))
     const lines = statementLines(rows, u.currency)
     let added = 0
     await this.db.system(async (tx) => { for (const l of lines) added += (await tx.rows(`INSERT INTO core.bank_lines (line_date, description, amount_minor, currency, fingerprint) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (fingerprint) DO NOTHING RETURNING id`, [l.date, l.description, l.amount, u.currency, l.fingerprint])).length })
-    return { added, repeated: lines.length - added }
+    // A line that names its invoice or payout for the exact amount is booked at once. Anything refused stays for a person.
+    let booked = 0
+    const exact = await this.db.system((tx) => tx.rows(`SELECT id FROM (${SUGGEST} WHERE b.status = 'open') x WHERE suggestion IS NOT NULL ORDER BY line_date LIMIT 500`))
+    for (const l of exact) await this.match(me, l.id).then(() => booked++, (e) => console.error(e))
+    return { added, repeated: lines.length - added, booked }
   }
   /** Books the line through the same steps as entering it by hand, so the same rules apply. */
   @Post('bank/:id/match') @Roles('finance') @HttpCode(204) async match(@Me() me: Actor, @Id() id: string) {
