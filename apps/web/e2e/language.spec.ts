@@ -8,7 +8,7 @@ test('a partner switches the menus to Bangla and back', async ({ browser }) => {
   await expect(page.locator('html')).toHaveAttribute('lang', 'bn')
   await page.goto('/partner')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('আজ')
-  await expect(page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'পণ্য' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'প্রধান', exact: true }).getByRole('link', { name: 'পণ্য' })).toBeVisible()
   await shot(page, 'home-bangla')
   await page.goto('/partner/profile')
   await page.getByRole('button', { name: 'English' }).click()
