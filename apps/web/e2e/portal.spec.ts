@@ -14,7 +14,7 @@ test('a referral link leads to a demo, an accepted quote, a payment and a rating
   await rafi.getByRole('button', { name: 'Create link' }).click()
   const link = row(rafi, 'Gym owners')
   await customer.goto((await link.locator('a[href^="/r/"]').getAttribute('href'))!)
-  await expect(customer.getByText('Shift plans your trainers will follow')).toBeVisible()
+  await expect(customer.getByRole('heading', { name: 'Shift plans your trainers will follow' })).toBeVisible()
   await customer.getByLabel('Company').fill('Northside Gyms')
   await customer.getByLabel('Country').selectOption('GB')
   await customer.getByLabel('Contact person').fill('Beth Cole')

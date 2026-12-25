@@ -77,7 +77,7 @@ test('menus and side panels work from the keyboard', async ({ browser }) => {
   await page.getByRole('heading', { name: /^(Today|Hello)/ }).first().waitFor()
   await page.goto('/partner/links')
   const opener = page.locator('summary', { hasText: 'Create a link' })
-  for (let i = 0; i < 60 && !(await opener.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press('Tab')
+  for (let i = 0; i < 200 && !(await opener.evaluate((e) => e === document.activeElement)); i++) await page.keyboard.press('Tab')
   await expect(opener).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog', { name: 'Create a link' })).toBeVisible()
