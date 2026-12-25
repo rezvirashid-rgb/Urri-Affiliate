@@ -1,16 +1,17 @@
-import { Field, Form } from '@/components/form.tsx'
-import { day, Head, Table } from '@/components/ui.tsx'
+import { Field, Form, Open } from '@/components/form.tsx'
+import { day, Head, Table, Money } from '@/components/ui.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
 const WHY: Record<string, string> = { unknown: 'No such code', ended: 'Ended or switched off' }
 
 export default async function Fraud() {
-  const { leads, links, codes, related, cases, partners } = await load('/desk/fraud')
+  const { leads, links, codes, related, cases, partners, recoverable } = await load('/desk/fraud')
   return <><Head title="Fraud checks">Warnings for a person to judge. Nothing is blocked until you open a case.</Head>
     <section><h2>Cases</h2><p className="muted">While a case is open, the partner cannot be paid out. Commission keeps being recorded.</p>
       {cases.map((c: Row) => <article key={c.id} className="card"><h3>{c.org_name}: {c.subject}</h3>
         <p className="muted">Opened {day(c.opened_at)} by {c.opened_by_name}. {c.outcome ? `Closed ${day(c.closed_at)}: ${c.outcome}.` : 'Open.'}</p>
         {c.notes.map((n: Row, i: number) => <p key={i}><strong>{n.name}</strong> ({day(n.at)}): {n.body}</p>)}
+        {c.outcome === 'confirmed' && recoverable.some((r: Row) => r.org_id === c.org_id) && <><p>Paid commission that can be taken back from later payouts:</p><ul className="todo">{recoverable.filter((r: Row) => r.org_id === c.org_id).map((r: Row) => <li key={r.id}><span><Money v={r.amount_minor} c={r.currency} />{r.invoice_ref && `, invoice ${r.invoice_ref}`}, {day(r.created_at)}</span><Open label="Take back"><Form to={{ path: `/desk/fraud/cases/${c.id}/recover`, done: 'Recorded' }} submit="Take back" danger confirm="Take this money back from their later payouts?"><input type="hidden" name="payableId" value={r.id} /><Field label="Reason the partner will see" wide><input name="reason" required /></Field></Form></Open></li>)}</ul></>}
         {!c.outcome && <><Form to={{ path: `/desk/fraud/cases/${c.id}/notes`, done: 'Note added' }} submit="Add note" quiet><Field label="Note" wide><textarea name="body" rows={2} required /></Field></Form>
           <Form to={{ path: `/desk/fraud/cases/${c.id}/close`, done: 'Case closed' }} submit="Close case" confirm="Close this case? Payouts start again."><Field label="Outcome"><select name="outcome"><option value="cleared">Nothing wrong</option><option value="confirmed">Abuse confirmed</option></select></Field>
             <Field label="Reason" wide><input name="reason" required /></Field></Form></>}</article>)}

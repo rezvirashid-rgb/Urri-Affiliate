@@ -17,7 +17,7 @@ import { CrmService } from '../crm/crm.service.ts'
 import { IdentityService } from '../identity/identity.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
-import { type Actor, Db, must, setting } from '../shared/core.ts'
+import { type Actor, Db, must, notify, recordEvent, setting } from '../shared/core.ts'
 import { day, amount, Audience, bps, currency, Id, Input, Me, optionalText, Roles, text, uuid, offset, Paging, Query } from '../shared/http.ts'
 import { Activity, Lead, Stage } from './partner.controller.ts'
 
@@ -61,10 +61,30 @@ export class DeskController {
   @Get('incidents') incidents() { return this.growth.incidents().then((incidents) => ({ incidents })) }
   @Post('incidents') @Roles() @HttpCode(204) reportIncident(@Me() me: Actor, @Input(z.object({ message: text(300), startedOn: z.iso.date('Choose the day it started') })) b: { message: string; startedOn: string }) { return this.growth.reportIncident(me, b.message, b.startedOn) }
   @Post('incidents/:id/resolve') @Roles() @HttpCode(204) resolveIncident(@Me() me: Actor, @Id() id: string) { return this.growth.resolveIncident(me, id) }
+  /** What a partner sees, read through the partner's own views, so nothing extra and nothing to press. Every look is recorded and they are told. */
+  @Get('organizations/:id/screen') @Roles('compliance') async screen(@Me() me: Actor, @Id() id: string) {
+    const owner = await must(this.db.system((tx) => tx.row(`SELECT m.user_id, o.name FROM core.memberships m JOIN core.organizations o ON o.id = m.org_id AND o.kind = 'partner' WHERE m.org_id = $1 AND m.role = 'owner' AND m.status = 'active' LIMIT 1`, [id])), 'Partner')
+    await this.db.system(async (tx) => {
+      // One notice for each person looking, each day, however often the page is loaded.
+      const today = await tx.row(`SELECT 1 FROM core.domain_events WHERE type = 'organization.screen_viewed' AND subject_id = $1 AND actor_user_id = $2 AND at > now() - interval '1 day'`, [id, me.userId])
+      if (today) return
+      await recordEvent(tx, me, { type: 'organization.screen_viewed', subject: ['organization', id], partnerOrgId: id, summary: `${me.userName} looked at this account's screen` })
+      await notify(tx, { orgId: id, action: 'account', title: `${me.userName} from our team looked at your account screen. Nothing could be changed.`, place: 'account' })
+    })
+    return this.db.run({ as: 'partner', orgId: id, userId: owner.user_id }, async (tx) => ({
+      name: owner.name,
+      tasks: await tx.rows(`SELECT title, due_at FROM partner_api.tasks ORDER BY due_at LIMIT 50`),
+      leads: await tx.rows(`SELECT ref, company_name, product_name, status, submitted_at FROM partner_api.leads ORDER BY submitted_at DESC LIMIT 100`),
+      deals: await tx.rows(`SELECT ref, customer_name, product_name, stage_key FROM partner_api.deals ORDER BY created_at DESC LIMIT 100`),
+      earnings: await tx.rows(`SELECT created_at, currency, amount_minor, status, explanation FROM partner_api.earnings ORDER BY created_at DESC LIMIT 100`),
+      links: await tx.rows(`SELECT code, campaign, product_name, state, visits FROM partner_api.referral_links ORDER BY created_at DESC LIMIT 50`),
+    }))
+  }
   @Get('fraud') fraudView() { return this.fraud.overview() }
   @Post('fraud/cases') @Roles('finance') openCase(@Me() me: Actor, @Input(z.object({ orgId: uuid, subject: text(300) })) b: { orgId: string; subject: string }) { return this.fraud.open(me, b.orgId, b.subject) }
   @Post('fraud/cases/:id/notes') @Roles('finance') @HttpCode(204) caseNote(@Me() me: Actor, @Id() id: string, @Input(z.object({ body: text(2000) })) b: { body: string }) { return this.fraud.note(me, id, b.body) }
   @Post('fraud/cases/:id/close') @Roles('finance') @HttpCode(204) closeCase(@Me() me: Actor, @Id() id: string, @Input(z.object({ outcome: z.enum(['cleared', 'confirmed']), reason: text(2000) })) b: { outcome: 'cleared' | 'confirmed'; reason: string }) { return this.fraud.close(me, id, b.outcome, b.reason) }
+  @Post('fraud/cases/:id/recover') @Roles('finance') @HttpCode(204) recover(@Me() me: Actor, @Id() id: string, @Input(z.object({ payableId: uuid, reason: text(300) })) b: { payableId: string; reason: string }) { return this.fraud.recover(me, id, b.payableId, b.reason) }
   @Post('fraud/leads/:id/clear') @Roles('finance') @HttpCode(204) clearFlags(@Me() me: Actor, @Id() id: string, @Input(Reason) b: { reason: string }) { return this.fraud.clearFlags(me, id, b.reason) }
 
   @Get('home') home() {

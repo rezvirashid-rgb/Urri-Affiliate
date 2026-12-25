@@ -42,3 +42,12 @@ export const PERMISSIONS: Record<string, string> = {
   team: 'manage the team', account: 'change the account and payout accounts', catalogue: 'products and sales material', leads: 'leads', deals: 'deals', delivery: 'delivery', support: 'support',
   money: 'see money', pay: 'withdraw and record payments', approve: 'approve share rules', insights: 'results', referrals: 'referrals',
 }
+
+/** Whether a staff role may make this change. The server uses it to refuse, and the screens to hide the button. */
+export function staffMay(role: string, path: string, roles?: readonly string[]): 'yes' | 'outside_area' | 'needs_role' {
+  const area = STAFF_AREAS[role]
+  // A specialist's own area is theirs to run, including what otherwise needs an admin.
+  if (area?.test(path)) return 'yes'
+  if (area && !STAFF_SHARED.test(path)) return 'outside_area'
+  return roles && role !== 'admin' && !roles.includes(role) ? 'needs_role' : 'yes'
+}

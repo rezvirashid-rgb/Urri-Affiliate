@@ -21,6 +21,7 @@ export async function loadReference(db: Database, admin: { name: string; email: 
       ['training_needs_course', 1, 'A product needs a course, or a recorded reason, before partners can sell it (1 = yes, 0 = no)'],
       ['commitment_needed', 1, 'Sellers sign a short commitment for each product after passing (1 = yes, 0 = no)'],
       ['onboarding_step_days', 7, 'Days allowed for each setup step after an order (changeable)'],
+      ['device_matching', 0, 'Compare partner devices to spot linked accounts (1 is on; it stores a scrambled device mark)'],
       ['terms_version', 1, 'Version of the platform terms (whole number; raise it to ask every partner to accept again)'],
       ['require_two_step', 1, 'Your team and people who handle money must use two-step sign-in (1 = yes, 0 = no)'],
       ['retention_years', 0, 'Remove contact details of unsuccessful referrals after (years, 0 = keep)'],

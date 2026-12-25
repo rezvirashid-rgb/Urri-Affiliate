@@ -507,6 +507,16 @@ export class IdentityService {
     await must(this.db.system((tx) => tx.row(`UPDATE core.api_keys SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL RETURNING id`, [id, me.orgId])), 'API key')
   }
 
+  /** Keeps only a scrambled form of the mark, only for partners, and only while the setting is on. */
+  async markDevice(email: string, mark?: string): Promise<void> {
+    if (!mark) return
+    await this.db.system(async (tx) => {
+      if (!(await setting(tx, 'device_matching'))) return
+      await tx.rows(`INSERT INTO core.device_marks (user_id, mark_hash, seen_at) SELECT DISTINCT u.id, $2::bytea, $3::timestamptz FROM core.users u JOIN core.memberships m ON m.user_id = u.id JOIN core.organizations o ON o.id = m.org_id AND o.kind = 'partner' WHERE u.email = $1
+        ON CONFLICT (user_id, mark_hash) DO UPDATE SET seen_at = excluded.seen_at`, [email, hashToken(mark.slice(0, 100)), this.clock.now()])
+    })
+  }
+
   async login(email: string, password: string, code?: string, device?: string, ip = ''): Promise<{ token: string }> {
     // Wrong tries are counted for the account and for the address they come from.
     const mine = `login:${email}`, from = process.env.RATE_LIMITS === 'off' || !ip ? undefined : `login-from:${ip}`

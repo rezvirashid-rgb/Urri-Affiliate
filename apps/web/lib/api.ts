@@ -9,13 +9,13 @@ export const SESSION = 'session'
 export type Row = Record<string, any>
 export interface Me { id: string; email: string; phone: string | null; notifyEmail: boolean; emailVerified: boolean; setUpTwoStep: boolean; unread: number; statusReason?: string; reactivationAskedAt?: string; closeAskedAt?: string; orgId: string; accountType: 'individual' | 'organization'; address?: string; dateOfBirth?: string; accounts: Array<{ orgId: string; name: string; accountType: string; role: string }>; can: string[]; name: string; orgName: string; kind: 'platform' | 'partner' | 'customer'; role: string; orgStatus: string }
 
-export async function api(path: string, init: { method?: string; body?: unknown; device?: string } = {}): Promise<Response> {
+export async function api(path: string, init: { method?: string; body?: unknown; device?: string; mark?: string } = {}): Promise<Response> {
   const token = (await cookies()).get(SESSION)?.value
   // Quote acceptance and limits need the visitor's own address, not this server's.
   const from = (await headers()).get('x-forwarded-for')
   return fetch(API + path, {
     method: init.method ?? 'GET', cache: 'no-store',
-    headers: { ...(from && { 'x-forwarded-for': from }), ...(init.device && { 'x-device': init.device }), ...(token && { authorization: `Bearer ${token}` }), ...(init.body !== undefined && { 'content-type': 'application/json' }) },
+    headers: { ...(from && { 'x-forwarded-for': from }), ...(init.device && { 'x-device': init.device }), ...(init.mark && { 'x-device-mark': init.mark }), ...(token && { authorization: `Bearer ${token}` }), ...(init.body !== undefined && { 'content-type': 'application/json' }) },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   })
 }

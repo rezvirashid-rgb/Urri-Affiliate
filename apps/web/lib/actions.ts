@@ -44,7 +44,10 @@ export async function signIn(path: SignIn, _previous: FormState, form: FormData)
   const input = await toBody(form) as Record<string, unknown>
   if (input.kind === 'customer') input.code = await refCode()
   // The API is called by this server, so it is told which browser is signing in.
-  const r = await api(path, { method: 'POST', body: input, device: deviceName((await headers()).get('user-agent')) }).catch(() => null)
+  // A random mark for this browser, used only when the platform has switched device checks on.
+  const jar = await cookies(), mark = jar.get('dm')?.value ?? crypto.randomUUID()
+  jar.set('dm', mark, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' && process.env.INSECURE_COOKIES !== 'yes', path: '/', maxAge: 365 * 86_400 })
+  const r = await api(path, { method: 'POST', body: input, device: deviceName((await headers()).get('user-agent')), mark }).catch(() => null)
   if (!r) return { error: FAILED }
   const body = await r.json()
   if (!r.ok) return { error: String(body.message), needCode: body.needCode || _previous.needCode }

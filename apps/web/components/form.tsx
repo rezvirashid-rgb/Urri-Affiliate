@@ -1,5 +1,6 @@
 'use client'
-import { type ReactNode, startTransition, useActionState, useEffect, useRef, useState } from 'react'
+import { isValidElement, type ReactNode, startTransition, useActionState, useEffect, useRef, useState } from 'react'
+import { useClosed } from './closed.tsx'
 import { toast } from './toast.tsx'
 import { type FormState, send, type SignIn, signIn, type Target } from '@/lib/actions.ts'
 
@@ -7,6 +8,7 @@ type Props = { children?: ReactNode; submit: string; /** Leaves the fields as th
 
 /** Submits to the API, keeps what was typed if it is refused, and says what happened. */
 export function Form({ children, submit, keep, quiet, danger, className, linkLabel = 'Customer page, shown once', confirm, ...rest }: Props) {
+  const closed = useClosed()
   const ref = useRef<HTMLFormElement>(null)
   const action = rest.auth ? signIn.bind(null, rest.auth) : send.bind(null, rest.to!)
   const [state, run, pending] = useActionState<FormState, FormData>(action, {})
@@ -21,6 +23,7 @@ export function Form({ children, submit, keep, quiet, danger, className, linkLab
   /** An answer already said by the message at the bottom is not repeated in the closed panel. */
   const [told, setTold] = useState<FormState>()
   const go = (data: FormData) => startTransition(() => run(data))
+  if (closed(rest.to)) return null
   return (
     <form ref={ref} className={`form ${className ?? ''}`} onSubmit={(e) => { e.preventDefault(); const data = new FormData(e.currentTarget); if (danger) { held.current = data; dialog.current?.showModal() } else go(data) }}>
       {children}
@@ -45,9 +48,12 @@ export function Field({ label, hint, wide, children }: { label: string; hint?: s
 /** A form behind its own button. It opens in a panel at the side, so the page underneath stays where it was. */
 export function Open({ label, children }: { label: string; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null)
+  // A panel whose only form is closed to this person is not offered at all.
+  const closed = useClosed(), only = isValidElement<{ to?: Target }>(children) && closed(children.props.to)
   // The title is added once the panel opens, so the words appear only once on the page until then.
   const [shown, setShown] = useState(false)
   const close = () => { ref.current!.open = false; ref.current!.querySelector('summary')!.focus() }
+  if (only) return null
   return <details ref={ref} className="open panel" onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) close() }}
     onToggle={() => { setShown(ref.current!.open); if (ref.current!.open) ref.current!.querySelector<HTMLElement>('.sheet-body :is(input:not([type=hidden]), select, textarea, button)')?.focus() }}>
     <summary>{label}</summary>

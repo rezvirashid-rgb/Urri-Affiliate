@@ -1,3 +1,4 @@
+import { bookFaults } from '../src/billing/books.ts'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Harness, type Json } from './harness.ts'
 
@@ -345,5 +346,27 @@ describe('pricing and entities', () => {
     expect(await partner.no('POST', '/account/payout-requests', { currency: 'USD' })).toMatch(/smallest withdrawal/)
     await h.db.system((tx) => tx.rows(`UPDATE core.currency_rules SET min_payout_minor = 1000 WHERE currency = 'USD'`))
     await partner.ok('POST', '/account/tickets', { kind: 'complaint', subject: 'Problem with the product', body: 'It does not print.' })
+  })
+})
+
+describe('recovery after a fraud check', () => {
+  const h = new Harness()
+  beforeAll(async () => { await h.start('partner_platform_test_recovery') })
+  afterAll(() => h.stop())
+
+  it('takes paid commission back once, shows why, and keeps the books', async () => {
+    const product = await h.product(), partner = await h.partnerFor(product.id)
+    const deal = await h.deal(partner, product.id), { orderId, customerToken } = await h.win(deal)
+    await h.pay(customerToken)
+    await h.admin.ok('POST', `/desk/orders/${orderId}/delivered`, {})
+    h.advance(31); await h.payout()
+    const { id } = await h.admin.ok('POST', '/desk/fraud/cases', { orgId: partner.id, subject: 'Made-up customers' })
+    await h.admin.ok('POST', `/desk/fraud/cases/${id}/close`, { outcome: 'confirmed', reason: 'Confirmed' })
+    const [paid] = (await h.admin.ok('GET', '/desk/fraud')).recoverable
+    await h.admin.ok('POST', `/desk/fraud/cases/${id}/recover`, { payableId: paid.id, reason: 'Made-up customer' })
+    expect(await h.admin.no('POST', `/desk/fraud/cases/${id}/recover`, { payableId: paid.id, reason: 'again' })).toMatch(/already/)
+    const seen = await partner.ok('GET', '/partner/earnings')
+    expect(seen.items.some((e: Json) => e.explanation === 'Taken back after a check: Made-up customer' && e.amount_minor === `-${paid.amount_minor}`)).toBe(true)
+    expect(await h.db.system((tx) => bookFaults(tx))).toEqual([])
   })
 })

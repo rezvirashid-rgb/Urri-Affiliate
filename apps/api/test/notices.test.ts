@@ -80,3 +80,30 @@ describe('reports and files', () => {
     expect(r.text.slice(0, 5)).toBe('%PDF-')
   })
 })
+
+describe('the team', () => {
+  const h = new Harness()
+  const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params))
+  beforeAll(async () => { await h.start('partner_platform_test_notices') })
+  afterAll(() => h.stop())
+
+  it('sees a partner\'s screen read only, recorded and told once a day', async () => {
+    const partner = await h.org('partner')
+    expect((await h.admin.ok('GET', `/desk/organizations/${partner.id}/screen`)).leads).toEqual([])
+    await h.admin.ok('GET', `/desk/organizations/${partner.id}/screen`)
+    expect(await sql(`SELECT 1 FROM core.domain_events WHERE type = 'organization.screen_viewed'`)).toHaveLength(1)
+    expect(await sql(`SELECT 1 FROM core.notifications n JOIN core.memberships m ON m.user_id = n.user_id WHERE m.org_id = $1 AND n.title LIKE '%looked at your account screen%'`, [partner.id])).toHaveLength(1)
+  })
+
+  it('lists for each specialist the changes that are closed, matching what is refused', async () => {
+    expect(await h.admin.ok('GET', '/desk/closed')).toEqual([])
+    const partner = await h.org('partner')
+    await sql(`UPDATE core.memberships SET role = 'compliance' WHERE user_id IN (SELECT id FROM core.users WHERE email = 'admin@platform.test')`)
+    const rules: string[] = await h.admin.ok('GET', '/desk/closed')
+    const shut = (method: string, path: string) => rules.some((r) => { const [m, p] = r.split(' '); return m === method && new RegExp(p!).test(path) })
+    expect(shut('POST', `/desk/organizations/${partner.id}/approve`)).toBe(false)
+    expect(shut('POST', '/desk/campaigns')).toBe(true)
+    expect(await h.admin.no('POST', '/desk/campaigns', {})).toMatch(/does not include/)
+  })
+
+})

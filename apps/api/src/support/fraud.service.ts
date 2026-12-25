@@ -1,7 +1,9 @@
+import { credit, debit, post } from '../billing/ledger.ts'
+import { formatMoney } from '@app/domain'
 import type { Tx } from '@app/db'
 import { Inject, Injectable } from '@nestjs/common'
 import { unseal } from '../shared/secrets.ts'
-import { type Actor, Clock, Db, must, notify, recordEvent, RuleError } from '../shared/core.ts'
+import { type Actor, Clock, Db, must, notify, recordEvent, RuleError, setting } from '../shared/core.ts'
 
 /** Records a code that did not work. A limit keeps someone inventing codes from filling the table. */
 export async function badCode(tx: Tx, code: string, day: Date): Promise<void> {
@@ -29,6 +31,11 @@ export class FraudService {
       cases: await tx.rows(`SELECT c.id, c.subject, c.outcome, c.opened_at, c.closed_at, o.id AS org_id, o.name AS org_name, u.name AS opened_by_name,
         coalesce((SELECT json_agg(json_build_object('body', n.body, 'name', nu.name, 'at', n.created_at) ORDER BY n.id) FROM core.fraud_notes n JOIN core.users nu ON nu.id = n.created_by WHERE n.case_id = c.id), '[]') AS notes
         FROM core.fraud_cases c JOIN core.organizations o ON o.id = c.org_id JOIN core.users u ON u.id = c.opened_by ORDER BY c.outcome IS NOT NULL, c.opened_at DESC`),
+      // Paid commission of a partner found to have abused the programme, not yet taken back.
+      recoverable: await tx.rows(`SELECT y.id, y.org_id, y.currency, (y.amount_minor + coalesce((SELECT sum(r.amount_minor) FROM core.payables r WHERE r.reverses_id = y.id), 0))::bigint AS amount_minor, i.ref AS invoice_ref, y.created_at
+        FROM core.payables y LEFT JOIN core.invoices i ON i.id = y.invoice_id
+        WHERE y.kind = 'commission' AND y.status = 'paid' AND y.amount_minor > 0 AND EXISTS (SELECT 1 FROM core.fraud_cases c WHERE c.org_id = y.org_id AND c.outcome = 'confirmed')
+          AND y.amount_minor + coalesce((SELECT sum(r.amount_minor) FROM core.payables r WHERE r.reverses_id = y.id), 0) > 0 ORDER BY y.created_at`),
       partners: await tx.rows(`SELECT id, name FROM core.organizations WHERE kind = 'partner' ORDER BY name`),
     }))
   }
@@ -46,6 +53,9 @@ export class FraudService {
       mark('Same phone number', p.phone, p as never)
     for (const o of await tx.rows(`SELECT id, name, website FROM core.organizations WHERE kind = 'partner' AND website IS NOT NULL`))
       mark('Same website', String(o.website).replace(/^https?:\/\/(www\.)?/i, '').split('/')[0], o as never)
+    if ((await setting(tx, 'device_matching'))) {
+      for (const d of await tx.rows(`SELECT encode(d.mark_hash, 'hex') AS mark, o.id, o.name FROM core.device_marks d JOIN core.memberships m ON m.user_id = d.user_id JOIN core.organizations o ON o.id = m.org_id AND o.kind = 'partner'`)) mark('Same device', d.mark, d as never)
+    }
     return [...marks].filter(([, orgs]) => orgs.size > 1).map(([key, orgs]) => ({ what: key.split('|')[0]!, names: [...orgs.values()].sort().join(', ') }))
   }
 
@@ -74,6 +84,23 @@ export class FraudService {
     })
   }
   /** The desk looked at the warnings and found nothing wrong. They stay in the history. */
+  /** Takes paid commission back. It comes off the partner's later payouts, and the partner sees why. */
+  async recover(me: Actor, caseId: string, payableId: string, reason: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      const c = await must(tx.row(`SELECT org_id FROM core.fraud_cases WHERE id = $1 AND outcome = 'confirmed'`, [caseId]), 'Confirmed case')
+      const y = await must(tx.row(`SELECT * FROM core.payables WHERE id = $1 AND org_id = $2 AND kind = 'commission' AND status = 'paid' AND amount_minor > 0 FOR UPDATE`, [payableId, c.org_id]), 'Paid commission')
+      const left = BigInt(y.amount_minor) + BigInt((await must(tx.row(`SELECT coalesce(sum(amount_minor), 0)::bigint AS n FROM core.payables WHERE reverses_id = $1`, [y.id]), 'Commission')).n)
+      if (left <= 0n) throw new RuleError('This has already been taken back')
+      const now = this.clock.now()
+      const back = await must(tx.row(`INSERT INTO core.payables (kind, org_id, entity_id, currency, order_id, invoice_id, payment_id, entitlement_id, component_key, base_minor, amount_minor, explanation, release_after, released, status, reverses_id, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, 'payable', $14, $15) RETURNING id`,
+        [y.kind, y.org_id, y.entity_id, y.currency, y.order_id, y.invoice_id, y.payment_id, y.entitlement_id, y.component_key, y.base_minor, -left, `Taken back after a check: ${reason}`, y.release_after, y.id, now]), 'Recovery')
+      await post(tx, { entityId: y.entity_id, currency: y.currency, kind: 'recovery', sourceId: back.id, at: now }, [debit('partner_released', left, y.org_id), credit('platform_margin', left)])
+      await notify(tx, { orgId: y.org_id, action: 'money', category: 'earnings', place: 'money', title: `${formatMoney(left, y.currency)} will come off your next payouts: ${reason}`, email: true })
+      await recordEvent(tx, me, { type: 'fraud.money_recovered', subject: ['organization', y.org_id], summary: `Commission taken back: ${reason}`, details: { payableId: y.id, amount: String(left) } })
+    })
+  }
+
   async clearFlags(me: Actor, leadId: string, reason: string): Promise<void> {
     await this.db.system(async (tx) => {
       const l = await must(tx.row(`SELECT risks FROM core.leads WHERE id = $1 AND cardinality(risks) > 0 FOR UPDATE`, [leadId]), 'Flagged lead')

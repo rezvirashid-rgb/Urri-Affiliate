@@ -1,5 +1,5 @@
 import { type ArgumentsHost, Body, type CanActivate, Catch, type ExceptionFilter, type ExecutionContext, HttpException, Inject, Injectable, Logger, Param, type PipeTransform, Query as NestQuery, SetMetadata, UnauthorizedException, ForbiddenException, createParamDecorator } from '@nestjs/common'
-import { type Action, ORG_ROLES, STAFF_AREAS, STAFF_SHARED, PERMISSIONS } from '@app/domain'
+import { type Action, ORG_ROLES, STAFF_AREAS, staffMay, PERMISSIONS } from '@app/domain'
 import { Reflector } from '@nestjs/core'
 import type { Request, Response } from 'express'
 import { z, type ZodType } from 'zod'
@@ -8,7 +8,7 @@ import { type Actor, Db, type OrgKind, type Role } from './core.ts'
 import { useLimits } from './limits.ts'
 
 const AUDIENCE = 'audience'
-const ROLES = 'roles'
+export const ROLES = 'roles'
 const CAN = 'can'
 /** Which kind of organization may call this. Routes without it are refused unless marked @Public. */
 export const Audience = (...kinds: OrgKind[]) => SetMetadata(AUDIENCE, kinds)
@@ -39,10 +39,10 @@ export class AuthGuard implements CanActivate {
     // Until two-step sign-in is set up, only the account's own pages answer.
     if (actor.setUpTwoStep && !req.path.startsWith('/auth/')) throw new HttpException({ message: 'Set up two-step sign-in to continue', setUpTwoStep: true }, 403)
     const roles = this.reflector.getAllAndOverride<Role[] | undefined>(ROLES, targets)
-    const area = actor.kind === 'platform' && req.method !== 'GET' && !req.path.startsWith('/auth/') ? STAFF_AREAS[actor.role] : undefined
-    if (area && !area.test(req.path) && !STAFF_SHARED.test(req.path)) throw new ForbiddenException(`Your role (${ORG_ROLES.platform[actor.role]?.label}) does not include this. Ask a Super admin.`)
-    // A specialist's own area is theirs to run, including what otherwise needs an admin.
-    if (!area?.test(req.path) && roles && actor.role !== 'admin' && !roles.includes(actor.role)) throw new ForbiddenException(`This needs the ${roles.join(' or ') || 'admin'} role`)
+    const may = actor.kind === 'platform' && req.method !== 'GET' && !req.path.startsWith('/auth/') ? staffMay(actor.role, req.path, roles) : 'yes'
+    if (may === 'outside_area') throw new ForbiddenException(`Your role (${ORG_ROLES.platform[actor.role]?.label}) does not include this. Ask a Super admin.`)
+    // Reading a page that needs a role is refused too.
+    if (may === 'needs_role' || (actor.kind === 'platform' && req.method === 'GET' && roles && actor.role !== 'admin' && !roles.includes(actor.role) && !STAFF_AREAS[actor.role]?.test(req.path))) throw new ForbiddenException(`This needs the ${roles!.join(' or ') || 'admin'} role`)
     const action = this.reflector.getAllAndOverride<Action | undefined>(CAN, targets)
     if (action && actor.kind !== 'platform' && !(actor.can ?? []).includes(action)) {
       const who = await this.identity.admins(actor.orgId)
