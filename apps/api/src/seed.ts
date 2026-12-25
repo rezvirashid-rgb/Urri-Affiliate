@@ -34,6 +34,8 @@ const portalOf = async (email: string) => /\/c\/([\w-]+)/.exec((await db.system(
 
 try {
   await loadReference(db, { name: 'Nadia Karim', email: 'desk@demo.test', password: PASSWORD }, process.env.PLATFORM_NAME ?? 'Referral Program')
+  // Demo accounts have no authenticator app, and one person can try every step.
+  await db.system((tx) => tx.rows(`UPDATE core.settings SET value = 0 WHERE key IN ('require_two_step', 'second_person')`))
   if (await db.system((tx) => tx.row(`SELECT 1 FROM core.organizations WHERE kind <> 'platform' AND id <> core.house()`))) throw new Error('The database already has data. Run "pnpm db:reset" first.')
   const desk = as((await http('POST', '/auth/login', { email: 'desk@demo.test', password: PASSWORD })).token)
 

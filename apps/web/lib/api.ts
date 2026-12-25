@@ -7,7 +7,7 @@ export const API = process.env.API_URL ?? 'http://localhost:4000'
 export const PLATFORM = process.env.PLATFORM_NAME ?? 'Referral Program'
 export const SESSION = 'session'
 export type Row = Record<string, any>
-export interface Me { id: string; email: string; phone: string | null; notifyEmail: boolean; emailVerified: boolean; unread: number; statusReason?: string; reactivationAskedAt?: string; closeAskedAt?: string; orgId: string; accountType: 'individual' | 'organization'; address?: string; dateOfBirth?: string; accounts: Array<{ orgId: string; name: string; accountType: string; role: string }>; can: string[]; name: string; orgName: string; kind: 'platform' | 'partner' | 'customer'; role: string; orgStatus: string }
+export interface Me { id: string; email: string; phone: string | null; notifyEmail: boolean; emailVerified: boolean; setUpTwoStep: boolean; unread: number; statusReason?: string; reactivationAskedAt?: string; closeAskedAt?: string; orgId: string; accountType: 'individual' | 'organization'; address?: string; dateOfBirth?: string; accounts: Array<{ orgId: string; name: string; accountType: string; role: string }>; can: string[]; name: string; orgName: string; kind: 'platform' | 'partner' | 'customer'; role: string; orgStatus: string }
 
 export async function api(path: string, init: { method?: string; body?: unknown; device?: string } = {}): Promise<Response> {
   const token = (await cookies()).get(SESSION)?.value
@@ -24,7 +24,7 @@ export async function api(path: string, init: { method?: string; body?: unknown;
 export async function load<T = any>(path: string): Promise<T> {
   const r = await api(path)
   if (r.status === 401) redirect('/login')
-  if (r.status === 403) redirect('/')
+  if (r.status === 403) redirect((await r.json().catch(() => ({}))).setUpTwoStep ? '/secure' : '/')
   if (r.status === 404 || r.status === 422) notFound()
   if (!r.ok) throw new Error(`The server could not load this page (${r.status})`)
   return r.json()

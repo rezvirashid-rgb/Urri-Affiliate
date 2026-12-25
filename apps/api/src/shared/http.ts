@@ -4,7 +4,8 @@ import { Reflector } from '@nestjs/core'
 import type { Request, Response } from 'express'
 import { z, type ZodType } from 'zod'
 import { IdentityService } from '../identity/identity.service.ts'
-import type { Actor, OrgKind, Role } from './core.ts'
+import { type Actor, Db, type OrgKind, type Role } from './core.ts'
+import { useLimits } from './limits.ts'
 
 const AUDIENCE = 'audience'
 const ROLES = 'roles'
@@ -25,7 +26,7 @@ export const Key = createParamDecorator((_: unknown, ctx: ExecutionContext): Por
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(@Inject(Reflector) private reflector: Reflector, @Inject(IdentityService) private identity: IdentityService) {}
+  constructor(@Inject(Reflector) private reflector: Reflector, @Inject(IdentityService) private identity: IdentityService, @Inject(Db) db: Db) { useLimits(db) }
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const targets = [ctx.getHandler(), ctx.getClass()]
     const audience = this.reflector.getAllAndOverride<OrgKind[] | 'public' | undefined>(AUDIENCE, targets)
@@ -35,6 +36,8 @@ export class AuthGuard implements CanActivate {
     const actor = token ? await this.identity.actorFor(token) : undefined
     if (!actor) throw new UnauthorizedException('Please sign in')
     if (!audience?.includes(actor.kind)) throw new ForbiddenException('Not available for your account')
+    // Until two-step sign-in is set up, only the account's own pages answer.
+    if (actor.setUpTwoStep && !req.path.startsWith('/auth/')) throw new HttpException({ message: 'Set up two-step sign-in to continue', setUpTwoStep: true }, 403)
     const roles = this.reflector.getAllAndOverride<Role[] | undefined>(ROLES, targets)
     const area = actor.kind === 'platform' && req.method !== 'GET' && !req.path.startsWith('/auth/') ? STAFF_AREAS[actor.role] : undefined
     if (area && !area.test(req.path) && !STAFF_SHARED.test(req.path)) throw new ForbiddenException(`Your role (${ORG_ROLES.platform[actor.role]?.label}) does not include this. Ask a Super admin.`)
@@ -50,16 +53,6 @@ export class AuthGuard implements CanActivate {
     req.actor = actor
     return true
   }
-}
-
-/** Slows down anyone hammering a public form. Counts are per server and reset on restart. RATE_LIMITS=off is for tests and demo data. */
-const hits = new Map<string, { n: number; until: number }>()
-export function limit(key: string, max: number, minutes: number): void {
-  if (process.env.RATE_LIMITS === 'off') return
-  const now = Date.now(), seen = hits.get(key)
-  if (hits.size > 50_000) hits.clear()
-  if (!seen || seen.until < now) { hits.set(key, { n: 1, until: now + minutes * 60_000 }); return }
-  if (++seen.n > max) throw new HttpException('Too many requests. Please try again later.', 429)
 }
 
 class ZodPipe implements PipeTransform {
@@ -81,8 +74,8 @@ export class ErrorFilter implements ExceptionFilter {
     const res = host.switchToHttp().getResponse<Response>()
     if (error instanceof HttpException) {
       const body = error.getResponse()
-      const { message, needCode } = body as { message?: unknown; needCode?: boolean }
-      res.status(error.getStatus()).json({ message: typeof body === 'string' ? body : message ?? error.message, ...(needCode && { needCode }) })
+      const { message, needCode, setUpTwoStep } = body as { message?: unknown; needCode?: boolean; setUpTwoStep?: boolean }
+      res.status(error.getStatus()).json({ message: typeof body === 'string' ? body : message ?? error.message, ...(needCode && { needCode }), ...(setUpTwoStep && { setUpTwoStep }) })
       return
     }
     // Details stay in the server log: a database error could name a supplier.

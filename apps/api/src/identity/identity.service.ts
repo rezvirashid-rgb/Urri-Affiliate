@@ -1,17 +1,23 @@
 import { ACTIONS, type Action, addDays, parseTable } from '@app/domain'
+import { count, counted, forget } from '../shared/limits.ts'
 import { seal, unseal } from '../shared/secrets.ts'
 import { matchStep, newSecret } from './totp.ts'
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { HttpException, Inject, Injectable, UnauthorizedException } from '@nestjs/common'
-import type { Tx } from '@app/db'
+import type { Row, Tx } from '@app/db'
 import { effective, ORG_ROLES } from '@app/domain'
 import { type Actor, appUrl, Clock, Db, must, NotFound, type OrgKind, HOUSE, queueEmail, recordEvent, requireActive, RuleError, notify, openTask } from '../shared/core.ts'
 
 const derive = promisify(scrypt) as (password: string, salt: Buffer, length: number) => Promise<Buffer>
 const SESSION_DAYS = 14
 const MAX_ATTEMPTS = 10
-const WINDOW_MS = 15 * 60_000
+const MAX_FROM_ONE_ADDRESS = 50
+const WINDOW_MINUTES = 15
+/** Columns that say whether the rule is on and whether this person has set two-step sign-in up. */
+const NEEDS_TWO_STEP = `u.totp_on, coalesce((SELECT value FROM core.settings WHERE key = 'require_two_step'), 0) = 1 AS two_step_rule`
+/** The platform's own team, and anyone who handles money. */
+const needsTwoStep = (r: Row, can: readonly string[]) => r.two_step_rule && !r.totp_on && (r.kind === 'platform' || can.includes('money') || can.includes('pay'))
 
 export const hashToken = (token: string): Buffer => createHash('sha256').update(token).digest()
 export async function hashPassword(password: string): Promise<string> {
@@ -30,7 +36,6 @@ const DUMMY = hashPassword(randomBytes(8).toString('hex'))
 @Injectable()
 export class IdentityService {
   /** Failed sign-ins per email. Kept in memory, so it resets on restart and is per server. */
-  private attempts = new Map<string, { count: number; until: number }>()
   constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock) {}
 
   async register(input: Registration): Promise<{ token: string }> {
@@ -478,17 +483,17 @@ export class IdentityService {
     await must(this.db.system((tx) => tx.row(`UPDATE core.api_keys SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL RETURNING id`, [id, me.orgId])), 'API key')
   }
 
-  async login(email: string, password: string, code?: string, device?: string): Promise<{ token: string }> {
-    const now = Date.now()
-    const tries = this.attempts.get(email)
-    if (tries && tries.until > now && tries.count >= MAX_ATTEMPTS) throw new HttpException('Too many attempts. Try again in 15 minutes.', 429)
+  async login(email: string, password: string, code?: string, device?: string, ip = ''): Promise<{ token: string }> {
+    // Wrong tries are counted for the account and for the address they come from.
+    const mine = `login:${email}`, from = process.env.RATE_LIMITS === 'off' || !ip ? undefined : `login-from:${ip}`
+    if (await counted(mine) >= MAX_ATTEMPTS || (from && await counted(from) >= MAX_FROM_ONE_ADDRESS)) throw new HttpException('Too many attempts. Try again in 15 minutes.', 429)
     const user = await this.db.system((tx) => tx.row(
       `SELECT u.id, u.password_hash, u.totp_on, m.org_id FROM core.users u JOIN core.memberships m ON m.user_id = u.id WHERE u.email = $1 AND m.status = 'active' ORDER BY (SELECT o.account_type FROM core.organizations o WHERE o.id = m.org_id) = 'individual' LIMIT 1`, [email]))
     // Check a password even for unknown emails, so timing does not reveal who has an account.
     const ok = await passwordMatches(password, user?.password_hash ?? (await DUMMY))
     const failed = async (message: string) => {
-      if (this.attempts.size > 10_000) this.attempts.clear()
-      this.attempts.set(email, { count: tries && tries.until > now ? tries.count + 1 : 1, until: tries && tries.until > now ? tries.until : now + WINDOW_MS })
+      await count(mine, WINDOW_MINUTES)
+      if (from) await count(from, WINDOW_MINUTES)
       if (user) await this.db.system((tx) => tx.rows(`INSERT INTO core.sign_ins (user_id, device, ok) VALUES ($1, $2, false)`, [user.id, device ?? null]))
       return new UnauthorizedException(message)
     }
@@ -497,7 +502,7 @@ export class IdentityService {
       if (!code) throw new HttpException({ message: 'Enter the code from your authenticator app', needCode: true }, 401)
       if (!(await this.useCode(user.id, code))) throw new HttpException({ message: (await failed('That code is not right')).message, needCode: true }, 401)
     }
-    this.attempts.delete(email)
+    await forget(mine)
     return { token: await this.db.system(async (tx) => {
       await tx.rows(`INSERT INTO core.sign_ins (user_id, device, ok) VALUES ($1, $2, true)`, [user.id, device ?? null])
       return this.startSession(tx, user.id, user.org_id, device)
@@ -530,6 +535,9 @@ export class IdentityService {
     await this.db.system((tx) => tx.rows(`UPDATE core.users SET totp_on = true WHERE id = $1 AND totp_sealed IS NOT NULL`, [me.userId]))
   }
   async stopTwoStep(me: Actor<OrgKind>, password: string): Promise<void> {
+    const can = me.can ?? []
+    const { value } = await must(this.db.system((tx) => tx.row(`SELECT value FROM core.settings WHERE key = 'require_two_step'`)), 'Setting')
+    if (value === 1 && (me.kind === 'platform' || can.includes('money') || can.includes('pay'))) throw new RuleError('Your role needs two-step sign-in, so it cannot be turned off')
     await this.db.system(async (tx) => {
       const u = await must(tx.row(`SELECT password_hash FROM core.users WHERE id = $1`, [me.userId]), 'Account')
       if (!(await passwordMatches(password, u.password_hash))) throw new RuleError('That password is not right')
@@ -551,6 +559,18 @@ export class IdentityService {
   async endOtherSessions(userId: string, token: string): Promise<void> {
     await this.db.system((tx) => tx.rows(`DELETE FROM core.sessions WHERE user_id = $1 AND token_hash <> $2`, [userId, hashToken(token)]))
   }
+  /** For someone who lost their phone and backup codes. The desk checks who is asking first, and writes down how. */
+  async resetTwoStep(me: Actor, userId: string, reason: string): Promise<void> {
+    if (userId === me.userId) throw new RuleError('Ask a colleague to reset your own')
+    await this.db.system(async (tx) => {
+      const u = await must(tx.row(`SELECT u.email, u.name, m.org_id, o.kind FROM core.users u JOIN core.memberships m ON m.user_id = u.id JOIN core.organizations o ON o.id = m.org_id WHERE u.id = $1 AND m.status = 'active' ORDER BY o.kind = 'platform' DESC LIMIT 1`, [userId]), 'Person')
+      if (!(await tx.row(`UPDATE core.users SET totp_on = false, totp_sealed = NULL, totp_step = NULL, backup_codes = '{}' WHERE id = $1 AND totp_on RETURNING id`, [userId]))) throw new RuleError('Two-step sign-in is not on for this person')
+      await tx.rows(`DELETE FROM core.sessions WHERE user_id = $1`, [userId])
+      await queueEmail(tx, { to: u.email, template: 'update', values: { name: u.name, title: 'Two-step sign-in was reset for your account. Sign in and set it up again. If you did not ask for this, tell us at once.' } })
+      await recordEvent(tx, me, { type: 'two_step.reset', subject: ['organization', u.org_id], summary: `Two-step sign-in reset for ${u.name}`, details: { userId, reason } })
+    })
+  }
+
   /** Everything held about the person themselves, to keep or take elsewhere. */
   myData(userId: string) {
     return this.db.system(async (tx) => ({
@@ -572,18 +592,20 @@ export class IdentityService {
         `UPDATE core.api_keys k SET last_used_at = now() FROM core.users u, core.organizations o, core.memberships m LEFT JOIN core.custom_roles cr ON cr.id = m.custom_role_id
          WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND u.id = k.user_id AND o.id = k.org_id AND m.user_id = k.user_id AND m.org_id = k.org_id AND m.status = 'active'
            AND (SELECT p.api_access FROM core.plans p WHERE p.id = coalesce(o.plan_id, (SELECT d.id FROM core.plans d WHERE d.kind = o.kind AND d.is_default)))
-         RETURNING u.id, u.name, o.id AS org_id, o.name AS org_name, o.kind, k.role, m.role AS now_role, cr.actions AS custom, m.granted, m.removed`, [hashToken(token)]))
+         RETURNING u.id, u.name, o.id AS org_id, o.name AS org_name, o.kind, k.role, m.role AS now_role, cr.actions AS custom, m.granted, m.removed, ${NEEDS_TWO_STEP}`, [hashToken(token)]))
       if (!k) return undefined
       // A key never does more than its maker may do today.
       const now = effective(k.kind, k.now_role, k)
-      return { userId: k.id, userName: k.name, orgId: k.org_id, orgName: k.org_name, kind: k.kind, role: k.role, can: effective(k.kind, k.role).filter((x) => now.includes(x)) }
+      return { userId: k.id, userName: k.name, orgId: k.org_id, orgName: k.org_name, kind: k.kind, role: k.role, can: effective(k.kind, k.role).filter((x) => now.includes(x)), setUpTwoStep: needsTwoStep(k, now) }
     }
     const r = await this.db.system((tx) => tx.row(
-      `SELECT u.id, u.name, o.id AS org_id, o.name AS org_name, o.kind, m.role, cr.actions AS custom, m.granted, m.removed
+      `SELECT u.id, u.name, o.id AS org_id, o.name AS org_name, o.kind, m.role, cr.actions AS custom, m.granted, m.removed, ${NEEDS_TWO_STEP}
        FROM core.sessions s JOIN core.users u ON u.id = s.user_id JOIN core.organizations o ON o.id = s.org_id
        JOIN core.memberships m ON m.user_id = u.id AND m.org_id = o.id AND m.status = 'active' LEFT JOIN core.custom_roles cr ON cr.id = m.custom_role_id
        WHERE s.token_hash = $1 AND s.expires_at > now()`, [hashToken(token)]))
-    return r && { userId: r.id, userName: r.name, orgId: r.org_id, orgName: r.org_name, kind: r.kind, role: r.role, can: effective(r.kind, r.role, r) }
+    if (!r) return undefined
+    const can = effective(r.kind, r.role, r)
+    return { userId: r.id, userName: r.name, orgId: r.org_id, orgName: r.org_name, kind: r.kind, role: r.role, can, setUpTwoStep: needsTwoStep(r, can) }
   }
 
   private async startSession(tx: Tx, userId: string, orgId: string, device?: string): Promise<string> {

@@ -30,7 +30,7 @@ export class AdminController {
   @Get('organizations/:id') organization(@Id() id: string) {
     return this.read(async (tx) => ({
       organization: await must(tx.row(`SELECT o.*, l.name AS lead_partner, coalesce(o.plan_id, (SELECT d.id FROM core.plans d WHERE d.kind = o.kind AND d.is_default)) AS plan FROM core.organizations o LEFT JOIN core.organizations l ON l.id = o.lead_partner_id WHERE o.id = $1 AND o.id <> core.house() AND o.kind <> 'supplier'`, [id]), 'Organization'),
-      members: await tx.rows(`SELECT u.id, u.name, u.email, u.phone, u.email_verified_at IS NOT NULL AS email_verified, m.role, m.joined_at FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY m.joined_at`, [id]),
+      members: await tx.rows(`SELECT u.id, u.name, u.email, u.phone, u.email_verified_at IS NOT NULL AS email_verified, u.totp_on, m.role, m.joined_at FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY m.joined_at`, [id]),
       documents: await tx.rows(`SELECT id, label, mime, size, created_at FROM core.files WHERE org_id = $1 AND purpose = 'verification' ORDER BY created_at DESC`, [id]),
       payoutAccounts: await tx.rows(`SELECT id, method, holder, institution, country, hint, status, created_at FROM core.payout_accounts WHERE org_id = $1 AND status <> 'replaced' ORDER BY created_at DESC`, [id]),
       plans: await tx.rows(`SELECT p.* FROM core.plans p JOIN core.organizations o ON o.kind = p.kind WHERE o.id = $1 AND p.active ORDER BY monthly_minor`, [id]), stats: await tx.row(`SELECT * FROM core.partner_stats WHERE partner_org_id = $1`, [id]),
@@ -104,6 +104,7 @@ export class AdminController {
   @Put('staff/:id') @Roles() @HttpCode(204) role(@Me() me: Actor, @Id() id: string, @Input(z.object({ role: text(40) })) b: { role: string }) { return this.identity.setRole(me, id, b.role) }
   @Delete('staff/:id') @Roles() @HttpCode(204) remove(@Me() me: Actor, @Id() id: string) { return this.identity.setRole(me, id, null) }
 
+  @Post('users/:id/two-step/reset') @Roles() @HttpCode(204) resetTwoStep(@Me() me: Actor, @Id() id: string, @Input(z.object({ reason: text(500) })) b: { reason: string }) { return this.identity.resetTwoStep(me, id, b.reason) }
   @Get('audit') audit(@Query(z.object({ type: z.string().trim().max(60).optional(), page: Paging.shape.page })) q: { type?: string; page?: number }) {
     return this.read((tx) => tx.rows(`SELECT e.id, e.at, e.type, e.summary, e.details, e.subject_type, e.opportunity_id, coalesce(u.name, initcap(e.actor_kind)) AS actor, o.name AS actor_org FROM core.domain_events e LEFT JOIN core.users u ON u.id = e.actor_user_id LEFT JOIN core.organizations o ON o.id = e.actor_org_id WHERE $1::text IS NULL OR starts_with(e.type, $1) ORDER BY e.id DESC LIMIT 200 OFFSET $2`, [q.type || null, offset(q.page, 200)]))
   }

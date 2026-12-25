@@ -28,7 +28,7 @@ export const HOUSE = 'd1ec7000-0000-4000-8000-000000000001'
 /** One of the roles listed for this kind of organization in the domain library. */
 export type Role = string
 /** Without a type argument: someone who sells, on the desk or for a partner. */
-export interface Actor<K extends OrgKind = 'platform' | 'partner'> { userId: string; userName: string; orgId: string; orgName: string; kind: K; role: Role; can?: readonly Action[] }
+export interface Actor<K extends OrgKind = 'platform' | 'partner'> { userId: string; userName: string; orgId: string; orgName: string; kind: K; role: Role; can?: readonly Action[]; setUpTwoStep?: boolean }
 
 export async function must<T extends Row = Row>(row: Promise<T | undefined>, what: string): Promise<T> {
   const found = await row

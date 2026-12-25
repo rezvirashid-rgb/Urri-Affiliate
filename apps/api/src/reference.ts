@@ -16,6 +16,10 @@ export async function loadReference(db: Database, admin: { name: string; email: 
       ['renewal_notice_days', 30, 'Days before a yearly renewal to start talking to the customer'],
       ['payout_needs_account', 1, 'Pay only to a confirmed payout account (1 = yes, 0 = no)'],
       ['payout_two_people', 0, 'A second person must confirm each payout (1 = yes, 0 = no)'],
+      ['second_person', 1, 'Commission changes, large refunds and payout accounts need a second person (1 = yes, 0 = no)'],
+      ['large_refund', 500, 'A refund from this amount needs a second person (whole currency units)'],
+      ['require_two_step', 1, 'Your team and people who handle money must use two-step sign-in (1 = yes, 0 = no)'],
+      ['retention_years', 0, 'Remove contact details of unsuccessful referrals after (years, 0 = keep)'],
     ]
     for (const [i, [key, value, label]] of settings.entries()) await tx.rows(`INSERT INTO core.settings VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [key, value, label, i])
 

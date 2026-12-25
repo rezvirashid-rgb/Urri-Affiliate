@@ -4,7 +4,7 @@ import { addDays, formatMoney } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { FilesService, type Upload } from '../files/files.service.ts'
 import { planOf } from '../identity/identity.service.ts'
-import { type Actor, Clock, closeTask, Db, must, notify, openTask, recordEvent, requireActive, RuleError } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, must, notify, openTask, recordEvent, requireActive, RuleError, setting } from '../shared/core.ts'
 import { seal, unseal } from '../shared/secrets.ts'
 
 export interface ProfileInput { legalName?: string; businessType?: string; contactEmail?: string; contactPhone?: string; address?: string; representativeName?: string; representativeRole?: string; website?: string; about?: string; industries: string[]; segments: string[]; coverage: string[]; partnerType?: string; publicProfile: boolean }
@@ -75,6 +75,7 @@ export class AccountService {
     await this.db.system(async (tx) => {
       const a = await must(tx.row(`SELECT * FROM core.payout_accounts WHERE id = $1 FOR UPDATE`, [id]), 'Payout account')
       if (a.status !== 'submitted') throw new RuleError('This account has already been checked')
+      if (status === 'verified' && a.created_by === me.userId && await setting(tx, 'second_person')) throw new RuleError('A second person has to check an account you entered')
       // A supplier has one account, which we manage for them: the newly checked one takes over.
       if (status === 'verified') await tx.rows(`UPDATE core.payout_accounts a SET status = 'replaced', is_default = false FROM core.organizations o WHERE o.id = a.org_id AND o.kind = 'supplier' AND a.org_id = $1 AND a.status = 'verified' AND a.id <> $2`, [a.org_id, id])
       await tx.rows(`UPDATE core.payout_accounts SET status = $2, decided_by = $3, is_default = $2 = 'verified' AND NOT EXISTS (SELECT 1 FROM core.payout_accounts d WHERE d.org_id = $4 AND d.is_default) WHERE id = $1`, [id, status, me.userId, a.org_id])

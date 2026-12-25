@@ -1,8 +1,9 @@
 import { Controller, Get, Headers, HttpCode, Inject, Ip, Param, Post, Put, Delete, Header } from '@nestjs/common'
 import { z } from 'zod'
 import { type Actor, Db, type OrgKind, CATEGORIES } from '../shared/core.ts'
-import { Audience, country, email, Input, limit, Me, optionalText, Public, tags, text, Id } from '../shared/http.ts'
+import { Audience, country, email, Input, Me, optionalText, Public, tags, text, Id } from '../shared/http.ts'
 import { IdentityService } from './identity.service.ts'
+import { limit } from '../shared/limits.ts'
 
 export const PARTNER_TYPES = ['individual', 'freelancer', 'consultant', 'agency', 'implementer', 'reseller', 'distributor', 'creator', 'specialist', 'customer'] as const
 const password = z.string().min(10, 'Use at least 10 characters').max(200)
@@ -24,9 +25,9 @@ const Person = z.object({ name: text(120), phone: optionalText(40), notifyEmail:
 export class IdentityController {
   constructor(@Inject(IdentityService) private identity: IdentityService, @Inject(Db) private db: Db) {}
 
-  @Public() @Post('register') register(@Ip() ip: string, @Input(Register) body: z.infer<typeof Register>) { limit(`register:${ip}`, 20, 60); return this.identity.register({ ...body, orgName: body.accountType === 'individual' && body.kind === 'partner' ? body.name : body.orgName ?? body.name }) }
-  @Public() @Post('login') @HttpCode(200) login(@Input(Login) body: z.infer<typeof Login>, @Headers('x-device') device?: string) { return this.identity.login(body.email, body.password, body.code, device) }
-  @Public() @Post('forgot') @HttpCode(204) forgot(@Ip() ip: string, @Input(z.object({ email })) b: { email: string }) { limit(`forgot:${ip}`, 20, 60); limit(`forgot:${b.email}`, 3, 60); return this.identity.forgotPassword(b.email) }
+  @Public() @Post('register') async register(@Ip() ip: string, @Input(Register) body: z.infer<typeof Register>) { await limit(`register:${ip}`, 20, 60); return this.identity.register({ ...body, orgName: body.accountType === 'individual' && body.kind === 'partner' ? body.name : body.orgName ?? body.name }) }
+  @Public() @Post('login') @HttpCode(200) login(@Ip() ip: string, @Input(Login) body: z.infer<typeof Login>, @Headers('x-device') device?: string) { return this.identity.login(body.email, body.password, body.code, device, ip) }
+  @Public() @Post('forgot') @HttpCode(204) async forgot(@Ip() ip: string, @Input(z.object({ email })) b: { email: string }) { await limit(`forgot:${ip}`, 20, 60); await limit(`forgot:${b.email}`, 3, 60); return this.identity.forgotPassword(b.email) }
   @Public() @Post('reset/:token') @HttpCode(204) reset(@Param('token') token: string, @Input(z.object({ password })) b: { password: string }) { return this.identity.resetPassword(token, b.password) }
   @Public() @Post('verify/:token') @HttpCode(204) verify(@Param('token') token: string, @Headers('authorization') header?: string) { return this.identity.verifyEmail(token, header?.slice(7)) }
   @Public() @Get('invites/:token') invite(@Param('token') token: string) { return this.identity.readInvite(token) }
@@ -50,10 +51,10 @@ export class IdentityController {
   @Post('logout') @HttpCode(204) async logout(@Headers('authorization') header: string) { await this.identity.logout(header.slice(7)) }
   @Post('switch') @HttpCode(204) switchTo(@Me() me: Actor<OrgKind>, @Headers('authorization') header: string, @Input(z.object({ orgId: z.uuid() })) b: { orgId: string }) { return this.identity.switchTo(me, b.orgId, header.slice(7)) }
   @Audience('partner') @Post('personal') @HttpCode(204) personal(@Me() me: Actor, @Input(z.object({ country, acceptTerms: z.literal(true, 'Accept the terms to continue') })) b: { country: string }) { return this.identity.openPersonal(me, b.country) }
-  @Post('verify') @HttpCode(204) resend(@Me() me: Actor<OrgKind>) { limit(`verify:${me.userId}`, 3, 60); return this.identity.resendVerification(me) }
+  @Post('verify') @HttpCode(204) async resend(@Me() me: Actor<OrgKind>) { await limit(`verify:${me.userId}`, 3, 60); return this.identity.resendVerification(me) }
   @Get('me') async me(@Me() me: Actor<OrgKind>) {
     const r = (await this.db.system((tx) => tx.row(`SELECT o.status, o.account_type, u.address, o.status_reason, o.reactivation_asked_at, o.close_asked_at, to_char(u.date_of_birth, 'YYYY-MM-DD') AS date_of_birth, u.email, u.phone, u.notify_email, u.email_verified_at IS NOT NULL AS verified, (SELECT count(*)::int FROM core.notifications n WHERE n.user_id = u.id AND n.read_at IS NULL) AS unread FROM core.organizations o, core.users u WHERE o.id = $1 AND u.id = $2`, [me.orgId, me.userId])))!
-    return { id: me.userId, name: me.userName, email: r.email, phone: r.phone, notifyEmail: r.notify_email, emailVerified: r.verified, unread: r.unread, orgName: me.orgName, orgId: me.orgId, accountType: r.account_type, statusReason: r.status_reason, reactivationAskedAt: r.reactivation_asked_at, closeAskedAt: r.close_asked_at, address: r.address, dateOfBirth: r.date_of_birth, accounts: await this.identity.accounts(me.userId), kind: me.kind, role: me.role, can: me.can ?? [], orgStatus: r.status }
+    return { id: me.userId, name: me.userName, email: r.email, phone: r.phone, notifyEmail: r.notify_email, emailVerified: r.verified, setUpTwoStep: !!me.setUpTwoStep, unread: r.unread, orgName: me.orgName, orgId: me.orgId, accountType: r.account_type, statusReason: r.status_reason, reactivationAskedAt: r.reactivation_asked_at, closeAskedAt: r.close_asked_at, address: r.address, dateOfBirth: r.date_of_birth, accounts: await this.identity.accounts(me.userId), kind: me.kind, role: me.role, can: me.can ?? [], orgStatus: r.status }
   }
   @Put('me') @HttpCode(204) async profile(@Me() me: Actor<OrgKind>, @Input(Person) b: z.infer<typeof Person>) {
     await this.db.system((tx) => tx.rows(`UPDATE core.users SET name = $2, phone = $3, notify_email = $4, address = $5, date_of_birth = $6 WHERE id = $1`, [me.userId, b.name, b.phone ?? null, b.notifyEmail, b.address ?? null, b.dateOfBirth ?? null]))

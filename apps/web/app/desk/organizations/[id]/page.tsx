@@ -1,3 +1,4 @@
+import { ResetTwoStep } from '@/components/reset.tsx'
 import Link from 'next/link'
 import { Field, Form, Open } from '@/components/form.tsx'
 import { BankAccounts } from '@/components/supplier.tsx'
@@ -14,7 +15,7 @@ export default async function Organization({ params }: { params: Promise<{ id: s
     <div className="split"><div>
       <DealFacts rows={[['About', o.about], ['Website', o.website], ['Type', o.partner_type && label(o.partner_type)], ['Industries', o.industries.join(', ')], ['Customers', o.segments.join(', ')], ['Covers', o.coverage.map(countryName).join(', ')], ['Brought by', o.lead_partner && `${o.lead_partner}, earns ${o.override_bps / 100}%`], ['Joined', day(o.created_at)]]} />
       {stats && <section><h2>Results</h2><DealFacts rows={[['Leads', `${stats.accepted} accepted of ${stats.leads}`], ['Deals', `${stats.active} active, ${stats.won} won, ${stats.lost} lost`], ['Demos', stats.demos], ['Activities', stats.activities], ['Certificates', stats.certificates], ['Customer rating', stats.stars && <Stars v={stats.stars} />]]} /></section>}
-      <section><h2>People</h2><Table cols={['Name', 'Role', 'Since']} empty="Nobody." rows={members.map((m: Row) => [<><strong>{m.name}</strong><small>{m.email}{m.phone && `, ${m.phone}`}{!m.email_verified && ', email not confirmed'}</small></>, label(m.role), day(m.joined_at)])} /></section>
+      <section><h2>People</h2><Table cols={['Name', 'Role', 'Since', 'Sign-in']} empty="Nobody." keys={members.map((m: Row) => m.id)} rows={members.map((m: Row) => [<><strong>{m.name}</strong><small>{m.email}{m.phone && `, ${m.phone}`}{!m.email_verified && ', email not confirmed'}</small></>, label(m.role), day(m.joined_at), m.totp_on ? <ResetTwoStep key="r" id={m.id} /> : 'Password only'])} /></section>
       <section><h2>Products</h2><Table cols={['Product', 'Status']} empty="None yet." rows={products.map((p: Row) => [<Link key="l" href={`/desk/products/${p.id}`}>{p.name}</Link>, <Status key="s" v={p.status} />])} /></section>
       <section><h2>Training</h2><Table cols={['Person', 'Course', 'Result']} empty="No tests taken." rows={results.map((r: Row) => [r.person, r.title, <Status key="s" v={r.passed ? 'completed' : 'failed'} label={`${r.passed ? 'Passed' : 'Not passed'}, ${r.score_bps / 100}%`} />])} /></section>
       {subPartners.length > 0 && <section><h2>Partners they brought</h2><ul className="todo">{subPartners.map((s: Row) => <li key={s.id}><Link href={`/desk/organizations/${s.id}`}>{s.name}</Link>{s.override_bps !== undefined && <small>{s.override_bps / 100}%</small>}</li>)}</ul></section>}

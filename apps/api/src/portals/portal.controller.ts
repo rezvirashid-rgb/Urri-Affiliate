@@ -12,11 +12,12 @@ import { PortalService, type Visitor } from '../customers/portal.service.ts'
 import { FilesService } from '../files/files.service.ts'
 import { DemosService } from '../pipeline/demos.service.ts'
 import { Db, must } from '../shared/core.ts'
-import { Id, Input, Key, limit, type PortalKey, optionalText, Public, text, uuid } from '../shared/http.ts'
+import { Id, Input, Key, type PortalKey, optionalText, Public, text, uuid } from '../shared/http.ts'
 import { TicketsService } from '../support/tickets.service.ts'
 import { Enquiry } from './customer.controller.ts'
 import { BookingService } from '../booking/booking.service.ts'
 import { Booking, NewTime, sendCalendar } from './work.controller.ts'
+import { limit } from '../shared/limits.ts'
 
 const Rating = z.object({ stars: z.number().int().min(1).max(5), comment: optionalText(1000) })
 const Request = z.object({ kind: z.enum(['support', 'expansion', 'change', 'cancel', 'renewal', 'privacy', 'other']), subject: text(200), body: text(5000), priority, orderId: uuid.optional(), dealId: uuid.optional() })
@@ -52,14 +53,14 @@ export class PortalController {
   }
   @Post('messages/:id') async answer(@Key() key: PortalKey, @Id() id: string, @Input(z.object({ body: text(5000) })) b: { body: string }) {
     const { v } = await this.own(key, 'conversations', id, 'Conversation')
-    limit(`message:${id}`, 60, 60)
+    await limit(`message:${id}`, 60, 60)
     return this.sent(await this.talks.post(await this.writer(v, `SELECT contact_name, contact_email FROM core.conversations WHERE id = $1`, id), id, b.body))
   }
   /** About a deal. Without a choice, about the newest one. */
   @Post('messages') async write(@Key() key: PortalKey, @Input(z.object({ body: text(5000), dealId: uuid.optional() })) b: { body: string; dealId?: string }) {
     const v = await this.portal.visitor(key)
     const { id } = await must(this.view(v, (tx) => tx.row(`SELECT id FROM customer_api.deals WHERE $1::uuid IS NULL OR id = $1 ORDER BY created_at DESC LIMIT 1`, [b.dealId ?? null])), 'Order')
-    limit(`message:${id}`, 60, 60)
+    await limit(`message:${id}`, 60, 60)
     return this.sent(await this.talks.toDeal(await this.writer(v, `SELECT l.contact_name, l.contact_email FROM core.leads l JOIN core.opportunities o ON o.lead_id = l.id WHERE o.id = $1`, id), id, 'customer', b.body))
   }
   /** Behind a private link, the deal's contact person is the writer. */
@@ -90,21 +91,21 @@ export class PortalController {
   @Get('demos/:id/calendar') async calendar(@Key() key: PortalKey, @Id() id: string, @Res() res: Response) { const { row } = await this.own(key, 'demos', id, 'Demo'); sendCalendar(res, await must(Promise.resolve(row.starts_at ? row : undefined), 'Scheduled demo')) }
   @Post('demos/:id/move') @HttpCode(204) async moveDemo(@Key() key: PortalKey, @Id() id: string, @Input(NewTime) b: z.infer<typeof NewTime>) { await this.own(key, 'demos', id, 'Meeting'); await this.booking.move('customer', id, b.startsAt, b.timeZone) }
   @Post('demos/:id/cancel') @HttpCode(204) async cancelDemo(@Key() key: PortalKey, @Id() id: string) { await this.own(key, 'demos', id, 'Meeting'); await this.booking.cancel(id) }
-  @Post('deals/:id/bookings') async book(@Key() key: PortalKey, @Id() id: string, @Input(Booking) b: z.infer<typeof Booking>) { await this.own(key, 'deals', id, 'Order'); limit(`booking:${id}`, 20, 60); return this.booking.forDeal('customer', id, b) }
+  @Post('deals/:id/bookings') async book(@Key() key: PortalKey, @Id() id: string, @Input(Booking) b: z.infer<typeof Booking>) { await this.own(key, 'deals', id, 'Order'); await limit(`booking:${id}`, 20, 60); return this.booking.forDeal('customer', id, b) }
   @Post('demos/:id/rating') @HttpCode(204) async rateDemo(@Key() key: PortalKey, @Id() id: string, @Input(Rating) b: z.infer<typeof Rating>) { await this.own(key, 'demos', id, 'Demo'); await this.demos.rate(id, b.stars, b.comment) }
   @Post('orders/:id/rating') @HttpCode(204) async rateOrder(@Key() key: PortalKey, @Id() id: string, @Input(Rating) b: z.infer<typeof Rating>) { await this.own(key, 'account_orders', id, 'Order'); await this.portal.rateOrder(id, b.stars, b.comment) }
   @Post('steps/:id/done') @HttpCode(204) async step(@Key() key: PortalKey, @Id() id: string) { const { row } = await this.own(key, 'onboarding_steps', id, 'Step'); await must(Promise.resolve(row.yours ? row : undefined), 'Step'); await this.orders.finishStep('customer', id) }
 
   @Post('deals/:id/files') async upload(@Key() key: PortalKey, @Id() id: string, @Input(Upload.extend({ purpose: z.enum(['requirement', 'purchase_order', 'contract', 'nda', 'other']) })) b: z.infer<typeof Upload> & { purpose: 'requirement' | 'purchase_order' | 'contract' | 'nda' | 'other' }) {
     const { v } = await this.own(key, 'deals', id, 'Project')
-    limit(`upload:${v.accountId ?? v.customerId}`, 30, 60)
+    await limit(`upload:${v.accountId ?? v.customerId}`, 30, 60)
     return this.files.addToDeal({ customer: true }, id, b, b.purpose, ['partner'])
   }
   @Get('files/:id') async file(@Key() key: PortalKey, @Id() id: string, @Res() res: Response) { const { row } = await this.own(key, 'files', id, 'File'); this.files.send(res, await this.files.open(id, async () => row)) }
 
   @Post('tickets') async open(@Key() key: PortalKey, @Input(Request) b: z.infer<typeof Request>) {
     const v = await this.portal.visitor(key)
-    limit(`ticket:${v.accountId ?? v.customerId}`, 20, 60)
+    await limit(`ticket:${v.accountId ?? v.customerId}`, 20, 60)
     const order = b.orderId ? (await this.own(key, 'account_orders', b.orderId, 'Order')).row : undefined
     if (b.dealId) await this.own(key, 'deals', b.dealId, 'Order')
     const r = await this.portal.relation(v, order?.opportunity_id ?? b.dealId)
@@ -125,7 +126,7 @@ export class PortalController {
   /** An existing customer recommends a product to another business. */
   @Post('referrals') async refer(@Key() key: PortalKey, @Input(Enquiry) b: z.infer<typeof Enquiry>) {
     const r = await this.portal.relation(await this.portal.visitor(key))
-    limit(`refer:${r.customerId}`, 10, 60)
+    await limit(`refer:${r.customerId}`, 10, 60)
     return this.crm.enquire(b.product, b, { customerId: r.customerId, partnerOrgId: r.partnerId })
   }
 }

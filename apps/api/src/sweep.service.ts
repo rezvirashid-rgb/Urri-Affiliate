@@ -1,6 +1,7 @@
 import type { Tx } from '@app/db'
 import { addDays } from '@app/domain'
 import { Inject, Injectable, Logger } from '@nestjs/common'
+import { bookFaults } from './billing/books.ts'
 import { OrdersService } from './billing/orders.service.ts'
 import { PayoutsService } from './billing/payouts.service.ts'
 import { QuotesService } from './billing/quotes.service.ts'
@@ -57,8 +58,38 @@ export class SweepService {
     await job('support_deadlines', (tx) => this.tickets.escalate(tx))
     await job('document_expiry', (tx) => this.organization.documentWarnings(tx))
     await job('organization_accounts', (tx) => this.organization.publish(tx))
+    await job('data_retention', (tx) => this.retention(tx))
+    await job('books_check', (tx) => this.checkBooks(tx))
+    await job('old_limits', (tx) => tx.rows(`DELETE FROM core.rate_limits WHERE until < now() - interval '1 day'`))
     const escalated = await job('overdue_tasks', (tx) => this.payouts.escalate(tx))
     return { invoices, released, expired, escalated, fees, failed }
+  }
+
+  private booksDay?: string
+  /** Once a day. A difference opens a task and tells the team at once. */
+  private async checkBooks(tx: Tx): Promise<void> {
+    const day = this.clock.now().toISOString().slice(0, 10)
+    if (day === this.booksDay) return
+    const faults = await bookFaults(tx)
+    if (faults.length) {
+      const title = `The books do not agree: ${faults[0]}${faults.length > 1 ? `, and ${faults.length - 1} more` : ''}`
+      if (!(await tx.row(`SELECT 1 FROM core.tasks WHERE dedupe_key = $1`, [`books:${day}`]))) {
+        await openTask(tx, { key: `books:${day}`, kind: 'system', title, dueAt: this.clock.now() })
+        await notifyDesk(tx, { title, place: 'records', email: true, category: 'security', action: 'money' })
+      }
+    }
+    this.booksDay = day
+  }
+
+  /** Forgets who to contact where nothing came of it. Sales, money and the record of who referred whom stay. */
+  private async retention(tx: Tx): Promise<void> {
+    const years = await setting(tx, 'retention_years')
+    if (!years) return
+    const now = this.clock.now(), before = new Date(Date.UTC(now.getUTCFullYear() - years, now.getUTCMonth(), now.getUTCDate()))
+    const gone = `contact_name = 'Removed', contact_email = 'removed@example.invalid', contact_phone = NULL`
+    await tx.rows(`UPDATE core.leads l SET ${gone}, notes = NULL, website = NULL WHERE l.status IN ('rejected', 'expired') AND l.submitted_at < $1 AND l.contact_name <> 'Removed' AND NOT EXISTS (SELECT 1 FROM core.opportunities o WHERE o.lead_id = l.id)`, [before])
+    await tx.rows(`UPDATE core.enquiries e SET ${gone}, message = 'Removed', website = NULL WHERE e.created_at < $1 AND e.contact_name <> 'Removed' AND NOT EXISTS (SELECT 1 FROM core.leads l WHERE l.enquiry_id = e.id AND l.contact_name <> 'Removed')`, [before])
+    await tx.rows(`DELETE FROM core.prospect_contacts c USING core.prospects p WHERE p.id = c.prospect_id AND p.status = 'not_now' AND p.created_at < $1`, [before])
   }
 
   /** The third failure in a row asks for a person. One slip often passes by itself. */

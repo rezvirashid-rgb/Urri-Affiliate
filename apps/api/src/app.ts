@@ -8,6 +8,7 @@ import { AccountService } from './account/account.service.ts'
 import { SharesService } from './account/shares.service.ts'
 import { AccountsService } from './customers/accounts.service.ts'
 import { OrdersService } from './billing/orders.service.ts'
+import { ApprovalsService } from './billing/approvals.service.ts'
 import { PaymentsService } from './billing/payments.service.ts'
 import { PayoutsService } from './billing/payouts.service.ts'
 import { QuotesService } from './billing/quotes.service.ts'
@@ -59,7 +60,7 @@ import { SweepService } from './sweep.service.ts'
 @Module({
   controllers: [IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
-    { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, PayoutsService,
+    { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, ApprovalsService, PayoutsService,
     FilesService, OutboxService, AccountService, SharesService, OrganizationService, FraudService, GrowthService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, AssistantService,
     { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter },
   ],

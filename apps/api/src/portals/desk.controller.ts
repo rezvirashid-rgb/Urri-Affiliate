@@ -1,3 +1,4 @@
+import { ApprovalsService } from '../billing/approvals.service.ts'
 import { GrowthService } from '../account/growth.service.ts'
 import { FraudService } from '../support/fraud.service.ts'
 import { type AnnouncementInput, OrganizationService } from '../account/organization.service.ts'
@@ -52,7 +53,7 @@ type PageOf = z.infer<typeof Paging>
 export class DeskController {
   constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
     @Inject(PipelineService) private pipeline: PipelineService, @Inject(OrdersService) private orders: OrdersService, @Inject(PaymentsService) private payments: PaymentsService, @Inject(PayoutsService) private payouts: PayoutsService,
-    @Inject(QuotesService) private quotes: QuotesService, @Inject(CrmService) private crm: CrmService, @Inject(FraudService) private fraud: FraudService, @Inject(GrowthService) private growth: GrowthService) {}
+    @Inject(QuotesService) private quotes: QuotesService, @Inject(CrmService) private crm: CrmService, @Inject(FraudService) private fraud: FraudService, @Inject(GrowthService) private growth: GrowthService, @Inject(ApprovalsService) private secondPerson: ApprovalsService) {}
   private read<T>(work: (tx: Tx) => Promise<T>) { return this.db.system(work) }
 
   @Get('transfers') waitingTransfers() { return this.growth.waitingTransfers().then((transfers) => ({ transfers })) }
@@ -92,10 +93,12 @@ export class DeskController {
   @Get('approvals') approvals() {
     return this.read(async (tx) => ({
       conversions: await tx.rows(`SELECT c.id, c.name, c.country, c.requested_at, o.name AS person, o.id AS org_id FROM core.conversion_requests c JOIN core.organizations o ON o.id = c.org_id WHERE c.status = 'requested' ORDER BY c.requested_at`),
+      changes: await tx.rows(`SELECT a.id, a.summary, a.requested_at, u.name AS requested_by, a.requested_by AS by_id FROM core.approvals a JOIN core.users u ON u.id = a.requested_by WHERE a.status = 'pending' ORDER BY a.requested_at`),
       organizations: await tx.rows(`SELECT o.id, o.ref, o.kind, o.name, o.country, o.website, o.industries, o.about, o.status, o.created_at, o.partner_type, o.verification, u.name AS contact, u.email FROM core.organizations o JOIN LATERAL (SELECT u.name, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = o.id ORDER BY m.role = 'admin' DESC, m.joined_at LIMIT 1) u ON true WHERE o.kind = 'partner' AND o.id <> core.house() ORDER BY o.status = 'pending' DESC, o.created_at DESC`),
       partnerships: await tx.rows(`SELECT ps.id, ps.status, ps.pitch, ps.applied_at, ps.agreement_version, ps.flags, o.id AS partner_org_id, o.name AS partner_name, o.country, o.industries, p.name AS product_name FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id JOIN core.products p ON p.id = ps.product_id ORDER BY ps.status = 'applied' DESC, ps.applied_at DESC`),
     }))
   }
+  @Post('approvals/:id') @Roles('finance') @HttpCode(204) decideChange(@Me() me: Actor, @Id() id: string, @Input(z.object({ approve: z.enum(['yes', 'no']) })) b: { approve: 'yes' | 'no' }) { return this.secondPerson.decide(me, id, b.approve === 'yes') }
   @Post('conversions/:id') @Roles() @HttpCode(204) conversion(@Me() me: Actor, @Id() id: string, @Input(z.object({ approve: z.enum(['yes', 'no']), note: optionalText(300) })) b: { approve: 'yes' | 'no'; note?: string }) { return this.organization.decideConversion(me, id, b.approve === 'yes', b.note) }
   @Get('announcements') async announcements() { return { announcements: await this.organization.allAnnouncements() } }
   @Post('announcements') @Roles() @HttpCode(204) announce(@Me() me: Actor, @Input(z.object({ title: text(160), body: text(2000), audience: z.enum(['all', 'individual', 'organization']), startsOn: z.iso.date('Choose a start date'), endsOn: z.iso.date('Choose an end date') })) b: AnnouncementInput) { return this.organization.announce(me, b) }
@@ -131,13 +134,16 @@ export class DeskController {
   }
   @Post('campaigns/:id/joins/:orgId') @Roles() @HttpCode(204) decideJoin(@Me() me: Actor, @Id() id: string, @Param('orgId') orgId: string, @Input(z.object({ approve: z.enum(['yes', 'no']), note: optionalText(300) })) b: { approve: 'yes' | 'no'; note?: string }) { return this.catalogue.decideJoin(me, id, uuid.parse(orgId), b.approve === 'yes', b.note) }
   @Put('campaigns/:id/target') @Roles() @HttpCode(204) target(@Id() id: string, @Input(z.object({ orgId: uuid, count: z.coerce.number().int().min(1).max(100_000) })) b: { orgId: string; count: number }) { return this.catalogue.setTarget(id, b.orgId, b.count) }
-  @Post('campaigns') @Roles() @HttpCode(204) addCampaign(@Me() me: Actor, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.catalogue.saveCampaign(me, b) }
-  @Put('campaigns/:id') @Roles() @HttpCode(204) editCampaign(@Me() me: Actor, @Id() id: string, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.catalogue.saveCampaign(me, { ...b, id }) }
+  @Post('campaigns') @Roles() @HttpCode(200) addCampaign(@Me() me: Actor, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.secondPerson.change(me, 'campaign', undefined, b, `campaign ${b.title}${b.rateBps ? ` at ${b.rateBps / 100}% commission` : ''}`) }
+  @Put('campaigns/:id') @Roles() @HttpCode(200) editCampaign(@Me() me: Actor, @Id() id: string, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.secondPerson.change(me, 'campaign', id, b, `campaign ${b.title}, commission ${b.rateBps ? `${b.rateBps / 100}%` : 'back to normal'}`) }
   @Put('products/:id/fulfilment') @Roles() @HttpCode(204) async fulfilment(@Me() me: Actor, @Id() id: string, @Input(z.object({ days: z.coerce.number().int().min(1).max(730).optional(), steps: z.array(text(200)).max(12).default([]) })) b: { days?: number; steps: string[] }) {
     await this.db.system((tx) => must(tx.row(`UPDATE core.products SET delivery_days = $2, delivery_steps = $3 WHERE id = $1 RETURNING id`, [id, b.days ?? null, b.steps]), 'Product'))
   }
   @Put('products/:id/price') @HttpCode(204) price(@Me() me: Actor, @Id() id: string, @Input(z.object({ price: amount, overrideReason: optionalText(500), from: day.optional() })) b: { price: string; overrideReason?: string; from?: string }) { return this.catalogue.changePrice(me, id, b.price, b.overrideReason, b.from) }
-  @Put('products/:id/commission') @HttpCode(204) commission(@Me() me: Actor, @Id() id: string, @Input(z.object({ commission: PolicyInput, overrideReason: optionalText(500), from: day.optional() })) b: { commission: z.infer<typeof PolicyInput>; overrideReason?: string; from?: string }) { return this.catalogue.changeCommission(me, id, b.commission, b.overrideReason, b.from) }
+  @Put('products/:id/commission') @HttpCode(200) async commission(@Me() me: Actor, @Id() id: string, @Input(z.object({ commission: PolicyInput, overrideReason: optionalText(500), from: day.optional() })) b: { commission: z.infer<typeof PolicyInput>; overrideReason?: string; from?: string }) {
+    const { name } = await must(this.read((tx) => tx.row(`SELECT name FROM core.products WHERE id = $1`, [id])), 'Product')
+    return this.secondPerson.change(me, 'commission', id, b, `new commission terms for ${name}`)
+  }
   @Put('products/:id/supplier') @HttpCode(204) supplier(@Me() me: Actor, @Id() id: string, @Input(z.object({ offerId: z.uuid(), moveExisting: z.boolean(), reason: text(), overrideReason: optionalText(500) })) b: { offerId: string; moveExisting: boolean; reason: string; overrideReason?: string }) { return this.catalogue.replaceSupplier(me, id, b.offerId, b) }
 
   // Leads
@@ -218,15 +224,16 @@ export class DeskController {
     const { currency } = await this.invoice(id)
     return { result: await this.payments.receive({ provider: 'bank_transfer', providerRef: b.bankReference, invoiceId: id, amountMinor: money(b.amount, currency), feeMinor: money(b.fee, currency), currency }, me) }
   }
-  @Post('invoices/:id/refund') @Roles('finance') @HttpCode(204) async refund(@Me() me: Actor, @Id() id: string, @Input(z.object({ amount, reason: text() })) b: { amount: string; reason: string }) {
-    await this.payments.refund(me, id, money(b.amount, (await this.invoice(id)).currency), b.reason)
+  @Post('invoices/:id/refund') @Roles('finance') @HttpCode(200) async refund(@Me() me: Actor, @Id() id: string, @Input(z.object({ amount, reason: text() })) b: { amount: string; reason: string }) {
+    const { currency, ref } = await this.invoice(id)
+    return this.secondPerson.change(me, 'refund', id, { amountMinor: String(money(b.amount, currency)), reason: b.reason }, `refund of ${currency} ${b.amount} on invoice ${ref}`)
   }
   /** The customer's bank took the money back. Works like a refund, plus the bank's own fee. */
   @Post('invoices/:id/chargeback') @Roles('finance') @HttpCode(204) async chargeback(@Me() me: Actor, @Id() id: string, @Input(z.object({ amount, fee: amount.default('0'), reason: text() })) b: { amount: string; fee: string; reason: string }) {
     const { currency } = await this.invoice(id)
     await this.payments.refund(me, id, money(b.amount, currency), b.reason, { feeMinor: money(b.fee, currency) })
   }
-  private invoice(id: string) { return must(this.read((tx) => tx.row(`SELECT currency FROM core.invoices WHERE id = $1`, [id])), 'Invoice') }
+  private invoice(id: string) { return must(this.read((tx) => tx.row(`SELECT currency, ref FROM core.invoices WHERE id = $1`, [id])), 'Invoice') }
 
   @Get('money') money(@Query(z.object({ payouts: Paging.shape.page, invoices: Paging.shape.page })) q: { payouts?: number; invoices?: number }) {
     return this.read(async (tx) => ({

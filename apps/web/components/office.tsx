@@ -158,6 +158,14 @@ function Contacts({ contacts }: { contacts: Row[] }) {
     <Open label="Add a contact"><Form to={{ path: '/account/contacts', done: 'Contact added' }} submit="Add contact"><Field label="Name"><input name="name" required /></Field><Field label="Email"><input name="email" type="email" required /></Field><Field label="Phone"><input name="phone" /></Field><Field label="For"><select name="purpose"><option value="finance">Money and payments</option><option value="operations">Daily work</option><option value="legal">Legal and documents</option></select></Field></Form></Open></section>
 }
 
+export function TwoStep({ on }: { on: boolean }) {
+  return <section><h2>Two-step sign-in</h2>{on
+      ? <><p>On. Signing in needs your password and a code from your app.</p><Open key="off" label="Turn off two-step sign-in"><Form to={{ path: '/auth/two-step/off', done: 'Two-step sign-in is off' }} submit="Turn off" danger confirm="Your password alone will then be enough to sign in."><Field label="Your password"><input name="password" type="password" autoComplete="current-password" required /></Field></Form></Open></>
+      : <><p>Ask for a code from an authenticator app each time you sign in. Keep the backup codes somewhere safe.</p>
+        <Open key="setup" label="Set up two-step sign-in"><Form to={{ path: '/auth/two-step', done: 'Add the key to your app, then enter the code it shows' }} submit="Get my key" linkLabel="On a phone, tap to add it to your app" quiet keep />
+          <Form to={{ path: '/auth/two-step/confirm', done: 'Two-step sign-in is on' }} submit="Turn on"><Field label="Code from the app"><input name="code" inputMode="numeric" autoComplete="one-time-code" required /></Field></Form></Open></>}</section>
+}
+
 export async function Profile() {
   const [user, safety, notices] = await Promise.all([me().then((u) => u!), load('/auth/security'), load<Row[]>('/auth/notification-settings')])
   return <><Head title="Your profile">{user.email}</Head>
@@ -169,11 +177,7 @@ export async function Profile() {
     <section><h2>What we tell you about</h2><p>Notices about sign-in and where your money goes are always sent.{!user.notifyEmail && ' Email is turned off above, so these appear only here.'}</p>
       <ul className="todo">{notices.map((n) => <li key={n.category}><strong>{ABOUT[n.category]}</strong><Form to={{ method: 'PUT', path: '/auth/notification-settings', done: 'Saved' }} submit="Save" quiet><input type="hidden" name="category" value={n.category} />
         <label className="check"><input type="checkbox" name="inApp:bool" defaultChecked={n.in_app} />Here<span className="sr">, {ABOUT[n.category]}</span></label><label className="check"><input type="checkbox" name="email:bool" defaultChecked={n.email} />Email<span className="sr">, {ABOUT[n.category]}</span></label></Form></li>)}</ul></section>
-    <section><h2>Two-step sign-in</h2>{safety.twoStep
-      ? <><p>On. Signing in needs your password and a code from your app.</p><Open key="off" label="Turn off two-step sign-in"><Form to={{ path: '/auth/two-step/off', done: 'Two-step sign-in is off' }} submit="Turn off" danger confirm="Your password alone will then be enough to sign in."><Field label="Your password"><input name="password" type="password" autoComplete="current-password" required /></Field></Form></Open></>
-      : <><p>Ask for a code from an authenticator app each time you sign in. Keep the backup codes somewhere safe.</p>
-        <Open key="setup" label="Set up two-step sign-in"><Form to={{ path: '/auth/two-step', done: 'Add the key to your app, then enter the code it shows' }} submit="Get my key" linkLabel="On a phone, tap to add it to your app" quiet keep />
-          <Form to={{ path: '/auth/two-step/confirm', done: 'Two-step sign-in is on' }} submit="Turn on"><Field label="Code from the app"><input name="code" inputMode="numeric" autoComplete="one-time-code" required /></Field></Form></Open></>}</section>
+    <TwoStep on={safety.twoStep} />
     <section><h2>Where you are signed in</h2>
       <Table cols={['Device', 'Since', 'Action']} empty="" keys={safety.sessions.map((s: Row) => s.id)} rows={safety.sessions.map((s: Row) => [<strong key="d">{s.device ?? 'Unknown device'}</strong>, moment(s.created_at), s.here ? 'This device' : <Form key="o" to={{ method: 'DELETE', path: `/auth/sessions/${s.id}`, done: 'Signed out' }} submit="Sign out" quiet />])} />
       {safety.sessions.length > 1 && <Form to={{ path: '/auth/sessions/others', done: 'Signed out everywhere else' }} submit="Sign out everywhere else" danger confirm="Every other device has to sign in again." />}</section>

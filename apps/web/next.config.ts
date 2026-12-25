@@ -8,6 +8,8 @@ const config: NextConfig = {
   headers: async () => [{
     source: '/:path*',
     headers: [
+      // Once a browser has used a secure connection here, it keeps doing so.
+      { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
       { key: 'X-Frame-Options', value: 'DENY' }, { key: 'X-Content-Type-Options', value: 'nosniff' },
       // Keeps private payment links out of other sites' logs.
       { key: 'Referrer-Policy', value: 'same-origin' },

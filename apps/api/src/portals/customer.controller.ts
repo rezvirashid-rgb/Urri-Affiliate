@@ -10,7 +10,8 @@ import { PortalService } from '../customers/portal.service.ts'
 import { FilesService } from '../files/files.service.ts'
 import { hashToken } from '../identity/identity.service.ts'
 import { Db, must, NotFound } from '../shared/core.ts'
-import { country, email, Id, Input, limit, optionalText, Public, Query, text } from '../shared/http.ts'
+import { country, email, Id, Input, optionalText, Public, Query, text } from '../shared/http.ts'
+import { limit } from '../shared/limits.ts'
 
 export const Enquiry = z.object({
   product: text(120), companyName: text(200), country, website: optionalText(200), contactName: text(120), contactEmail: email, contactPhone: optionalText(40), message: text(), wantsDemo: z.boolean().default(false), wantsQuote: z.boolean().default(false),
@@ -58,7 +59,7 @@ export class CustomerController {
     if (!page) return { broken: await this.whyBroken(code) }
     if (q.preview) return page
     // Reloading the page many times counts only a few visits.
-    try { limit(`visit:${ip}:${code}`, 5, 60); await this.crm.visited(code) } catch { /* a visit that is not counted still shows the page */ }
+    try { await limit(`visit:${ip}:${code}`, 5, 60); await this.crm.visited(code) } catch { /* a visit that is not counted still shows the page */ }
     return page
   }
   private async whyBroken(code: string): Promise<'unknown' | 'paused' | 'expired' | 'unavailable'> {
@@ -67,7 +68,7 @@ export class CustomerController {
     if (!l || !l.active || l.expired) await this.crm.visited(code).catch(() => undefined)
     return !l ? 'unknown' : !l.active ? 'paused' : l.expired ? 'expired' : 'unavailable'
   }
-  @Post('public/enquiries') enquire(@Ip() ip: string, @Input(Enquiry.extend({ code: optionalText(40) })) b: z.infer<typeof Enquiry> & { code?: string }) { limit(`enquiry:${ip}`, 10, 60); return this.crm.enquire(b.product, b, { code: b.code }).then(({ ref }) => ({ ref })) }
+  @Post('public/enquiries') async enquire(@Ip() ip: string, @Input(Enquiry.extend({ code: optionalText(40) })) b: z.infer<typeof Enquiry> & { code?: string }) { await limit(`enquiry:${ip}`, 10, 60); return this.crm.enquire(b.product, b, { code: b.code }).then(({ ref }) => ({ ref })) }
   /** Product pictures and published brochures only. */
   @Get('public/files/:id') async file(@Id() id: string, @Res() res: Response) {
     const f = await this.files.open(id, () => this.db.run({ as: 'customer' }, (tx) => tx.row(`SELECT 1 AS ok WHERE EXISTS (SELECT 1 FROM customer_api.products WHERE image_file_id = $1) OR EXISTS (SELECT 1 FROM customer_api.content WHERE file_id = $1)`, [id])))

@@ -1,12 +1,17 @@
 import Link from 'next/link'
 import { countryName, day, Empty, Head, Status } from '@/components/ui.tsx'
 import { Field, Form, Open } from '@/components/form.tsx'
-import { load, type Row } from '@/lib/api.ts'
+import { load, me, type Row } from '@/lib/api.ts'
 
 export default async function Approvals() {
-  const [{ organizations, partnerships, conversions }, { transfers }] = await Promise.all([load('/desk/approvals'), load('/desk/transfers')])
+  const [{ organizations, partnerships, conversions, changes }, { transfers }] = await Promise.all([load('/desk/approvals'), load('/desk/transfers')])
+  const user = (await me())!
   const reason = <Field label="Reason" wide><input name="reason" required /></Field>
   return <><Head title="Approvals" />
+    {changes.length > 0 && <section><h2>Waiting for a second person</h2><ul className="review">{changes.map((c: Row) => <li key={c.id}>
+      <div className="title"><h3>{c.summary}</h3><small>Asked by {c.requested_by}, {day(c.requested_at)}</small></div>
+      <div className="inline">{c.by_id !== user.id && <Form to={{ path: `/desk/approvals/${c.id}`, done: 'Approved and done' }} submit="Approve" confirm="The change is made at once."><input type="hidden" name="approve" value="yes" /></Form>}
+        <Form to={{ path: `/desk/approvals/${c.id}`, done: 'Declined' }} submit={c.by_id === user.id ? 'Withdraw' : 'Decline'} quiet><input type="hidden" name="approve" value="no" /></Form></div></li>)}</ul></section>}
     <section><h2>Partner applications</h2>{partnerships.length === 0 ? <Empty>No applications yet.</Empty> : <ul className="review">{partnerships.map((p: Row) => <li key={p.id}>
       <div className="title"><h3><Link href={`/desk/organizations/${p.partner_org_id}`}>{p.partner_name}</Link> for {p.product_name}</h3><Status v={p.status} label={p.status === 'applied' ? 'To review' : undefined} /><small>{countryName(p.country)}{p.industries.length ? `, knows ${p.industries.join(', ')}` : ''}, {day(p.applied_at)}</small></div>
       {p.pitch && <p>{p.pitch}</p>}{p.flags.length > 0 && <p className="notice"><strong>Check:</strong> {p.flags.join(', ')}</p>}

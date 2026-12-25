@@ -34,6 +34,17 @@ Three specialist staff roles can read what the team reads and change only their 
 
 Money actions and supplier payout accounts stay with finance and the super admin. All specialists handle to-dos and messages. The areas are listed in `packages/domain/src/permissions.ts` and enforced by the API.
 
+## Protecting money and accounts
+
+| Rule | Setting, on by default |
+|---|---|
+| The platform team and anyone who handles money must use two-step sign-in | `require_two_step` |
+| Commission terms, campaign rates, refunds from a set amount and payout accounts need a second person | `second_person`, `large_refund` |
+
+The second person for a change is a Super admin or Finance, never the one who asked. With only one person on the team nothing held can be approved, so add a second before going live. A Super admin can reset someone's two-step sign-in, with a reason. It is recorded, they are told by email and signed out everywhere.
+
+Contact details of unsuccessful referrals can be removed after a set number of years (`retention_years`, off by default). Sales, money and the record of who referred whom stay.
+
 ## Inside an account
 
 A partner account is personal (one person) or an organization. One sign-in can hold a personal account and belong to one organization, and switches between them. Money and referrals never mix between the two.

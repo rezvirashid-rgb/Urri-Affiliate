@@ -2,9 +2,9 @@ import type { Row, Tx } from '@app/db'
 import { addBusinessDays, newText, senderProven } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { type Actor, Clock, closeTask, Db, must, openTask, recordEvent, RuleError } from '../shared/core.ts'
-import { limit } from '../shared/http.ts'
 import { ConversationsService } from './conversations.service.ts'
 import { type InboundMail, keyIn, type MailProvider } from './mail.ts'
+import { limit } from '../shared/limits.ts'
 
 /** Puts arriving email where it belongs. Whatever is not certain waits for the desk instead of being posted or lost. */
 @Injectable()
@@ -32,7 +32,7 @@ export class MailroomService {
     const wait = (reason: string) => ({ status: 'waiting' as const, reason, conversationId: c?.id as string | undefined })
     if (!senderProven(mail.from, mail)) return wait('We could not prove who sent this')
     if (!row.body) return wait('No new text found')
-    try { limit(`mail:${mail.from}`, 30, 60) } catch { return wait('Many emails from this address within an hour') }
+    try { await limit(`mail:${mail.from}`, 30, 60) } catch { return wait('Many emails from this address within an hour') }
     try {
       if (key) {
         if (!c) return wait('The conversation was not found')
