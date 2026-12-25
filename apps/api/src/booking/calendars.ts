@@ -21,6 +21,8 @@ async function call(url: string, token: string, method = 'GET', body?: unknown, 
 }
 const gBase = () => env('GOOGLE_CALENDAR_URL') || 'https://www.googleapis.com/calendar/v3'
 const mBase = () => env('MICROSOFT_GRAPH_URL') || 'https://graph.microsoft.com/v1.0'
+/** Microsoft takes the time and its zone apart: no "Z" on the time itself. */
+const graphTime = (iso: string) => ({ dateTime: new Date(iso).toISOString().replace('Z', ''), timeZone: 'UTC' })
 const utc = (s: string) => new Date(/[Z+]/.test(s) ? s : `${s}Z`).toISOString()
 
 export const CALENDARS: Record<'google' | 'microsoft', Calendar> = {
@@ -42,13 +44,20 @@ export const CALENDARS: Record<'google' | 'microsoft', Calendar> = {
     consentUrl(redirect, state) { return `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?${new URLSearchParams({ client_id: env('MICROSOFT_CLIENT_ID'), redirect_uri: redirect, response_type: 'code', scope: this.scope, state })}` },
     tokenUrl: () => env('MICROSOFT_TOKEN_URL') || 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
     async busy(token, from, to) {
-      const found = await call(`${mBase()}/me/calendarView?${new URLSearchParams({ startDateTime: from, endDateTime: to, $select: 'start,end,showAs', $top: '500' })}`, token, 'GET', undefined, { prefer: 'outlook.timezone="UTC"' })
-      return (found.value ?? []).filter((e: any) => e.showAs !== 'free').map((e: any) => ({ start: utc(e.start.dateTime), end: utc(e.end.dateTime) }))
+      const found: any[] = []
+      // A full calendar comes in pages, each naming the next. Only Microsoft's own address is followed.
+      let url: string | undefined = `${mBase()}/me/calendarView?${new URLSearchParams({ startDateTime: from, endDateTime: to, $select: 'start,end,showAs', $top: '500' })}`
+      for (let page = 0; url?.startsWith(`${mBase()}/`) && page < 20; page++) {
+        const answer: any = await call(url, token, 'GET', undefined, { prefer: 'outlook.timezone="UTC"' })
+        found.push(...(answer.value ?? []))
+        url = answer['@odata.nextLink']
+      }
+      return found.filter((e) => e.showAs !== 'free').map((e) => ({ start: utc(e.start.dateTime), end: utc(e.end.dateTime) }))
     },
     async write(token, id, e) {
       const url = `${mBase()}/me/events${id ? `/${encodeURIComponent(id)}` : ''}`
       if (!e) { await call(url, token, 'DELETE'); return id! }
-      return String((await call(url, token, id ? 'PATCH' : 'POST', { subject: e.title, body: { contentType: 'text', content: e.details }, start: { dateTime: e.start, timeZone: 'UTC' }, end: { dateTime: e.end, timeZone: 'UTC' } })).id)
+      return String((await call(url, token, id ? 'PATCH' : 'POST', { subject: e.title, body: { contentType: 'text', content: e.details }, start: graphTime(e.start), end: graphTime(e.end) })).id)
     },
   },
 }
