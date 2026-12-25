@@ -9,6 +9,7 @@ export default async function Leads() {
   const moves = user!.accountType === 'organization' && user!.can.includes('leads') && (user!.can.includes('team') || user!.role === 'leader')
   const { members = [] } = moves ? await load('/account/team') : {}
   return <><Head title="Leads">Register a lead from the page of a product you sell.</Head>
+    {user!.can.includes('leads') && <p className="moves"><Link href="/partner/leads/upload">Upload many referrals from a file</Link></p>}
     {leads.length === 0 ? <Empty>No leads yet.{user!.can.includes('leads') && <> <Link href="/partner/products">Choose a product</Link> and introduce your first customer.</>}</Empty> :
       <ul className="review">{leads.map((l) => <li key={l.id}>
         <div className="title"><h2>{l.company_name}</h2><Status v={l.status} label={l.status === 'submitted' ? 'Under review' : undefined} /><small>{l.ref}, {l.product_name}, {day(l.submitted_at)}</small></div>

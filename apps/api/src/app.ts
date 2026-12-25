@@ -19,6 +19,7 @@ import { ListingService } from './catalogue/listing.service.ts'
 import { InsightsService } from './insights/insights.service.ts'
 import { CrmService } from './crm/crm.service.ts'
 import { PortalService } from './customers/portal.service.ts'
+import { OrganizationService } from './account/organization.service.ts'
 import { FilesService } from './files/files.service.ts'
 import { IdentityController } from './identity/identity.controller.ts'
 import { IdentityService } from './identity/identity.service.ts'
@@ -57,7 +58,7 @@ import { SweepService } from './sweep.service.ts'
   controllers: [IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
     { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, PayoutsService,
-    FilesService, OutboxService, AccountService, SharesService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, AssistantService,
+    FilesService, OutboxService, AccountService, SharesService, OrganizationService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, AssistantService,
     { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter },
   ],
 })

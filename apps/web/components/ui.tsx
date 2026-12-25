@@ -41,7 +41,7 @@ const NAV: Record<Me['kind'], Entry[]> = {
     ['Customers', 'customers', [['/desk/customers', 'Customers']]],
     ['Finance', 'finance', [['/desk/money', 'Money'], ['/desk/sales', 'Sales and profit']]],
     ['Reports', 'reports', [['/desk/insights', 'Reports']]],
-    ['Settings', 'settings', [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
+    ['Settings', 'settings', [['/desk/admin', 'Administration'], ['/desk/records', 'Records'], ['/desk/announcements', 'Announcements']]],
   ],
 }
 

@@ -98,6 +98,7 @@ export async function Account({ base }: P) {
   const [{ account: a, documents, payoutAccounts }, user] = await Promise.all([load('/account'), me()])
   const may = user!.can.includes('account'), money = user!.can.includes('money')
   const { keys, webhooks, allowed } = may ? await load('/account/integrations') : { keys: [], webhooks: [], allowed: false }
+  const organization = base === '/partner' && may ? await load('/account/organization') : null
   return <><Head title="Account">{a.ref}</Head>
     {may && user!.orgStatus === 'suspended' && !user!.reactivationAskedAt && <section><h2>Ask to be reactivated</h2><Form to={{ path: '/account/reactivation', done: 'Sent. We will answer by email.' }} submit="Send request"><Field label="What has changed" wide><textarea name="reason" rows={3} required /></Field></Form></section>}
     <div className="split"><div>
@@ -122,7 +123,15 @@ export async function Account({ base }: P) {
     </div><div>
       <section><h2>Identity check</h2><p><Status v={a.verification === 'none' ? 'waiting' : a.verification} label={{ none: 'Not checked yet', submitted: 'We are checking your documents' }[a.verification as string]} /></p>{a.verification_note && <p>{a.verification_note}</p>}
         {documents.length > 0 && <ul className="bullets">{documents.map((d: Row) => <li key={d.id}>{d.label}, {day(d.created_at)}</li>)}</ul>}
-        {may && a.verification !== 'verified' && <Open label="Send a document"><Form to={{ path: '/account/verification', done: 'Received. We will check it.' }} submit="Send document"><Field label="Which document" wide><select name="label" required>{['Identity card or passport', 'Company registration', 'Trade licence', 'Tax registration', 'Proof of address', 'Letter naming the representative'].map((d) => <option key={d}>{d}</option>)}</select></Field><Field label="File" hint="PDF or picture, up to 10 MB" wide><input type="file" name="_:file" required /></Field></Form></Open>}</section>
+        {may && <Open label={a.verification === 'verified' ? 'Send a renewed document' : 'Send a document'}><Form to={{ path: '/account/verification', done: 'Received. We will check it.' }} submit="Send document"><Field label="Which document" wide><select name="label" required>{['Identity card or passport', 'Company registration', 'Trade licence', 'Tax registration', 'Proof of address', 'Letter naming the representative'].map((d) => <option key={d}>{d}</option>)}</select></Field><Field label="File" hint="PDF or picture, up to 10 MB" wide><input type="file" name="_:file" required /></Field><Field label="Valid until" hint="Leave empty if it does not run out" wide><input type="date" name="expiresOn" /></Field></Form></Open>}</section>
+      {organization && <DocumentDates documents={organization.documents} />}
+      {organization && a.account_type === 'organization' && <Contacts contacts={organization.contacts} />}
+      {organization && a.account_type === 'individual' && <section><h2>Grow into an organization</h2>
+        {organization.conversion?.status === 'requested' ? <p>We are checking your request to start {organization.conversion.name}.</p>
+          : organization.conversion?.status === 'approved' ? <p>{organization.conversion.name} is ready. Switch to it from the account menu.</p>
+          : <><p>Add a team and share commission. Your own referrals, earnings and links stay in this personal account.</p>{organization.conversion && <p>Your last request was not accepted. {organization.conversion.note}</p>}
+            <Open label="Start an organization"><Form to={{ path: '/account/conversion', done: 'Request sent' }} submit="Send request"><Field label="Organization name"><input name="name" required /></Field><Field label="Country"><CountrySelect value={a.country} /></Field></Form></Open></>}</section>}
+      {may && base === '/partner' && <section><h2>Take your data with you</h2><p>Referrals, deals, earnings, payments, requests and the people of this account, in one file.</p><a className="button quiet" href="/download/account/export-all">Download account data</a></section>}
       <section><h2>Plan</h2><DealFacts rows={[['Plan', a.plan_name], ['Price', a.plan_minor === '0' ? 'Free' : a.plan_minor && `${amountOf(a.plan_minor, a.plan_currency)} a month`], ['Products', a.max_products ?? 'No limit'], ['People', a.max_team ?? 'No limit'], ['Connect other software', a.api_access ? 'Yes' : 'No']]} /><p><Link href={`${base}/support`}>Ask us to change your plan</Link></p></section>
       {may && <section><h2>Connect other software</h2>{!allowed ? <Empty>Not part of your plan.</Empty> : <>
         <Table cols={['Access key', 'Last used', 'Action']} empty="No keys yet." keys={keys.map((k: Row) => k.id)} rows={keys.map((k: Row) => [<><strong>{k.name}</strong><small>{k.hint}</small></>, day(k.last_used_at) || 'Never', may ? <Form key="d" to={{ method: 'DELETE', path: `/account/api-keys/${k.id}`, done: 'Stopped' }} submit="Stop key" quiet /> : ''])} />
@@ -137,6 +146,18 @@ export async function Account({ base }: P) {
 }
 
 const ABOUT: Record<string, string> = { referrals: 'Referrals and deals', earnings: 'Commissions', payments: 'Withdrawals and payouts', products: 'Product, price and terms changes', campaigns: 'Campaigns', team: 'Your team and role' }
+function DocumentDates({ documents }: { documents: Row[] }) {
+  const dated = documents.filter((d) => d.expires_on && !d.replaced)
+  if (!dated.length) return null
+  return <section><h2>Document dates</h2><ul className="notes">{dated.map((d) => <li key={d.id}>{d.label}: {d.expired ? <strong>expired {day(d.expires_on)}. Withdrawals are on hold until you send a new one.</strong> : `valid until ${day(d.expires_on)}`}</li>)}</ul></section>
+}
+function Contacts({ contacts }: { contacts: Row[] }) {
+  const PURPOSE: Record<string, string> = { finance: 'Money and payments', operations: 'Daily work', legal: 'Legal and documents' }
+  return <section><h2>Contacts</h2><p>Important notices about each matter are also sent to its contact.</p>
+    <Table cols={['Name', 'For', 'Action']} empty="No contacts yet." keys={contacts.map((c) => c.id)} rows={contacts.map((c) => [<><strong>{c.name}</strong><small>{c.email}{c.phone ? `, ${c.phone}` : ''}</small></>, PURPOSE[c.purpose], <Form key="d" to={{ method: 'DELETE', path: `/account/contacts/${c.id}`, done: 'Removed' }} submit={`Remove ${c.name}`} quiet />])} />
+    <Open label="Add a contact"><Form to={{ path: '/account/contacts', done: 'Contact added' }} submit="Add contact"><Field label="Name"><input name="name" required /></Field><Field label="Email"><input name="email" type="email" required /></Field><Field label="Phone"><input name="phone" /></Field><Field label="For"><select name="purpose"><option value="finance">Money and payments</option><option value="operations">Daily work</option><option value="legal">Legal and documents</option></select></Field></Form></Open></section>
+}
+
 export async function Profile() {
   const [user, safety, notices] = await Promise.all([me().then((u) => u!), load('/auth/security'), load<Row[]>('/auth/notification-settings')])
   return <><Head title="Your profile">{user.email}</Head>

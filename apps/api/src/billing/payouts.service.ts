@@ -85,7 +85,7 @@ export class PayoutsService {
                 o.payout_schedule = 'on_request' AND q.id IS NULL AS waits, q.id AS request_id, q.account_id AS chosen_id
          FROM core.payables y JOIN core.organizations o ON o.id = y.org_id LEFT JOIN core.payout_requests q ON q.org_id = o.id AND q.status = 'open' AND coalesce(q.currency, y.currency) = y.currency
          LEFT JOIN core.payout_accounts a ON a.org_id = o.id AND a.status = 'verified' AND (a.id = q.account_id OR (q.account_id IS NULL AND a.is_default)) LEFT JOIN core.currency_rules r ON r.currency = y.currency
-         WHERE y.status = 'payable' AND o.status = 'active' ORDER BY y.id FOR UPDATE OF y`)
+         WHERE y.status = 'payable' AND o.status = 'active' AND NOT core.documents_lapsed(o.id, $1::date) ORDER BY y.id FOR UPDATE OF y`, [this.clock.now()])
       const groups = Map.groupBy(due, (y) => `${y.org_id}|${y.entity_id}|${y.currency}`)
       let created = 0, carriedForward = 0
       for (const rows of groups.values()) {

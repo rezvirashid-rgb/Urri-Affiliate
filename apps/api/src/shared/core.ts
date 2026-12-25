@@ -91,6 +91,13 @@ export async function notify(tx: Tx, n: Notice): Promise<void> {
     if (n.mail && p.notify_email) await queueEmail(tx, { to: p.email, orgId: n.orgId, ...n.mail })
     else if (n.email && p.notify_email) await queueEmail(tx, { to: p.email, orgId: n.orgId, template: 'update', values: { title: n.title } })
   }
+  if (!n.email || n.userId) return
+  // An organization's named contact for this kind of matter is told too, once.
+  const category = n.category ?? CATEGORY_OF[n.place ?? ''] ?? 'referrals'
+  const purpose = category === 'payments' || category === 'earnings' ? 'finance' : category === 'security' ? 'legal' : 'operations'
+  for (const c of await tx.rows(`SELECT DISTINCT email FROM core.org_contacts WHERE org_id = $1 AND purpose = $2 AND removed_at IS NULL AND NOT (lower(email) = ANY ($3))`, [n.orgId, purpose, people.map((p) => p.email.toLowerCase())])) {
+    await queueEmail(tx, { to: c.email, orgId: n.orgId, template: 'update', values: { title: n.title } })
+  }
 }
 
 /** Tells the platform's own team. */

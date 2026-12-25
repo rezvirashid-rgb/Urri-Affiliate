@@ -1,3 +1,4 @@
+import { OrganizationService } from '../account/organization.service.ts'
 import type { Tx } from '@app/db'
 import { Controller, Delete, Get, HttpCode, Inject, Param, Post, Put } from '@nestjs/common'
 import { memberShare, type MemberRule, parseMoney, tierRate } from '@app/domain'
@@ -42,13 +43,18 @@ const ReferralLink = z.object({ productId: uuid, campaign: text(80), headline: o
 /** Reads run as the app_partner database role, which can only open the partner_api views. */
 @Audience('partner') @Controller('partner')
 export class PartnerController {
-  constructor(@Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
+  constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
     @Inject(EnablementService) private enablement: EnablementService, @Inject(CrmService) private crm: CrmService, @Inject(ConversationsService) private talks: ConversationsService,
     @Inject(SharesService) private shares: SharesService) {}
   private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, work) }
 
-  @Get('home') home(@Me() me: Actor) {
+  @Post('leads/sheet') @Can('leads') @HttpCode(200) leadSheet(@Me() me: Actor, @Input(z.object({ sheet: z.string().min(1, 'Choose a file or paste the cells').max(200_000, 'The sheet is too large'), submit: z.boolean().default(false) })) b: { sheet: string; submit: boolean }) {
+    return this.organization.leadSheet(me, b.sheet, b.submit, (row) => { const r = Lead.safeParse(row); return r.success ? { data: r.data, errors: [] } : { errors: r.error.issues.filter((i) => i.path[0] !== 'productId').map((i) => `${i.path.join(' ')}: ${i.message}`) } })
+  }
+  @Get('home') async home(@Me() me: Actor) {
+    const announcements = await this.organization.current(me.orgId)
     return this.read(me, async (tx) => ({
+      announcements,
       tasks: await tx.rows(`SELECT * FROM partner_api.tasks ORDER BY due_at`),
       counts: await tx.row(`SELECT (SELECT count(*)::int FROM partner_api.leads WHERE status IN ('submitted', 'info_requested')) AS open_leads, (SELECT count(*)::int FROM partner_api.deals WHERE stage_type NOT IN ('won', 'lost')) AS active_deals,
         (SELECT count(*)::int FROM partner_api.deals WHERE stage_type = 'won') AS won_deals, (SELECT count(*)::int FROM partner_api.products WHERE partnership_status = 'approved') AS products`),

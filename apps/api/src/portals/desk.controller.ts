@@ -1,6 +1,7 @@
+import { type AnnouncementInput, OrganizationService } from '../account/organization.service.ts'
 import type { Tx } from '@app/db'
 import { WORKFLOW_TEMPLATES } from '@app/domain'
-import { Controller, Get, HttpCode, Inject, Post, Put, Param } from '@nestjs/common'
+import { Delete, Controller, Get, HttpCode, Inject, Post, Put, Param } from '@nestjs/common'
 import { AccountsService } from '../customers/accounts.service.ts'
 import { z } from 'zod'
 import { OrdersService } from '../billing/orders.service.ts'
@@ -45,7 +46,7 @@ const Campaign = z.object({ productId: uuid, title: text(120), terms: text(4000)
   needsApproval: z.boolean().default(false), maxPartners: z.coerce.number().int().min(1).max(100_000).optional(), rateBps: bps.min(1).optional(), targetKind: z.enum(['leads', 'wins']).optional(), targetCount: z.coerce.number().int().min(1).max(100_000).optional(), overrideReason: optionalText(500) })
 @Audience('platform') @Controller('desk')
 export class DeskController {
-  constructor(@Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
+  constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
     @Inject(PipelineService) private pipeline: PipelineService, @Inject(OrdersService) private orders: OrdersService, @Inject(PaymentsService) private payments: PaymentsService, @Inject(PayoutsService) private payouts: PayoutsService,
     @Inject(QuotesService) private quotes: QuotesService, @Inject(CrmService) private crm: CrmService) {}
   private read<T>(work: (tx: Tx) => Promise<T>) { return this.db.system(work) }
@@ -75,10 +76,15 @@ export class DeskController {
   // Approvals
   @Get('approvals') approvals() {
     return this.read(async (tx) => ({
+      conversions: await tx.rows(`SELECT c.id, c.name, c.country, c.requested_at, o.name AS person, o.id AS org_id FROM core.conversion_requests c JOIN core.organizations o ON o.id = c.org_id WHERE c.status = 'requested' ORDER BY c.requested_at`),
       organizations: await tx.rows(`SELECT o.id, o.ref, o.kind, o.name, o.country, o.website, o.industries, o.about, o.status, o.created_at, o.partner_type, o.verification, u.name AS contact, u.email FROM core.organizations o JOIN LATERAL (SELECT u.name, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = o.id ORDER BY m.role = 'admin' DESC, m.joined_at LIMIT 1) u ON true WHERE o.kind = 'partner' AND o.id <> core.house() ORDER BY o.status = 'pending' DESC, o.created_at DESC`),
       partnerships: await tx.rows(`SELECT ps.id, ps.status, ps.pitch, ps.applied_at, ps.agreement_version, ps.flags, o.id AS partner_org_id, o.name AS partner_name, o.country, o.industries, p.name AS product_name FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id JOIN core.products p ON p.id = ps.product_id ORDER BY ps.status = 'applied' DESC, ps.applied_at DESC`),
     }))
   }
+  @Post('conversions/:id') @Roles() @HttpCode(204) conversion(@Me() me: Actor, @Id() id: string, @Input(z.object({ approve: z.enum(['yes', 'no']), note: optionalText(300) })) b: { approve: 'yes' | 'no'; note?: string }) { return this.organization.decideConversion(me, id, b.approve === 'yes', b.note) }
+  @Get('announcements') async announcements() { return { announcements: await this.organization.allAnnouncements() } }
+  @Post('announcements') @Roles() @HttpCode(204) announce(@Me() me: Actor, @Input(z.object({ title: text(160), body: text(2000), audience: z.enum(['all', 'individual', 'organization']), startsOn: z.iso.date('Choose a start date'), endsOn: z.iso.date('Choose an end date') })) b: AnnouncementInput) { return this.organization.announce(me, b) }
+  @Delete('announcements/:id') @Roles() @HttpCode(204) endAnnouncement(@Id() id: string) { return this.organization.endAnnouncement(id) }
   @Post('organizations/:id/approve') @Roles() @HttpCode(204) approveOrg(@Me() me: Actor, @Id() id: string) { return this.identity.setOrgStatus(me, id, 'active') }
   @Post('organizations/:id/suspend') @Roles() @HttpCode(204) suspendOrg(@Me() me: Actor, @Id() id: string, @Input(Reason) b: { reason: string }) { return this.identity.setOrgStatus(me, id, 'suspended', b.reason) }
   @Post('partnerships/:id/decision') @HttpCode(204) partnership(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['approved', 'rejected', 'suspended']) })) b: { status: 'approved' | 'rejected' | 'suspended' }) { return this.catalogue.decidePartnership(me, id, b.status) }

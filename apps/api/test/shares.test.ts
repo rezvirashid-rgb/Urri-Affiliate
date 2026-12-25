@@ -265,3 +265,51 @@ describe('support requests', () => {
     expect((await get()).ticket.stage).toBe('closed')
   })
 })
+
+describe('the organization account', () => {
+  it('keeps contacts, blocks withdrawals on expired documents, takes a sheet of referrals and announces to the right partners', async () => {
+    const { id: product } = await h.product({ product: { slug: 'org-account' } })
+    const owner = await h.partnerFor(product)
+    const add = (name: string) => owner.ok('POST', '/account/contacts', { purpose: 'legal', name, email: `${name}@contacts.example` })
+    await add('lea')
+    const [only] = (await owner.ok('GET', '/account/organization')).contacts
+    expect(await owner.no('DELETE', `/account/contacts/${only.id}`)).toMatch(/at least one/)
+    await add('max')
+    await owner.ok('DELETE', `/account/contacts/${only.id}`)
+
+    const day = (n: number) => new Date(h.now.getTime() + n * 86_400_000).toISOString().slice(0, 10)
+    const pdf = { label: 'Trade licence', mime: 'application/pdf', data: Buffer.from('%PDF-1.4').toString('base64') }
+    expect(await owner.no('POST', '/account/verification', { ...pdf, expiresOn: day(-1) })).toMatch(/already expired/)
+    await owner.ok('POST', '/account/verification', { ...pdf, expiresOn: day(5) })
+    await h.sweep()
+    await h.advance(6)
+    expect(await owner.no('POST', '/account/payout-requests', {})).toMatch(/has expired/)
+    await owner.ok('POST', '/account/verification', { ...pdf, expiresOn: day(400) })
+    expect(await owner.no('POST', '/account/payout-requests', {})).toMatch(/nothing ready/)
+
+    const name = (await h.db.system((tx) => tx.row(`SELECT name FROM core.products WHERE id = $1`, [product])))!.name
+    const head = 'product,company,country,website,contact name,contact email,phone,requirement,consent'
+    const sheet = `${head}\n${name},Kilo,US,,Ana,ana@kilo.example,,Needs it,yes\n${name},Lima,US,,Bo,not-an-email,,Needs it,yes`
+    expect((await owner.ok('POST', '/partner/leads/sheet', { sheet })).added).toBe(0)
+    const sent = await owner.ok('POST', '/partner/leads/sheet', { sheet, submit: true })
+    expect(sent).toMatchObject({ added: 1 })
+    expect(sent.rows[1].errors.join()).toMatch(/contactEmail/)
+
+    const today = h.now.toISOString().slice(0, 10)
+    await h.admin.ok('POST', '/desk/announcements', { title: 'For companies', body: 'News', audience: 'organization', startsOn: today, endsOn: today })
+    await h.admin.ok('POST', '/desk/announcements', { title: 'For people', body: 'News', audience: 'individual', startsOn: today, endsOn: today })
+    expect((await owner.ok('GET', '/partner/home')).announcements.map((a: Json) => a.title)).toEqual(['For companies'])
+    const file = await owner.req('GET', '/account/export-all')
+    expect(file.status).toBe(200)
+  })
+
+  it('turns a personal account into a new organization and leaves the referrals behind', async () => {
+    const solo = await h.org('partner', { accountType: 'individual' })
+    await solo.ok('POST', '/account/conversion', { name: 'Solo and Co', country: 'BD' })
+    const [asked] = (await h.admin.ok('GET', '/desk/approvals')).conversions
+    await h.admin.ok('POST', `/desk/conversions/${asked.id}`, { approve: 'yes' })
+    const { accounts } = await solo.ok('GET', '/auth/me')
+    expect(accounts.map((a: Json) => a.accountType)).toEqual(['individual', 'organization'])
+    expect(await solo.no('POST', '/account/conversion', { name: 'Again', country: 'BD' })).toMatch(/already belong/)
+  })
+})

@@ -10,12 +10,13 @@ import { portalLink } from './customers/links.ts'
 import { DemosService } from './pipeline/demos.service.ts'
 import { Clock, Db, must, notify, openTask, queueEmail, setting } from './shared/core.ts'
 import { TicketsService } from './support/tickets.service.ts'
+import { OrganizationService } from './account/organization.service.ts'
 
 /** Everything that happens because time passed. Runs every minute; running it twice changes nothing. */
 @Injectable()
 export class SweepService {
   constructor(@Inject(CatalogueService) private catalogue: CatalogueService, @Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(OrdersService) private orders: OrdersService, @Inject(PayoutsService) private payouts: PayoutsService,
-    @Inject(QuotesService) private quotes: QuotesService, @Inject(DemosService) private demos: DemosService, @Inject(TicketsService) private tickets: TicketsService, @Inject(AccountsService) private accounts: AccountsService) {}
+    @Inject(QuotesService) private quotes: QuotesService, @Inject(DemosService) private demos: DemosService, @Inject(TicketsService) private tickets: TicketsService, @Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService) {}
 
   async run(): Promise<{ invoices: number; released: number; expired: number; escalated: number; fees: number } | null> {
     return this.db.system(async (tx) => {
@@ -30,6 +31,8 @@ export class SweepService {
       await this.catalogue.campaignEndings(tx, this.clock.now())
       await this.accounts.checkIns(tx)
       await this.tickets.escalate(tx)
+      await this.organization.documentWarnings(tx)
+      await this.organization.publish(tx)
       return { invoices, released, expired, escalated: await this.payouts.escalate(tx), fees }
     })
   }

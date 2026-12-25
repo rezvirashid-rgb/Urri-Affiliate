@@ -6,10 +6,11 @@ import { z } from 'zod'
 import { FilesService } from '../files/files.service.ts'
 import { PARTNER_TYPES } from '../identity/identity.controller.ts'
 import { IdentityService } from '../identity/identity.service.ts'
-import { type Actor, Clock, Db, must } from '../shared/core.ts'
+import { type Actor, Clock, Db, must, toJson } from '../shared/core.ts'
 import { Audience, bps, Can, country, email, Id, Input, link, Me, optionalText, tags, text, uuid, when } from '../shared/http.ts'
 import { stageOf, TICKET_KINDS, TicketsService } from '../support/tickets.service.ts'
 import { AccountService } from './account.service.ts'
+import { OrganizationService } from './organization.service.ts'
 
 export const Upload = z.object({ label: text(200), mime: text(120), data: z.string().min(1, 'Choose a file').max(14_500_000, 'Files can be up to 10 MB') })
 const Profile = z.object({
@@ -30,7 +31,7 @@ const Permissions = z.array(z.string().max(20)).max(20).default([])
 const CustomRole = z.object({ name: text(60), actions: Permissions })
 @Audience('partner') @Controller('account')
 export class AccountController {
-  constructor(@Inject(Db) private db: Db, @Inject(AccountService) private accounts: AccountService, @Inject(IdentityService) private identity: IdentityService, @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService, @Inject(Clock) private clock: Clock) {}
+  constructor(@Inject(Db) private db: Db, @Inject(AccountService) private accounts: AccountService, @Inject(IdentityService) private identity: IdentityService, @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService, @Inject(Clock) private clock: Clock, @Inject(OrganizationService) private organization: OrganizationService) {}
   private read<T>(me: Actor, work: (tx: Tx, api: string) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, (tx) => work(tx, 'partner_api')) }
 
   @Get() account(@Me() me: Actor) {
@@ -43,7 +44,24 @@ export class AccountController {
   @Post('reactivation') @Can('account') @HttpCode(204) reactivation(@Me() me: Actor, @Input(z.object({ reason: text(500) })) b: { reason: string }) { return this.identity.ask(me, 'reactivation', b.reason) }
   @Post('closing') @Can('account') @HttpCode(204) closing(@Me() me: Actor, @Input(z.object({ reason: text(500) })) b: { reason: string }) { return this.identity.ask(me, 'closing', b.reason) }
   @Delete('closing') @Can('account') @HttpCode(204) keep(@Me() me: Actor) { return this.identity.keepAccount(me) }
-  @Post('verification') @Can('account') verification(@Me() me: Actor, @Input(Upload) b: z.infer<typeof Upload>) { return this.accounts.submitVerification(me, b) }
+  @Post('verification') @Can('account') verification(@Me() me: Actor, @Input(Upload.extend({ expiresOn: z.iso.date().optional() })) b: z.infer<typeof Upload> & { expiresOn?: string }) { return this.accounts.submitVerification(me, b) }
+  @Get('organization') @Can('account') async organizationPage(@Me() me: Actor) {
+    return { contacts: await this.organization.contacts(me.orgId), conversion: (await this.organization.conversion(me.orgId)) ?? null,
+      documents: await this.db.system((tx) => tx.rows(`SELECT id, label, created_at, expires_on::text, replaced_at IS NOT NULL AS replaced, expires_on < $2::date AS expired FROM core.files WHERE org_id = $1 AND purpose = 'verification' ORDER BY replaced_at IS NOT NULL, created_at DESC`, [me.orgId, this.clock.now()])) }
+  }
+  @Post('contacts') @Can('account') @HttpCode(204) addContact(@Me() me: Actor, @Input(z.object({ purpose: z.enum(['finance', 'operations', 'legal']), name: text(120), email, phone: optionalText(40) })) b: { purpose: 'finance' | 'operations' | 'legal'; name: string; email: string; phone?: string }) { return this.organization.addContact(me, b) }
+  @Delete('contacts/:id') @Can('account') @HttpCode(204) removeContact(@Me() me: Actor, @Id() id: string) { return this.organization.removeContact(me, id) }
+  @Post('conversion') @Can('account') @HttpCode(204) convert(@Me() me: Actor, @Input(z.object({ name: text(200), country })) b: { name: string; country: string }) { return this.organization.requestConversion(me, b.name, b.country) }
+  @Get('export-all') @Can('account') async exportAll(@Me() me: Actor, @Res() res: Response) {
+    // The reader's own views decide what is included, so nothing of another organization or person can slip in.
+    const data = await this.read(me, async (tx, api) => {
+      const all: Record<string, unknown> = { account: await tx.row(`SELECT * FROM ${api}.account`) }
+      for (const view of ['prospects', 'leads', 'deals', 'quotes', 'orders', 'sales', 'earnings', 'payouts', 'member_shares', 'member_payments', 'tickets', 'ticket_messages', 'campaigns']) all[view] = await tx.rows(`SELECT * FROM ${api}.${view}`)
+      return all
+    })
+    const members = await this.db.system((tx) => tx.rows(`SELECT u.name, u.email, m.role, m.status, m.joined_at FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY m.joined_at`, [me.orgId]))
+    res.set({ 'content-type': 'application/json; charset=utf-8', 'content-disposition': 'attachment; filename="account-data.json"', 'cache-control': 'private, no-store' }).send(toJson({ ...data, members, contacts: await this.organization.contacts(me.orgId) }))
+  }
 
   @Get('team') team(@Me() me: Actor) {
     return this.read(me, async (tx, api) => ({

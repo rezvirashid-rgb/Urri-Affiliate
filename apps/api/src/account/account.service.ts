@@ -37,9 +37,13 @@ export class AccountService {
     })
   }
 
-  async submitVerification(me: Actor, u: Upload): Promise<{ id: string }> {
+  async submitVerification(me: Actor, u: Upload & { expiresOn?: string }): Promise<{ id: string }> {
     return this.db.system(async (tx) => {
+      if (u.expiresOn && u.expiresOn < this.clock.now().toISOString().slice(0, 10)) throw new RuleError('This document has already expired. Send a current one.')
       const id = await this.files.store(tx, u, { orgId: me.orgId, userId: me.userId, purpose: 'verification' })
+      await tx.rows(`UPDATE core.files SET expires_on = $2 WHERE id = $1`, [id, u.expiresOn ?? null])
+      // The new one takes the place of earlier documents of the same kind. They are kept.
+      await tx.rows(`UPDATE core.files SET replaced_at = $4 WHERE org_id = $1 AND purpose = 'verification' AND label = $2 AND id <> $3 AND replaced_at IS NULL`, [me.orgId, u.label, id, this.clock.now()])
       await tx.rows(`UPDATE core.organizations SET verification = 'submitted', verification_note = NULL WHERE id = $1 AND verification <> 'verified'`, [me.orgId])
       await openTask(tx, { key: `verify:${me.orgId}:${id}`, kind: 'verify_organization', title: `Check the documents of ${me.orgName}`, dueAt: addDays(this.clock.now(), 2) })
       await recordEvent(tx, me, { type: 'organization.document_added', subject: ['organization', me.orgId], summary: 'Verification document added', details: { label: u.label } })
@@ -113,6 +117,7 @@ export class AccountService {
   async requestPayout(me: Actor, input: { currency?: string; accountId?: string } = {}): Promise<void> {
     await this.db.system(async (tx) => {
       await requireActive(tx, me)
+      if (await tx.row(`SELECT 1 WHERE core.documents_lapsed($1, $2::date)`, [me.orgId, this.clock.now()])) throw new RuleError('One of your documents has expired. Send a new one under Account, then ask again.')
       const ready = await tx.rows(`SELECT currency, sum(amount_minor)::bigint AS total FROM core.payables WHERE org_id = $1 AND status = 'payable' AND ($2::text IS NULL OR currency = $2) GROUP BY currency HAVING sum(amount_minor) > 0`, [me.orgId, input.currency ?? null])
       if (ready.length === 0) throw new RuleError('There is nothing ready to be paid yet')
       const account = input.accountId
