@@ -21,12 +21,12 @@ async function signedIn(browser: Parameters<typeof open>[0], email: string): Pro
 }
 /** Screens each role must be able to reach, and must not. */
 const ROLES: Record<string, { sees: string[]; not: string[] }> = {
-  owner: { sees: ['/partner/team', '/partner/earnings', '/partner/products', '/partner/leads'], not: [] },
-  admin: { sees: ['/partner/team', '/partner/earnings'], not: [] },
-  leader: { sees: ['/partner/team', '/partner/leads', '/partner/insights'], not: ['/partner/earnings'] },
-  member: { sees: ['/partner/products', '/partner/leads', '/partner/links'], not: ['/partner/earnings', '/partner/team', '/partner/insights'] },
-  finance: { sees: ['/partner/earnings', '/partner/insights'], not: ['/partner/products', '/partner/leads', '/partner/team'] },
-  viewer: { sees: ['/partner/leads', '/partner/insights'], not: ['/partner/products', '/partner/earnings', '/partner/team'] },
+  owner: { sees: ['/partner/team', '/partner/earnings', '/partner/shares', '/partner/products', '/partner/leads'], not: [] },
+  admin: { sees: ['/partner/team', '/partner/earnings', '/partner/shares'], not: [] },
+  leader: { sees: ['/partner/team', '/partner/leads', '/partner/insights', '/partner/shares'], not: ['/partner/earnings'] },
+  member: { sees: ['/partner/products', '/partner/leads', '/partner/links', '/partner/shares'], not: ['/partner/earnings', '/partner/team', '/partner/insights'] },
+  finance: { sees: ['/partner/earnings', '/partner/insights', '/partner/shares'], not: ['/partner/products', '/partner/leads', '/partner/team'] },
+  viewer: { sees: ['/partner/leads', '/partner/insights'], not: ['/partner/products', '/partner/earnings', '/partner/team', '/partner/shares'] },
 }
 
 test('each role of a new organization, a personal account, and a suspended account', async ({ browser }) => {

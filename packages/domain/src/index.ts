@@ -1,6 +1,7 @@
 export * from './money.ts'
 export * from './pricing.ts'
 export * from './commission.ts'
+export * from './member-share.ts'
 export * from './attribution.ts'
 export * from './split.ts'
 export * from './payables.ts'

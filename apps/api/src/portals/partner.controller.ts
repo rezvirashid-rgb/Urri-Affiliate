@@ -1,5 +1,7 @@
 import type { Tx } from '@app/db'
 import { Controller, Delete, Get, HttpCode, Inject, Param, Post, Put } from '@nestjs/common'
+import { memberShare, type MemberRule, parseMoney } from '@app/domain'
+import { SharesService } from '../account/shares.service.ts'
 import { AccountsService } from '../customers/accounts.service.ts'
 import { z } from 'zod'
 import { CatalogueService } from '../catalogue/catalogue.service.ts'
@@ -10,13 +12,14 @@ import { CrmService } from '../crm/crm.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
 import { type Actor, Db, must } from '../shared/core.ts'
-import { amount, Audience, Can, country, day, email, Id, Input, Me, optionalText, Query, text, uuid } from '../shared/http.ts'
+import { amount, Audience, bps, Can, country, day, email, Id, Input, Me, optionalText, Query, text, uuid } from '../shared/http.ts'
 
 export const Stage = z.object({ to: text(60), evidence: z.record(z.string(), z.string().max(2000)).default({}), exceptionReason: optionalText(500) })
 export const Activity = z.object({ kind: z.enum(['call', 'email', 'whatsapp', 'meeting', 'demo', 'visit', 'proposal', 'feedback', 'negotiation', 'objection', 'note']), summary: text(), nextStep: optionalText(500), occurredAt: z.iso.datetime({ offset: true }).optional() })
 export const Message = z.object({ body: text(5000) })
 /** `team` stays between the partner and the desk. */
 export const DealMessage = Message.extend({ to: z.enum(['customer', 'team']).default('team') })
+const NewRule = z.object({ userId: uuid.optional(), kind: z.enum(['percent', 'fixed']), shareBps: bps.optional(), amount: amount.optional(), currency: z.string().length(3).optional(), startsOn: day })
 const Apply = z.object({ agreementVersion: z.number().int(), pitch: optionalText() })
 export const Lead = z.object({
   productId: uuid, companyName: text(200), country, website: optionalText(200), regNo: optionalText(60), contactName: text(120),
@@ -37,7 +40,8 @@ const ReferralLink = z.object({ productId: uuid, campaign: text(80), headline: o
 @Audience('partner') @Controller('partner')
 export class PartnerController {
   constructor(@Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
-    @Inject(EnablementService) private enablement: EnablementService, @Inject(CrmService) private crm: CrmService, @Inject(ConversationsService) private talks: ConversationsService) {}
+    @Inject(EnablementService) private enablement: EnablementService, @Inject(CrmService) private crm: CrmService, @Inject(ConversationsService) private talks: ConversationsService,
+    @Inject(SharesService) private shares: SharesService) {}
   private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, work) }
 
   @Get('home') home(@Me() me: Actor) {
@@ -159,6 +163,36 @@ export class PartnerController {
     await must(this.read(me, (tx) => tx.row(`SELECT 1 FROM partner_api.conversations WHERE id = $1`, [id])), 'Conversation')
     return this.talks.post(me, id, b.body)
   }
+
+  // What the organization passes on to its people. The views show members only their own.
+  @Get('shares') memberShares(@Me() me: Actor, @Query(z.object({ sample: optionalText(20), currency: z.string().length(3).default('USD') })) q: { sample?: string; currency: string }) {
+    return this.read(me, async (tx) => {
+      const rules = await tx.rows(`SELECT * FROM partner_api.member_rules ORDER BY status = 'waiting' DESC, user_id NULLS FIRST, starts_on DESC, created_at DESC`)
+      const people = await tx.rows(`SELECT id, name, role, me FROM partner_api.team WHERE status = 'active' ORDER BY name`)
+      return {
+        rules, people, today: this.shares.today(),
+        shares: await tx.rows(`SELECT * FROM partner_api.member_shares ORDER BY created_at DESC, id LIMIT 500`),
+        totals: await tx.rows(`SELECT member, mine, currency, sum(amount_minor)::bigint AS amount_minor, coalesce(sum(amount_minor) FILTER (WHERE status IN ('payable', 'processing', 'paid', 'clawed_back')), 0)::bigint AS released_minor FROM partner_api.member_shares GROUP BY user_id, member, mine, currency ORDER BY member, currency`),
+        preview: this.preview(rules, people, q.sample, q.currency),
+      }
+    })
+  }
+  /** Each person's part of an example commission, now and with every waiting change approved. */
+  private preview(rules: Array<Record<string, any>>, people: Array<Record<string, any>>, sample: string | undefined, currency: string) {
+    if (!sample) return null
+    const total = parseMoney(sample, currency)
+    const part = (userId: string, role: string, statuses: string[]) => {
+      // The same order the database uses: a person's own rule first, then the newest.
+      const found = rules.filter((r) => statuses.includes(r.status) && (r.user_id === userId || (!r.user_id && ['member', 'leader'].includes(role))))
+        .sort((a, b) => Number(!!b.user_id) - Number(!!a.user_id) || Number(b.starts_on) - Number(a.starts_on) || Number(b.decided_at ?? b.created_at) - Number(a.decided_at ?? a.created_at))[0]
+      if (!found) return 0n
+      const rule: MemberRule = found.kind === 'percent' ? { kind: 'percent', shareBps: found.share_bps } : { kind: 'fixed', amountMinor: BigInt(found.amount_minor), currency: found.currency }
+      return memberShare(rule, total, currency)
+    }
+    return { currency, total_minor: total, rows: people.map((p) => ({ id: p.id, name: p.name, now_minor: part(p.id, p.role, ['approved']), new_minor: part(p.id, p.role, ['approved', 'waiting']) })).filter((r) => r.now_minor || r.new_minor) }
+  }
+  @Post('share-rules') @Can('team') @HttpCode(204) proposeRule(@Me() me: Actor, @Input(NewRule) b: z.infer<typeof NewRule>) { return this.shares.propose(me, b) }
+  @Post('share-rules/:id/decision') @Can('team') @HttpCode(204) decideRule(@Me() me: Actor, @Id() id: string, @Input(z.object({ approve: z.enum(['yes', 'no']), password: optionalText(200) })) b: { approve: 'yes' | 'no'; password?: string }) { return this.shares.decide(me, id, b.approve === 'yes', b.password) }
 
   @Get('earnings') @Can('money') earnings(@Me() me: Actor) {
     return this.read(me, async (tx) => ({ totals: await this.totals(tx), items: await tx.rows(`SELECT * FROM partner_api.earnings ORDER BY created_at DESC, id LIMIT 500`), payouts: await tx.rows(`SELECT * FROM partner_api.payouts ORDER BY created_at DESC`),

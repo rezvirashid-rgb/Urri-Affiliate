@@ -117,6 +117,12 @@ export class IdentityService {
     })
   }
 
+  /** Asks for the password again before a step that no second person can check. */
+  async confirmPassword(userId: string, password: string): Promise<void> {
+    const user = await must(this.db.system((tx) => tx.row(`SELECT password_hash FROM core.users WHERE id = $1`, [userId])), 'User')
+    if (!(await passwordMatches(password, user.password_hash))) throw new RuleError('Your password is incorrect')
+  }
+
   // Team ----------------------------------------------------------------------------
   /** Invites a colleague, or with `overrideBps` a new partner who will work under this one. */
   async invite(me: Actor<OrgKind>, input: { email: string; role: string; overrideBps?: number; validDays?: number }): Promise<{ link: string }> {
