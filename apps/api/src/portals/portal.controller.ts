@@ -104,6 +104,24 @@ export class PortalController {
   @Post('deals/:id/bookings') async book(@Key() key: PortalKey, @Id() id: string, @Input(Booking) b: z.infer<typeof Booking>) { await this.own(key, 'deals', id, 'Order'); await limit(`booking:${id}`, 20, 60); return this.booking.forDeal('customer', id, b) }
   @Post('demos/:id/rating') @HttpCode(204) async rateDemo(@Key() key: PortalKey, @Id() id: string, @Input(Rating) b: z.infer<typeof Rating>) { await this.own(key, 'demos', id, 'Demo'); await this.demos.rate(id, b.stars, b.comment) }
   @Post('orders/:id/rating') @HttpCode(204) async rateOrder(@Key() key: PortalKey, @Id() id: string, @Input(Rating) b: z.infer<typeof Rating>) { await this.own(key, 'account_orders', id, 'Order'); await this.portal.rateOrder(id, b.stars, b.comment) }
+  /** Where each cancellation and refund stands, with the date of each step. */
+  @Get('progress') async progress(@Key() key: PortalKey) {
+    const v = await this.portal.visitor(key)
+    const mine = await this.view(v, async (tx) => ({ orders: (await tx.rows(`SELECT id FROM customer_api.account_orders`)).map((r) => r.id), invoices: (await tx.rows(`SELECT id FROM customer_api.account_invoices`)).map((r) => r.id) }))
+    return this.db.system(async (tx) => {
+      const cancellations = await tx.rows(`SELECT t.id, o.ref, t.created_at AS asked, t.first_reply_at AS answered, (SELECT min(e.at) FROM core.domain_events e WHERE e.type = 'order.cancelled' AND e.subject_id = o.id) AS cancelled, t.resolved_at AS closed, t.resolution
+        FROM core.tickets t JOIN core.orders o ON o.id = t.order_id WHERE t.kind = 'cancel' AND o.id = ANY ($1) ORDER BY t.created_at DESC`, [mine.orders])
+      const refunds = await tx.rows(`SELECT r.id, i.ref, r.amount_minor AS amount, i.currency, r.created_at AS approved, g.state, g.at FROM core.refunds r JOIN core.payments p ON p.id = r.payment_id JOIN core.invoices i ON i.id = p.invoice_id LEFT JOIN core.gateway_refunds g ON g.refund_id = r.id
+        WHERE i.id = ANY ($1) ORDER BY r.created_at DESC`, [mine.invoices])
+      return {
+        items: [
+          ...cancellations.map((c) => ({ title: `Cancellation of ${c.ref}`, note: c.closed ? c.resolution : null, steps: [['You asked', c.asked], ['We answered', c.answered], ['Order cancelled', c.cancelled], ['Request closed', c.closed]].map(([label, at]) => ({ label, at: at ?? null })) })),
+          ...refunds.map((r) => ({ title: `Refund of ${formatMoney(r.amount, r.currency)} on ${r.ref}`, note: r.state === 'failed' ? 'The payment company did not take it. We are sending it another way.' : null,
+            steps: [{ label: 'Refund approved', at: r.approved }, ...(r.state ? [{ label: 'Sent to your card or wallet company', at: r.state === 'sent' ? r.at : null }] : [])] })),
+        ],
+      }
+    })
+  }
   @Post('orders/:id/more/price') @HttpCode(200) async morePrice(@Key() key: PortalKey, @Id() id: string, @Input(More) b: z.infer<typeof More>) {
     await this.own(key, 'account_orders', id, 'Order')
     const c = await this.orders.moreUsers(id, b.quantity)

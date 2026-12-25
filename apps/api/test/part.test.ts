@@ -40,3 +40,26 @@ describe('adding users part-way through a period', () => {
     expect(await h.db.system(bookFaults)).toEqual([])
   })
 })
+
+describe('cancellations and refunds', () => {
+  const h = new Harness()
+  const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params)) as Promise<any[]>
+  beforeAll(() => h.start('partner_platform_test_progress'))
+  afterAll(() => h.stop())
+
+  it('shows the customer each step with its date', async () => {
+    const product = await h.product()
+    const partner = await h.partnerFor(product.id)
+    const sale = await h.win(await h.deal(partner, product.id))
+    await h.pay(sale.customerToken)
+    const [o] = await sql(`SELECT customer_id FROM core.orders WHERE id = $1`, [sale.orderId])
+    const token = (await h.db.system((tx) => portalLink(tx, o.customer_id, partner.id, h.now))).split('/c/')[1]
+    expect((await h.call('POST', `/portal/${token}/tickets`, { kind: 'cancel', subject: 'Stop', body: 'We are closing.', orderId: sale.orderId })).status).toBeLessThan(300)
+    await h.admin.ok('POST', `/desk/orders/${sale.orderId}/cancel`, { reason: 'Asked to stop' })
+    const { items } = (await h.call('GET', `/portal/${token}/progress`)).body as Json
+    const steps = Object.fromEntries(items[0].steps.map((s: Json) => [s.label, s.at]))
+    expect(steps['You asked']).toBeTruthy()
+    expect(steps['Order cancelled']).toBeTruthy()
+    expect(steps['We answered']).toBeNull()
+  })
+})

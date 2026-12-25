@@ -29,7 +29,7 @@ export function Write({ api, here, deals }: { api: string; here: string; deals: 
 /** Everything a customer bought or is buying. The same for a private link and for an account (`me`). */
 export async function Portal({ token, top }: { token: string; top?: ReactNode }) {
   const mine = token === 'me', here = placeOf(token), api = `/portal/${token}`
-  const [p, kinds] = await Promise.all([load(api), freeTimes()])
+  const [p, kinds, progress] = await Promise.all([load(api), freeTimes(), load(`${api}/progress`)])
   const customer = p.deals[0]?.customer_name, advisor = p.deals[0]
   const quotes = p.quotes.filter((q: Row) => q.status === 'sent' || q.status === 'viewed'), unpaid = p.invoices.filter((i: Row) => i.status === 'open')
   const steps = p.steps.filter((s: Row) => s.yours && !s.done_at), demos = p.demos.filter((d: Row) => d.status === 'completed' && !d.rating)
@@ -40,6 +40,8 @@ export async function Portal({ token, top }: { token: string; top?: ReactNode })
     {p.managers.length > 0 && p.managers[0].name !== advisor?.partner_contact && <p>{p.managers.map((m: Row) => m.name).join(' and ')} at {PLATFORM} looks after your account.</p>}
     <section><h2>Waiting for you</h2>{todo.length === 0 ? <Empty>Nothing is waiting for you.</Empty> : <ul className="todo">{todo.map(([href, text]) => <li key={href + text}>{href.startsWith('#') ? <a href={href}>{text}</a> : <Link href={href}>{text}</Link>}</li>)}</ul>}</section>
     <div className="split"><div>
+      {progress.items.length > 0 && <section id="progress"><h2>Cancellations and refunds</h2><ul className="review">{progress.items.map((x: Row, i: number) => <li key={i}><h3>{x.title}</h3>
+        <ol className="notes">{x.steps.map((s: Row) => <li key={s.label}><span>{s.label}</span> <small>{s.at ? day(s.at) : 'Not yet'}</small></li>)}</ol>{x.note && <p>{x.note}</p>}</li>)}</ul></section>}
       <section id="orders"><h2>Orders</h2>{p.orders.length === 0 ? <Empty>Your order starts when you accept a quote.</Empty> : <ul className="review">{p.orders.map((o: Row) => <li key={o.id}>
         <div className="title"><h3>{o.product_name}</h3><Status v={o.delivered_at ? 'delivered' : o.status} label={o.status === 'active' ? (o.delivered_at ? `Delivered ${day(o.delivered_at)}` : 'In progress') : undefined} /><small>{o.ref}, sold by {o.seller_name}</small></div>
         <p>Quantity {o.quantity}, {o.billing === 'one_time' ? 'one payment' : `billed every ${o.billing === 'monthly' ? 'month' : 'year'}`}{o.renews_at ? `, next period starts ${day(o.renews_at)}` : ''}</p>
