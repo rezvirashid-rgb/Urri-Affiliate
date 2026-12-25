@@ -32,3 +32,14 @@ describe('timed jobs', () => {
     expect(await desk(`SELECT 1 FROM core.tasks WHERE kind = 'system' AND status = 'open'`)).toEqual([])
   })
 })
+
+describe('long lists', () => {
+  it('reach records beyond the first page', async () => {
+    const me = (await desk(`SELECT id FROM core.users LIMIT 1`))[0]!.id
+    await desk(`INSERT INTO core.domain_events (actor_kind, actor_user_id, type, subject_type, subject_id, summary) SELECT 'platform', $1, 'test.row', 'organization', $1, 'row ' || n FROM generate_series(1, 250) n`, [me])
+    const first = await h.admin.ok('GET', '/desk/audit?type=test.row'), second = await h.admin.ok('GET', '/desk/audit?type=test.row&page=2')
+    expect([first.length, second.length]).toEqual([200, 50])
+    expect(new Set([...first, ...second].map((e) => e.id)).size).toBe(250)
+    for (const p of ['leads', 'deals', 'demos', 'quotes', 'enquiries', 'money', 'tickets']) await h.admin.ok('GET', `/desk/${p}?page=2`)
+  })
+})

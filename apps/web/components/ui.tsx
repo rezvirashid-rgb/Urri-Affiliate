@@ -109,6 +109,13 @@ export const many = (n: number, one: string, more = '') => `${n} ${one}${n === 1
 export function Empty({ children }: { children: ReactNode }) { return <p className="empty">{children}</p> }
 
 /** Rows that hold a form need `keys`: without them, an open form could move to another record when the list changes. */
+/** Moves between the pages a long list arrives in. Shows nothing while everything fits on one. */
+export function Older({ path, page, count, size = 200, name = 'page', keep = {} }: { path: string; page: number; count: number; size?: number; name?: string; keep?: Record<string, string> }) {
+  if (page === 1 && count < size) return null
+  const to = (n: number) => `${path}?${new URLSearchParams({ ...keep, [name]: String(n) })}`
+  return <nav className="paging" aria-label="Older and newer records">{page > 1 && <Link className="button quiet" href={to(page - 1)}>Newer</Link>}<span>Page {page}</span>{count >= size && <Link className="button quiet" href={to(page + 1)}>Older</Link>}</nav>
+}
+
 export function Table({ cols, rows, empty, keys }: { cols: Array<string | { label: string; num: true }>; rows: ReactNode[][]; empty: string; keys?: string[] }) {
   if (rows.length === 0) return <Empty>{empty}</Empty>
   const num = cols.map((c) => typeof c !== 'string')

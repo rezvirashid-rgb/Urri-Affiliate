@@ -17,7 +17,7 @@ import { IdentityService } from '../identity/identity.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
 import { type Actor, Db, must, setting } from '../shared/core.ts'
-import { day, amount, Audience, bps, currency, Id, Input, Me, optionalText, Roles, text, uuid } from '../shared/http.ts'
+import { day, amount, Audience, bps, currency, Id, Input, Me, optionalText, Roles, text, uuid, offset, Paging, Query } from '../shared/http.ts'
 import { Activity, Lead, Stage } from './partner.controller.ts'
 
 const Reason = z.object({ reason: text() })
@@ -46,6 +46,8 @@ const QuoteDecision = z.discriminatedUnion('status', [z.object({ status: z.liter
 /** The platform team's workspace. Everything here sees both sides. */
 const Campaign = z.object({ productId: uuid, title: text(120), terms: text(4000), eligibility: optionalText(1000), specialRules: optionalText(2000), startsOn: z.iso.date('Choose a start date'), endsOn: z.iso.date('Choose an end date'),
   needsApproval: z.boolean().default(false), maxPartners: z.coerce.number().int().min(1).max(100_000).optional(), rateBps: bps.min(1).optional(), targetKind: z.enum(['leads', 'wins']).optional(), targetCount: z.coerce.number().int().min(1).max(100_000).optional(), overrideReason: optionalText(500) })
+type PageOf = z.infer<typeof Paging>
+
 @Audience('platform') @Controller('desk')
 export class DeskController {
   constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
@@ -139,11 +141,11 @@ export class DeskController {
   @Put('products/:id/supplier') @HttpCode(204) supplier(@Me() me: Actor, @Id() id: string, @Input(z.object({ offerId: z.uuid(), moveExisting: z.boolean(), reason: text(), overrideReason: optionalText(500) })) b: { offerId: string; moveExisting: boolean; reason: string; overrideReason?: string }) { return this.catalogue.replaceSupplier(me, id, b.offerId, b) }
 
   // Leads
-  @Get('leads') leads() {
+  @Get('leads') leads(@Query(Paging) q: PageOf) {
     return this.read((tx) => tx.rows(`SELECT l.*, p.name AS product_name, p.currency, p.brand_mode, po.name AS partner_name, so.name AS supplier_name, op.id AS deal_id,
       (SELECT coalesce(json_agg(json_build_object('id', x.id, 'ref', x.ref, 'partner', xo.name, 'company', x.company_name, 'status', x.status, 'submitted_at', x.submitted_at)), '[]') FROM core.leads x JOIN core.organizations xo ON xo.id = x.partner_org_id WHERE x.id = ANY (l.conflict_lead_ids)) AS conflicts
       FROM core.leads l JOIN core.products p ON p.id = l.product_id JOIN core.organizations po ON po.id = l.partner_org_id JOIN core.current_sources s ON s.product_id = p.id JOIN core.organizations so ON so.id = s.supplier_org_id LEFT JOIN core.opportunities op ON op.lead_id = l.id
-      ORDER BY l.status IN ('submitted', 'info_requested') DESC, l.submitted_at DESC LIMIT 200`))
+      ORDER BY l.status IN ('submitted', 'info_requested') DESC, l.submitted_at DESC, l.id LIMIT 200 OFFSET $1`, [offset(q.page, 200)]))
   }
   @Post('leads') direct(@Me() me: Actor, @Input(Direct) b: z.infer<typeof Direct>) { return this.leadsService.sellDirect(me, b) }
   @Post('enquiries/:id/direct') directEnquiry(@Me() me: Actor, @Id() id: string) { return this.crm.sellDirect(me, id) }
@@ -156,9 +158,9 @@ export class DeskController {
   @Get('customers/:id') customer(@Me() me: Actor, @Id() id: string) { return this.accounts.one(id, me) }
   @Put('customers/:id/plan') @HttpCode(204) plan(@Me() me: Actor, @Id() id: string, @Input(Plan) b: z.infer<typeof Plan>) { return this.accounts.plan(me, id, b) }
 
-  @Get('deals') deals() {
+  @Get('deals') deals(@Query(Paging) q: PageOf) {
     return this.read((tx) => tx.rows(`SELECT o.id, o.ref, o.stage_key, o.stage_type, o.workflow, o.created_at, p.name AS product_name, p.brand_mode, l.company_name AS customer_name, l.protected_until, po.name AS partner_name, so.name AS supplier_name
-      FROM core.opportunities o JOIN core.products p ON p.id = o.product_id JOIN core.leads l ON l.id = o.lead_id JOIN core.organizations po ON po.id = o.partner_org_id JOIN core.organizations so ON so.id = o.supplier_org_id ORDER BY o.stage_type IN ('won', 'lost'), o.created_at DESC LIMIT 200`))
+      FROM core.opportunities o JOIN core.products p ON p.id = o.product_id JOIN core.leads l ON l.id = o.lead_id JOIN core.organizations po ON po.id = o.partner_org_id JOIN core.organizations so ON so.id = o.supplier_org_id ORDER BY o.stage_type IN ('won', 'lost'), o.created_at DESC, o.id LIMIT 200 OFFSET $1`, [offset(q.page, 200)]))
   }
   @Get('deals/:id') deal(@Id() id: string) {
     return this.read(async (tx) => ({
@@ -192,17 +194,17 @@ export class DeskController {
   @Post('deals/:id/milestones') @HttpCode(204) milestone(@Me() me: Actor, @Id() id: string, @Input(z.object({ key: text(60) })) b: { key: string }) { return this.payouts.confirmMilestone(me, id, b.key) }
 
   // Demos, quotes and enquiries across all deals
-  @Get('demos') demos() {
-    return this.read((tx) => tx.rows(`SELECT m.id, m.ref, m.kind, m.opportunity_id, m.enquiry_id, t.id AS conversation_id, m.status, m.mode, m.place, m.meeting_link, m.starts_at, m.minutes, m.preferred_times, m.focus, m.attendees, m.rating, m.created_at, m.presenter_id, m.contact_name, u.name AS presenter, m.outcome, m.attended, m.questions, m.next_step, m.recording_link, m.feedback, d.ref AS deal_ref, p.name AS product_name, coalesce(l.company_name, m.company_name) AS customer_name, CASE WHEN po.id <> core.house() THEN po.name END AS partner_name, so.name AS supplier_name FROM core.demos m LEFT JOIN core.opportunities d ON d.id = m.opportunity_id LEFT JOIN core.products p ON p.id = coalesce(m.product_id, d.product_id) LEFT JOIN core.leads l ON l.id = d.lead_id LEFT JOIN core.organizations po ON po.id = coalesce(d.partner_org_id, m.partner_org_id) LEFT JOIN core.organizations so ON so.id = d.supplier_org_id LEFT JOIN core.users u ON u.id = m.presenter_id LEFT JOIN core.conversations t ON t.enquiry_id = m.enquiry_id ORDER BY CASE WHEN m.status IN ('requested', 'scheduled', 'confirmed') THEN 0 ELSE 1 END, coalesce(m.starts_at, m.created_at) LIMIT 300`))
+  @Get('demos') demos(@Query(Paging) q: PageOf) {
+    return this.read((tx) => tx.rows(`SELECT m.id, m.ref, m.kind, m.opportunity_id, m.enquiry_id, t.id AS conversation_id, m.status, m.mode, m.place, m.meeting_link, m.starts_at, m.minutes, m.preferred_times, m.focus, m.attendees, m.rating, m.created_at, m.presenter_id, m.contact_name, u.name AS presenter, m.outcome, m.attended, m.questions, m.next_step, m.recording_link, m.feedback, d.ref AS deal_ref, p.name AS product_name, coalesce(l.company_name, m.company_name) AS customer_name, CASE WHEN po.id <> core.house() THEN po.name END AS partner_name, so.name AS supplier_name FROM core.demos m LEFT JOIN core.opportunities d ON d.id = m.opportunity_id LEFT JOIN core.products p ON p.id = coalesce(m.product_id, d.product_id) LEFT JOIN core.leads l ON l.id = d.lead_id LEFT JOIN core.organizations po ON po.id = coalesce(d.partner_org_id, m.partner_org_id) LEFT JOIN core.organizations so ON so.id = d.supplier_org_id LEFT JOIN core.users u ON u.id = m.presenter_id LEFT JOIN core.conversations t ON t.enquiry_id = m.enquiry_id ORDER BY CASE WHEN m.status IN ('requested', 'scheduled', 'confirmed') THEN 0 ELSE 1 END, coalesce(m.starts_at, m.created_at) LIMIT 300 OFFSET $1`, [offset(q.page, 300)]))
   }
-  @Get('quotes') quoteList() {
+  @Get('quotes') quoteList(@Query(Paging) q: PageOf) {
     return this.read((tx) => tx.rows(`SELECT q.id, q.ref, q.version, q.opportunity_id, q.status, q.currency, q.base_minor, q.discount_bps, q.tax_bps, q.approval_reasons, q.lines, q.scope, q.terms, q.valid_until, q.created_at, q.accepted_name, q.accepted_at, q.decline_reason, l.company_name AS customer_name, l.country, p.name AS product_name, o.name AS org_name, u.name AS author, (SELECT rate_bps FROM core.tax_rates t WHERE t.country = l.country) AS usual_tax_bps
-      FROM core.quotes q JOIN core.opportunities d ON d.id = q.opportunity_id JOIN core.leads l ON l.id = d.lead_id JOIN core.products p ON p.id = d.product_id JOIN core.organizations o ON o.id = q.org_id JOIN core.users u ON u.id = q.created_by ORDER BY q.status = 'waiting_approval' DESC, q.created_at DESC LIMIT 200`))
+      FROM core.quotes q JOIN core.opportunities d ON d.id = q.opportunity_id JOIN core.leads l ON l.id = d.lead_id JOIN core.products p ON p.id = d.product_id JOIN core.organizations o ON o.id = q.org_id JOIN core.users u ON u.id = q.created_by ORDER BY q.status = 'waiting_approval' DESC, q.created_at DESC LIMIT 200 OFFSET $1`, [offset(q.page, 200)]))
   }
   @Post('quotes/:id/decision') @HttpCode(204) decideQuote(@Me() me: Actor, @Id() id: string, @Input(QuoteDecision) b: z.infer<typeof QuoteDecision>) { return this.quotes.decide(me, id, b) }
-  @Get('enquiries') enquiries() {
+  @Get('enquiries') enquiries(@Query(Paging) q: PageOf) {
     return this.read(async (tx) => ({
-      enquiries: await tx.rows(`SELECT e.*, p.name AS product_name, o.name AS partner_name, c.name AS referred_by, l.campaign, t.id AS conversation_id FROM core.enquiries e LEFT JOIN core.conversations t ON t.enquiry_id = e.id JOIN core.products p ON p.id = e.product_id LEFT JOIN core.organizations o ON o.id = e.partner_org_id LEFT JOIN core.customers c ON c.id = e.referred_by_customer_id LEFT JOIN core.referral_links l ON l.id = e.link_id ORDER BY e.partner_org_id IS NULL DESC, e.created_at DESC LIMIT 200`),
+      enquiries: await tx.rows(`SELECT e.*, p.name AS product_name, o.name AS partner_name, c.name AS referred_by, l.campaign, t.id AS conversation_id FROM core.enquiries e LEFT JOIN core.conversations t ON t.enquiry_id = e.id JOIN core.products p ON p.id = e.product_id LEFT JOIN core.organizations o ON o.id = e.partner_org_id LEFT JOIN core.customers c ON c.id = e.referred_by_customer_id LEFT JOIN core.referral_links l ON l.id = e.link_id ORDER BY e.partner_org_id IS NULL DESC, e.created_at DESC LIMIT 200 OFFSET $1`, [offset(q.page, 200)]),
       partners: await tx.rows(`SELECT ps.product_id, o.id, o.name, o.country, o.coverage, st.won FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id JOIN core.partner_stats st ON st.partner_org_id = o.id WHERE ps.status = 'approved' AND o.status = 'active' ORDER BY st.won DESC, o.name`),
     }))
   }
@@ -226,12 +228,12 @@ export class DeskController {
   }
   private invoice(id: string) { return must(this.read((tx) => tx.row(`SELECT currency FROM core.invoices WHERE id = $1`, [id])), 'Invoice') }
 
-  @Get('money') money() {
+  @Get('money') money(@Query(z.object({ payouts: Paging.shape.page, invoices: Paging.shape.page })) q: { payouts?: number; invoices?: number }) {
     return this.read(async (tx) => ({
       balances: await this.balances(tx),
       ready: await tx.rows(`SELECT o.id AS org_id, o.name, o.kind, e.code AS entity, y.currency, sum(y.amount_minor)::bigint AS amount, count(*)::int AS items FROM core.payables y JOIN core.organizations o ON o.id = y.org_id JOIN core.legal_entities e ON e.id = y.entity_id WHERE y.status = 'payable' GROUP BY o.id, o.name, o.kind, e.code, y.currency ORDER BY o.name`),
-      payouts: await tx.rows(`SELECT p.*, o.name AS org_name, o.kind, e.code AS entity FROM core.payouts p JOIN core.organizations o ON o.id = p.org_id JOIN core.legal_entities e ON e.id = p.entity_id ORDER BY p.status = 'processing' DESC, p.created_at DESC LIMIT 100`),
-      invoices: await tx.rows(`SELECT i.*, o.opportunity_id, c.name AS customer_name, p.name AS product_name FROM core.invoices i JOIN core.orders o ON o.id = i.order_id JOIN core.customers c ON c.id = o.customer_id JOIN core.products p ON p.id = o.product_id ORDER BY i.status = 'open' DESC, i.created_at DESC LIMIT 100`),
+      payouts: await tx.rows(`SELECT p.*, o.name AS org_name, o.kind, e.code AS entity FROM core.payouts p JOIN core.organizations o ON o.id = p.org_id JOIN core.legal_entities e ON e.id = p.entity_id ORDER BY p.status = 'processing' DESC, p.created_at DESC LIMIT 100 OFFSET $1`, [offset(q.payouts, 100)]),
+      invoices: await tx.rows(`SELECT i.*, o.opportunity_id, c.name AS customer_name, p.name AS product_name FROM core.invoices i JOIN core.orders o ON o.id = i.order_id JOIN core.customers c ON c.id = o.customer_id JOIN core.products p ON p.id = o.product_id ORDER BY i.status = 'open' DESC, i.created_at DESC LIMIT 100 OFFSET $1`, [offset(q.invoices, 100)]),
     }))
   }
   @Post('payables/:id/hold') @Roles('finance') @HttpCode(204) hold(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['on_hold', 'disputed', 'resume']), reason: text() })) b: { status: 'on_hold' | 'disputed' | 'resume'; reason: string }) { return this.payouts.setHold(me, id, b.status, b.reason) }

@@ -1,10 +1,11 @@
 import Link from 'next/link'
 import { Field, Form, Open } from '@/components/form.tsx'
-import { CountrySelect, countryName, day, Empty, Head, Money, Status } from '@/components/ui.tsx'
+import { CountrySelect, countryName, day, Empty, Head, Money, Status, Older } from '@/components/ui.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
-export default async function Leads() {
-  const [leads, { products }] = await Promise.all([load<Row[]>('/desk/leads'), load('/desk/products')])
+export default async function Leads({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const page = Math.max(1, Number((await searchParams).page) || 1)
+  const [leads, { products }] = await Promise.all([load<Row[]>(`/desk/leads?page=${page}`), load('/desk/products')])
   const live = products.filter((p: Row) => p.status === 'published')
   return <><Head title="Leads">Businesses your partners want to sell to. Customers you sell to yourself go straight to Deals.</Head>
     {live.length > 0 && <Open label="Add your own customer"><Form to={{ path: '/desk/leads', next: '/desk/:place' }} submit="Open a direct deal">
@@ -26,5 +27,5 @@ export default async function Leads() {
         <Field label="Decision"><select name="decision"><option value="accepted">Accept</option><option value="info_requested">Ask for more information</option><option value="rejected">Reject</option></select></Field>
         <Field label="Message to the partner"><input name="partnerMessage" /></Field><Field label="Internal note"><input name="internalNote" /></Field></Form>}
     </li>
-  })}</ul>}</>
+  })}</ul>}<Older path="/desk/leads" page={page} count={leads.length} /></>
 }

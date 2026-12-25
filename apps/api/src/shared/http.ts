@@ -94,6 +94,10 @@ export class ErrorFilter implements ExceptionFilter {
 /** Validated query string. */
 export const Query = (schema: ZodType) => NestQuery(new ZodPipe(schema))
 
+/** A long list is read a page at a time, so that nothing is out of reach. */
+export const Paging = z.object({ page: z.coerce.number().int().min(1).max(100_000).catch(1) })
+export const offset = (page: number | undefined, size: number) => ((page ?? 1) - 1) * size
+
 // Reusable fields
 export const uuid = z.uuid()
 export const text = (max = 2000) => z.string().trim().min(1, 'Required').max(max)

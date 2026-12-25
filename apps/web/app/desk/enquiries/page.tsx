@@ -1,10 +1,11 @@
 import Link from 'next/link'
 import { Field, Form, Open } from '@/components/form.tsx'
-import { countryName, day, Empty, Head } from '@/components/ui.tsx'
+import { countryName, day, Empty, Head, Older } from '@/components/ui.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
-export default async function Enquiries() {
-  const { enquiries, partners } = await load('/desk/enquiries')
+export default async function Enquiries({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const page = Math.max(1, Number((await searchParams).page) || 1)
+  const { enquiries, partners } = await load(`/desk/enquiries?page=${page}`)
   return <><Head title="Enquiries">People who asked about a product on the public pages, in their account, through a partner link or through a customer.</Head>
     {enquiries.length === 0 ? <Empty>No enquiries yet.</Empty> : <ul className="review">{enquiries.map((e: Row) => {
       const fit = partners.filter((p: Row) => p.product_id === e.product_id)
@@ -13,5 +14,5 @@ export default async function Enquiries() {
         <p><small>{e.campaign ? `Came through ${e.partner_name}'s link "${e.campaign}"` : e.referred_by ? `Recommended by ${e.referred_by}` : 'Came from the public page'}</small></p>
         {e.conversation_id && <p><Link href={`/desk/messages/${e.conversation_id}`}>Open the conversation</Link></p>}
         {e.partner_name ? <p>With {e.partner_name}</p> : <><Form to={{ path: `/desk/enquiries/${e.id}/direct`, next: '/desk/:place' }} submit="Handle it ourselves" quiet />{fit.length === 0 ? <p><small>No partner sells this product yet.</small></p> : <Open label="Give to a partner"><Form to={{ path: `/desk/enquiries/${e.id}/partner`, done: 'The partner has it now' }} submit="Give to partner"><Field label="Partner"><select name="partnerOrgId">{fit.map((p: Row) => <option key={p.id} value={p.id}>{p.name}, {countryName(p.country)}{p.coverage.includes(e.country) || p.country === e.country ? ', covers this country' : ''}, {p.won} won</option>)}</select></Field></Form></Open>}</>}</li>
-    })}</ul>}</>
+    })}</ul>}<Older path="/desk/enquiries" page={page} count={enquiries.length} /></>
 }

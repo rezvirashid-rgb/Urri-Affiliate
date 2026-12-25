@@ -11,7 +11,7 @@ import { ListingService } from '../catalogue/listing.service.ts'
 import { FilesService } from '../files/files.service.ts'
 import { IdentityService } from '../identity/identity.service.ts'
 import { type Actor, Db, must } from '../shared/core.ts'
-import { amount, Audience, bps, country, currency, email, Id, Input, Me, optionalText, Query, Roles, text, uuid } from '../shared/http.ts'
+import { amount, Audience, bps, country, currency, email, Id, Input, Me, offset, Paging, optionalText, Query, Roles, text, uuid } from '../shared/http.ts'
 import { SweepService } from '../sweep.service.ts'
 import { TicketsService } from '../support/tickets.service.ts'
 
@@ -46,10 +46,10 @@ export class AdminController {
   @Post('payout-accounts/:id/reveal') @Roles('finance') @HttpCode(200) reveal(@Me() me: Actor, @Id() id: string) { return this.accounts.revealPayoutAccount(me, id) }
 
   // Support, disputes and appeals
-  @Get('tickets') ticketList(@Query(z.object({ status: z.enum(['open', 'resolved']).catch('open') })) q: { status: string }) {
+  @Get('tickets') ticketList(@Query(z.object({ status: z.enum(['open', 'resolved']).catch('open'), page: Paging.shape.page })) q: { status: string; page?: number }) {
     return this.read(async (tx) => ({
       tickets: await tx.rows(`SELECT t.id, t.ref, t.kind, t.subject, t.priority, t.status, t.opened_by, t.due_at, t.created_at, t.resolved_at, coalesce(o.name, c.name) AS opener, a.name AS assignee, d.ref AS deal_ref FROM core.tickets t LEFT JOIN core.organizations o ON o.id = t.org_id LEFT JOIN core.customers c ON c.id = t.customer_id LEFT JOIN core.users a ON a.id = t.assignee_id LEFT JOIN core.opportunities d ON d.id = t.opportunity_id
-        WHERE (t.status = 'resolved') = ($1 = 'resolved') ORDER BY t.priority = 'high' DESC, t.due_at LIMIT 200`, [q.status]),
+        WHERE (t.status = 'resolved') = ($1 = 'resolved') ORDER BY t.priority = 'high' DESC, t.due_at, t.id LIMIT 200 OFFSET $2`, [q.status, offset(q.page, 200)]),
       held: await tx.rows(`SELECT m.id, m.ticket_id, m.sender_kind, m.body, m.created_at, t.ref, o.name AS sender_org FROM core.ticket_messages m JOIN core.tickets t ON t.id = m.ticket_id LEFT JOIN core.organizations o ON o.id = m.org_id WHERE m.status = 'held' ORDER BY m.created_at`),
       files: await tx.rows(`SELECT f.id, f.label, f.purpose, f.mime, f.size, f.visible_to, f.created_at, o.name AS org_name, d.id AS deal_id, d.ref AS deal_ref, p.brand_mode FROM core.files f JOIN core.opportunities d ON d.id = f.opportunity_id JOIN core.products p ON p.id = d.product_id LEFT JOIN core.organizations o ON o.id = f.org_id WHERE f.status = 'held' ORDER BY f.created_at`),
     }))
@@ -104,8 +104,8 @@ export class AdminController {
   @Put('staff/:id') @Roles() @HttpCode(204) role(@Me() me: Actor, @Id() id: string, @Input(z.object({ role: text(40) })) b: { role: string }) { return this.identity.setRole(me, id, b.role) }
   @Delete('staff/:id') @Roles() @HttpCode(204) remove(@Me() me: Actor, @Id() id: string) { return this.identity.setRole(me, id, null) }
 
-  @Get('audit') audit(@Query(z.object({ type: z.string().trim().max(60).optional() })) q: { type?: string }) {
-    return this.read((tx) => tx.rows(`SELECT e.id, e.at, e.type, e.summary, e.details, e.subject_type, e.opportunity_id, coalesce(u.name, initcap(e.actor_kind)) AS actor, o.name AS actor_org FROM core.domain_events e LEFT JOIN core.users u ON u.id = e.actor_user_id LEFT JOIN core.organizations o ON o.id = e.actor_org_id WHERE $1::text IS NULL OR starts_with(e.type, $1) ORDER BY e.id DESC LIMIT 200`, [q.type || null]))
+  @Get('audit') audit(@Query(z.object({ type: z.string().trim().max(60).optional(), page: Paging.shape.page })) q: { type?: string; page?: number }) {
+    return this.read((tx) => tx.rows(`SELECT e.id, e.at, e.type, e.summary, e.details, e.subject_type, e.opportunity_id, coalesce(u.name, initcap(e.actor_kind)) AS actor, o.name AS actor_org FROM core.domain_events e LEFT JOIN core.users u ON u.id = e.actor_user_id LEFT JOIN core.organizations o ON o.id = e.actor_org_id WHERE $1::text IS NULL OR starts_with(e.type, $1) ORDER BY e.id DESC LIMIT 200 OFFSET $2`, [q.type || null, offset(q.page, 200)]))
   }
   @Get('settings') settings() { return this.read((tx) => tx.rows(`SELECT * FROM core.settings ORDER BY position`)) }
   @Put('settings') @Roles() @HttpCode(204) setSetting(@Me() me: Actor, @Input(z.object({ key: text(60), value: z.number().int().min(0).max(100_000) })) b: { key: string; value: number }) { return this.catalogue.changeSetting(me, b.key, b.value) }
