@@ -21,11 +21,11 @@ async function signedIn(browser: Parameters<typeof open>[0], email: string): Pro
 }
 /** Screens each role must be able to reach, and must not. */
 const ROLES: Record<string, { sees: string[]; not: string[] }> = {
-  owner: { sees: ['/partner/team', '/partner/team/roles', '/partner/team/history', '/partner/earnings', '/partner/shares', '/partner/products', '/partner/leads'], not: [] },
+  owner: { sees: ['/partner/insights', '/partner/insights/reconciliation', '/partner/team', '/partner/team/roles', '/partner/team/history', '/partner/earnings', '/partner/shares', '/partner/products', '/partner/leads'], not: [] },
   admin: { sees: ['/partner/team', '/partner/team/roles', '/partner/team/history', '/partner/earnings', '/partner/shares'], not: [] },
   leader: { sees: ['/partner/team', '/partner/leads', '/partner/insights', '/partner/shares'], not: ['/partner/earnings'] },
   member: { sees: ['/partner/products', '/partner/leads', '/partner/links', '/partner/shares'], not: ['/partner/earnings', '/partner/team', '/partner/insights'] },
-  finance: { sees: ['/partner/earnings', '/partner/insights', '/partner/shares'], not: ['/partner/products', '/partner/leads', '/partner/team'] },
+  finance: { sees: ['/partner/earnings', '/partner/insights', '/partner/insights/reconciliation', '/partner/shares'], not: ['/partner/products', '/partner/leads', '/partner/team'] },
   viewer: { sees: ['/partner/leads', '/partner/insights'], not: ['/partner/products', '/partner/earnings', '/partner/team', '/partner/shares'] },
 }
 

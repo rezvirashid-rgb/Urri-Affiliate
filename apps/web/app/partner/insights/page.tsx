@@ -1,13 +1,34 @@
 import Link from 'next/link'
 import { Funnel, Lengths, Months, Tiles } from '@/components/charts.tsx'
 import { Exports } from '@/components/office.tsx'
+import { Print } from '@/components/print.tsx'
+import { RangeForm, rangeQuery } from '@/components/range.tsx'
 import { amountOf, countryName, day, Empty, Head, Money, Stars, Table } from '@/components/ui.tsx'
-import { load, type Row } from '@/lib/api.ts'
+import { load, me, type Row } from '@/lib/api.ts'
 
-export default async function Results() {
-  const [r, campaigns] = await Promise.all([load('/insights'), load<Row[]>('/partner/campaigns')])
+const RANKS: Record<string, (a: Row, b: Row) => number> = { referrals: (a, b) => b.referrals - a.referrals, conversion: (a, b) => b.won / b.referrals - a.won / a.referrals, commission: (a, b) => Number(b.commission ?? 0) - Number(a.commission ?? 0) }
+export default async function Results({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const q = await searchParams, user = (await me())!, dates = rangeQuery(q)
+  const [r, campaigns, p] = await Promise.all([load('/insights'), load<Row[]>('/partner/campaigns'), load(`/insights/performance?${new URLSearchParams([...new URLSearchParams(dates), ['by', q.by || 'month']])}`)])
+  const money = user.can.includes('money'), compare = user.accountType === 'organization' && (user.can.includes('team') || user.role === 'leader'), rank = RANKS[q.sort ?? ''] ? q.sort! : 'referrals'
+  const rate = (x: Row) => (x.referrals ? `${Math.round((x.won / x.referrals) * 100)}%${x.referrals < 5 ? ' (few referrals)' : ''}` : '')
+  const comparison = (rows: Row[], first: string) => {
+    const sorted = [...rows].sort(RANKS[rank]), head = (key: string, label: string) => (rank === key ? `${label}, sorted` : <Link href={`?${new URLSearchParams([...new URLSearchParams(dates), ['sort', key]])}`}>{label}</Link>)
+    return <Table cols={[first, { label: 'Referrals', num: true }, { label: 'Won', num: true }, { label: 'Conversion', num: true }, ...(money ? [{ label: 'Commission', num: true as const }] : [])]} empty="No referrals in these dates." keys={sorted.map((x) => `${x.name}${x.user_id ?? ''}${x.currency}`)}
+      rows={[...(sorted.length > 1 ? [['Sort by', head('referrals', 'Referrals'), '', head('conversion', 'Conversion'), ...(money ? [head('commission', 'Commission')] : [])]] : []), ...sorted.map((x) => [x.name, x.referrals, x.won, rate(x), ...(money ? [<Money key="m" v={x.commission ?? '0'} c={x.currency} />] : [])])]} />
+  }
+  const period = (at: string) => new Date(at).toLocaleDateString('en-GB', p.by === 'year' ? { year: 'numeric', timeZone: 'UTC' } : p.by === 'month' ? { month: 'short', year: 'numeric', timeZone: 'UTC' } : { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
   const targets = campaigns.filter((c) => c.target && c.state === 'open')
   return <><Head title="Results" />
+    <section><h2>For the dates you choose</h2>
+      <RangeForm from={p.from} to={p.to}><label>Trend by<select name="by" defaultValue={p.by}><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option></select></label></RangeForm>
+      <p className="moves">{['csv', 'xlsx'].map((f) => <a key={f} href={`/download/insights/export/referrals?${dates}&format=${f}`}>Download referrals as {f === 'csv' ? 'CSV' : 'Excel'}</a>)}<Print />{money && <Link href={`/partner/insights/reconciliation?${dates}`}>Money reconciliation</Link>}</p></section>
+    <div className="charts"><section><h2>Referrals over time</h2><Lengths empty="No referrals in these dates." rows={p.trend.map((t: Row) => ({ label: period(t.period), value: t.referrals, note: `${t.accepted} accepted, ${t.won} won` }))} /></section>
+      <section><h2>From click to customer</h2><Lengths empty="No visits or referrals in these dates." rows={([['Clicks on your links', 'clicks'], ['Referrals', 'referrals'], ['Accepted', 'accepted'], ['Won', 'won']] as const).map(([label, k]) => ({ label, value: p.funnel[k] }))} /><p><small>Referrals you registered yourself have no clicks, so referrals can be more than clicks.</small></p></section></div>
+    <section><h2>Channels</h2><Table cols={['Channel', { label: 'Clicks', num: true }, { label: 'Referrals', num: true }, { label: 'Accepted', num: true }, { label: 'Won', num: true }]} empty="Nothing in these dates." keys={p.channels.map((c: Row) => c.channel)} rows={p.channels.map((c: Row) => [c.channel, c.clicks, c.referrals, c.accepted, c.won])} /></section>
+    <section><h2>Best links and campaigns</h2><Table cols={['Name', 'Kind', { label: 'Referrals', num: true }, { label: 'Won', num: true }]} empty="Referrals that came through a link or a campaign appear here." keys={p.links.map((l: Row, i: number) => i)} rows={p.links.map((l: Row) => [l.name, l.kind, l.referrals, l.won])} /></section>
+    {compare && <><section><h2>Members</h2>{comparison(p.members, 'Member')}</section><section><h2>Departments, branches and teams</h2>{comparison(p.teams, 'Unit')}</section></>}
+    <section><h2>Where things stand today</h2><p>The figures below are not limited by the dates above.</p></section>
     <Tiles items={[...r.lifetime.map((l: Row) => [`Earned so far, ${amountOf(l.recurring, l.currency)} of it from repeat payments`, amountOf(l.earned, l.currency)] as [string, string]), ['Paying customers', r.retention.active], ['Stopped', r.retention.cancelled], ['Courses passed', `${r.training.passed} of ${r.training.courses}`]]} />
     <div className="charts"><Months title="Your commission" rows={r.commission} empty="Your commission appears here after the first payment." /><Months title="Sales you brought" rows={r.revenue} empty="Sales appear here after the first payment." /></div>
     <div className="charts"><section><h2>From lead to customer</h2><Funnel f={r.funnel} /></section>

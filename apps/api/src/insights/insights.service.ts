@@ -5,6 +5,7 @@ import { healthOf } from '../customers/accounts.service.ts'
 import { readPolicy } from '../catalogue/policy.ts'
 import { type Actor, Clock, Db, RuleError } from '../shared/core.ts'
 
+export interface Range { from?: string; to?: string }
 const REVENUE_MONTHS = 12
 const month = (d: Date) => d.toISOString().slice(0, 7)
 const SENT = `status IN ('sent', 'viewed', 'accepted', 'declined', 'expired')`
@@ -107,11 +108,67 @@ export class InsightsService {
   }
 
   /** Lists as spreadsheets. Each query reads the caller's own views. */
-  async export(me: Actor, what: string): Promise<string> {
+  async export(me: Actor, what: string, range: Range): Promise<Row[]> {
     const sql = EXPORTS[me.kind][what]
     if (!sql) throw new RuleError('This list cannot be exported')
     const rows = me.kind === 'platform' ? await this.db.system((tx) => tx.rows(sql)) : await this.read(me, (tx) => tx.rows(sql))
-    return toCsv(rows)
+    // A list with a date on each row follows the chosen range.
+    return rows.filter((r) => { const at = (r.date ?? r.created ?? r.added) as Date | undefined; return !at || ((!range.from || at >= new Date(`${range.from}T00:00:00Z`)) && (!range.to || at <= new Date(`${range.to}T23:59:59.999Z`))) })
+  }
+
+  /** The dates a report covers. Without any, the last twelve months. */
+  private span(range: Range): [Date, Date] {
+    if (range.from && range.to && range.from > range.to) throw new RuleError('The first date is after the last date')
+    return [range.from ? new Date(`${range.from}T00:00:00Z`) : this.since(), range.to ? new Date(`${range.to}T23:59:59.999Z`) : new Date('9999-12-31T00:00:00Z')]
+  }
+
+  /** Trends, the path from clicks to wins, channels, links, and the comparison of people and units, all for one range of dates. */
+  async performance(me: Actor, range: Range & { by?: 'day' | 'week' | 'month' | 'year' }) {
+    const [from, to] = this.span(range), by = range.by ?? 'month', v = [from, to]
+    const within = `FROM partner_api.performance WHERE submitted_at BETWEEN $1 AND $2`
+    const counts = `count(*)::int AS referrals, count(*) FILTER (WHERE accepted)::int AS accepted, count(*) FILTER (WHERE won)::int AS won`
+    return this.read(me, async (tx) => ({
+      from: from.toISOString().slice(0, 10), to: range.to ?? null, by,
+      trend: await tx.rows(`SELECT date_trunc($3, submitted_at, 'UTC') AS period, ${counts} ${within} GROUP BY 1 ORDER BY 1`, [...v, by]),
+      funnel: await tx.row(`SELECT (SELECT coalesce(sum(visits), 0)::int FROM partner_api.link_days WHERE day BETWEEN $1::date AND $2::date) AS clicks, ${counts} ${within}`, v),
+      channels: await tx.rows(`WITH clicks AS (SELECT coalesce(channel, 'No channel given') AS channel, sum(visits)::int AS clicks FROM partner_api.link_days WHERE day BETWEEN $1::date AND $2::date GROUP BY 1),
+          made AS (SELECT CASE WHEN link_id IS NULL THEN 'Registered without a link' ELSE coalesce(channel, 'No channel given') END AS channel, ${counts} ${within} GROUP BY 1)
+        SELECT channel, coalesce(clicks, 0) AS clicks, coalesce(referrals, 0) AS referrals, coalesce(accepted, 0) AS accepted, coalesce(won, 0) AS won FROM clicks FULL JOIN made USING (channel) ORDER BY won DESC, referrals DESC, clicks DESC`, v),
+      links: await tx.rows(`SELECT link AS name, 'Link' AS kind, ${counts} ${within} AND link_id IS NOT NULL GROUP BY link_id, link
+        UNION ALL SELECT campaign, 'Campaign', ${counts} ${within} AND campaign IS NOT NULL GROUP BY campaign ORDER BY won DESC, referrals DESC LIMIT 10`, v),
+      members: await tx.rows(`SELECT member AS name, user_id, currency, ${counts}, sum(commission)::bigint AS commission ${within} GROUP BY user_id, member, currency ORDER BY referrals DESC, member`, v),
+      teams: await tx.rows(`SELECT coalesce(team, 'Not in a unit') AS name, currency, ${counts}, sum(commission)::bigint AS commission ${within} GROUP BY team_id, team, currency ORDER BY referrals DESC, name`, v),
+    }))
+  }
+
+  /** What was earned against what was withdrawn, passed to members and paid to them, with the reason for each gap. */
+  async reconciliation(me: Actor, range: Range) {
+    const [from, to] = this.span(range), v = [from, to]
+    return this.read(me, async (tx) => ({
+      from: from.toISOString().slice(0, 10), to: range.to ?? null,
+      platform: await tx.rows(`SELECT currency, sum(amount_minor)::bigint AS earned,
+          coalesce(sum(amount_minor) FILTER (WHERE status IN ('pending', 'approved')), 0)::bigint AS waiting, coalesce(sum(amount_minor) FILTER (WHERE status IN ('on_hold', 'disputed')), 0)::bigint AS held,
+          coalesce(sum(amount_minor) FILTER (WHERE status = 'payable'), 0)::bigint AS available, coalesce(sum(amount_minor) FILTER (WHERE status = 'processing'), 0)::bigint AS withdrawing,
+          coalesce(sum(amount_minor) FILTER (WHERE status IN ('paid', 'clawed_back')), 0)::bigint AS withdrawn
+        FROM partner_api.earnings WHERE status <> 'reversed' AND created_at BETWEEN $1 AND $2 GROUP BY currency ORDER BY currency`, v),
+      members: await tx.rows(`WITH s AS (SELECT currency, sum(amount_minor) AS allocated, coalesce(sum(amount_minor) FILTER (WHERE status IN ('payable', 'processing', 'paid', 'clawed_back')), 0) AS released FROM partner_api.member_shares WHERE created_at BETWEEN $1 AND $2 GROUP BY 1),
+          p AS (SELECT currency, sum(amount_minor) AS paid FROM partner_api.member_payments WHERE paid_on BETWEEN $1::date AND $2::date GROUP BY 1)
+        SELECT currency, coalesce(allocated, 0)::bigint AS allocated, (coalesce(allocated, 0) - coalesce(released, 0))::bigint AS not_yet_released, coalesce(released, 0)::bigint AS released, coalesce(paid, 0)::bigint AS paid, (coalesce(released, 0) - coalesce(paid, 0))::bigint AS owed
+        FROM s FULL JOIN p USING (currency) ORDER BY currency`, v),
+      payouts: await tx.rows(`SELECT currency, sum(amount_minor)::bigint AS sent, sum(tax_minor)::bigint AS tax FROM partner_api.payouts WHERE status = 'paid' AND paid_at BETWEEN $1 AND $2 GROUP BY currency ORDER BY currency`, v),
+    }))
+  }
+
+  /** A person's own number of referrals to aim for each month. Past months stay. */
+  async target(me: Actor): Promise<{ current: number | null; months: Row[] }> {
+    const now = this.clock.now()
+    const rows = await this.db.system((tx) => tx.rows(`SELECT t.month, t.target, (SELECT count(*)::int FROM core.leads l WHERE l.partner_org_id = t.org_id AND l.created_by = t.user_id AND date_trunc('month', l.submitted_at, 'UTC') = t.month::timestamp AT TIME ZONE 'UTC') AS done
+      FROM core.personal_targets t WHERE t.org_id = $1 AND t.user_id = $2 ORDER BY t.month DESC LIMIT 7`, [me.orgId, me.userId]))
+    const current = rows.find((r) => month(new Date(r.month)) === month(now))
+    return { current: (current?.target as number) ?? null, months: rows }
+  }
+  async setTarget(me: Actor, count: number): Promise<void> {
+    await this.db.system((tx) => tx.rows(`INSERT INTO core.personal_targets (org_id, user_id, month, target) VALUES ($1, $2, $3, $4) ON CONFLICT (org_id, user_id, month) DO UPDATE SET target = $4`, [me.orgId, me.userId, `${month(this.clock.now())}-01`, count]))
   }
 }
 
@@ -119,6 +176,9 @@ const EARNINGS = `SELECT created_at AS date, customer_name AS customer, product_
 const PAYOUTS = `SELECT ref, created_at AS created, paid_at AS paid, currency, amount_minor AS amount, tax_minor AS tax_withheld, status, bank_reference`
 const EXPORTS: Record<Actor['kind'], Record<string, string>> = {
   partner: {
+    referrals: `SELECT ref, submitted_at AS date, product, company_name AS company, member, team AS unit, channel, link, campaign, accepted, won, currency, commission FROM partner_api.performance ORDER BY submitted_at`,
+    allocations: `SELECT created_at AS date, member, company_name AS company, currency, amount_minor AS amount, status FROM partner_api.member_shares ORDER BY created_at`,
+    'member-payments': `SELECT paid_on AS date, member, reference, currency, amount_minor AS amount FROM partner_api.member_payments ORDER BY paid_on`,
     earnings: `${EARNINGS}, explanation FROM partner_api.earnings ORDER BY created_at`, payouts: `${PAYOUTS} FROM partner_api.payouts ORDER BY created_at`,
     leads: `SELECT ref, submitted_at AS date, product_name AS product, company_name AS company, country, contact_name AS contact, contact_email AS email, status, score FROM partner_api.leads ORDER BY submitted_at`,
     deals: `SELECT ref, created_at AS date, product_name AS product, customer_name AS customer, country, stage_key AS stage, currency, expected_value_minor AS expected_value FROM partner_api.deals ORDER BY created_at`,
@@ -138,6 +198,15 @@ const decimal = (v: bigint, currency = 'USD'): string => {
   return `${v < 0n ? '-' : ''}${digits.slice(0, digits.length - exp)}${exp ? `.${digits.slice(-exp)}` : ''}`
 }
 /** Amounts leave as plain decimals. Text that a spreadsheet would run as a formula is made harmless. */
+/** The same rows as cells for a workbook, with amounts as numbers. */
+export function toCells(rows: Row[]): Array<Array<string | number>> {
+  if (!rows.length) return [['Nothing to show yet']]
+  const keys = Object.keys(rows[0]!)
+  return [keys.map((k) => k.replace(/_/g, ' ')), ...rows.map((r) => keys.map((k) => {
+    const v = r[k]
+    return v === null || v === undefined ? '' : typeof v === 'bigint' ? Number(decimal(v, r.currency)) : typeof v === 'number' ? v : v instanceof Date ? v.toISOString().slice(0, 10) : String(v)
+  }))]
+}
 export function toCsv(rows: Row[]): string {
   if (!rows.length) return 'Nothing to show yet\r\n'
   const keys = Object.keys(rows[0]!)
