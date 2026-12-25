@@ -115,7 +115,7 @@ export class QualificationService {
   /** Anyone with the code can check a certificate. It shows no contact details. */
   async check(ref: string): Promise<unknown> {
     const now = this.clock.now()
-    return this.db.system(async (tx) => must(tx.row(`SELECT r.ref, u.name AS person, c.title, o.name AS partner, r.taken_at, r.expires_at, NOT EXISTS (SELECT 1 FROM core.certificate_withdrawals w WHERE w.result_id = r.id) AND (r.expires_at IS NULL OR r.expires_at > $2) AS valid
+    return this.db.system(async (tx) => must(tx.row(`SELECT r.ref, r.version, u.name AS person, c.title, o.name AS partner, r.taken_at, r.expires_at, NOT EXISTS (SELECT 1 FROM core.certificate_withdrawals w WHERE w.result_id = r.id) AND (r.expires_at IS NULL OR r.expires_at > $2) AS valid
       FROM core.course_results r JOIN core.users u ON u.id = r.user_id JOIN core.courses c ON c.id = r.course_id JOIN core.organizations o ON o.id = r.org_id WHERE r.ref = upper($1) AND r.passed`, [ref, now]), 'Certificate'))
   }
 }

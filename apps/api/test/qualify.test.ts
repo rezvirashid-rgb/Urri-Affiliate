@@ -132,4 +132,50 @@ describe('qualify to sell', () => {
     await h.sweep()
     expect(await told()).toBe(1)
   })
+
+  it('guards posts, campaigns and handing over an enquiry, and keeps the credit of a shared link', async () => {
+    const p = await h.product(), partner = await h.partnerFor(p.id)
+    const code = (await partner.ok('POST', '/partner/links', link(p.id))).code
+    const template = (await h.admin.ok('POST', '/desk/marketing/templates', { name: 'Card', format: 'square', layout: 'statement', colour: '#A31F2B', headline: 'Meet {product}', body: '{summary}', action: 'Ask', caption: 'Hello' })).id
+    await course(p.id)
+    const day = (n: number) => new Date(h.now.getTime() + n * 86_400_000).toISOString().slice(0, 10)
+    await h.admin.ok('POST', '/desk/campaigns', { productId: p.id, title: 'Push', terms: 'New customers', startsOn: day(0), endsOn: day(30), needsApproval: true })
+    const campaign = (await h.admin.ok('GET', '/desk/campaigns')).campaigns.find((c: Json) => c.title === 'Push').id
+    expect(await partner.no('POST', '/partner/marketing/designs', { templateId: template, productId: p.id, campaign: 'Eid' })).toMatch(/Pass "Selling it" first/)
+    expect(await partner.no('POST', `/partner/campaigns/${campaign}/join`)).toMatch(/Pass "Selling it" first/)
+    const [{ slug }] = await sql(`SELECT slug FROM core.products WHERE id = $1`, [p.id]) as [{ slug: string }]
+    const ask = (over: Json) => h.call('POST', '/public/enquiries', { product: slug, companyName: `Asker ${over.contactEmail}`, country: 'US', contactName: 'Ana', message: 'Tell me more', consent: true, ...over })
+    expect((await ask({ contactEmail: 'ana@one.example', code })).status).toBe(201)
+    const [mine] = await sql(`SELECT partner_org_id FROM core.enquiries WHERE contact_email = 'ana@one.example'`)
+    expect(mine!.partner_org_id).toBe(partner.id)
+    expect((await sql(`SELECT 1 FROM core.notifications WHERE title LIKE '%has not finished the training%'`)).length).toBeGreaterThan(0)
+    expect((await ask({ contactEmail: 'ben@two.example' })).status).toBe(201)
+    const [open] = await sql(`SELECT id FROM core.enquiries WHERE contact_email = 'ben@two.example'`)
+    expect(await h.admin.no('POST', `/desk/enquiries/${open!.id}/partner`, { partnerOrgId: partner.id })).toMatch(/finished the training/)
+  })
+
+  it('needs the general course for every product, and a course before a product is published', async () => {
+    const p = await h.product(), partner = await h.partnerFor(p.id)
+    const { id } = await h.admin.ok('POST', '/desk/courses', { title: 'Conduct and privacy', summary: 'For everyone', passBps: 10000, basic: true, lessons: [{ title: 'Honest claims', titleBn: 'সৎ দাবি', body: 'Short.' }], questions: [{ prompt: 'Ready?', promptBn: 'প্রস্তুত?', options: ['No', 'Yes'], optionsBn: ['না', 'হ্যাঁ'], answer: 1 }] })
+    await h.admin.ok('POST', `/desk/courses/${id}/status`, { status: 'published' })
+    expect(await partner.no('POST', '/partner/links', link(p.id))).toMatch(/Pass "Conduct and privacy" first/)
+    expect((await partner.ok('GET', `/partner/courses/${id}/paper`))[0]).toMatchObject({ promptBn: 'প্রস্তুত?', optionsBn: ['না', 'হ্যাঁ'] })
+    await pass(partner, id)
+    await partner.ok('POST', '/partner/links', link(p.id))
+    await h.admin.ok('POST', `/desk/courses/${id}/status`, { status: 'retired' })
+    await sql(`UPDATE core.settings SET value = 1 WHERE key = 'training_needs_course'`)
+    await expect(h.product()).rejects.toThrow(/Publish a course/)
+    await sql(`UPDATE core.settings SET value = 0 WHERE key = 'training_needs_course'`)
+  })
+
+  it('moves a certificate with the person', async () => {
+    const p = await h.product(), before = await h.partnerFor(p.id), after = await h.partnerFor(p.id)
+    await pass(before, await course(p.id))
+    const [{ user_id }] = await sql(`SELECT user_id FROM core.memberships WHERE org_id = $1`, [before.id]) as [{ user_id: string }]
+    const counts = async (org: string) => (await sql(`SELECT 1 FROM core.certified WHERE user_id = $1 AND org_id = $2`, [user_id, org])).length
+    expect([await counts(before.id), await counts(after.id)]).toEqual([1, 0])
+    await sql(`UPDATE core.memberships SET org_id = $2, role = 'admin' WHERE user_id = $1`, [user_id, after.id])
+    expect([await counts(before.id), await counts(after.id)]).toEqual([0, 1])
+    expect((await sql(`SELECT 1 FROM core.missing_courses($1, $2, $3, $4)`, [user_id, after.id, p.id, h.now])).length).toBe(0)
+  })
 })

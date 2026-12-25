@@ -8,6 +8,6 @@ export default async function Certificate({ params }: { params: Promise<{ ref: s
   const c = await res.json()
   return <main className="inside"><Head title="Training certificate">{c.ref}</Head>
     <p><Status v={c.valid ? 'completed' : 'failed'} label={c.valid ? 'Valid today' : 'Not valid: expired or withdrawn'} /></p>
-    <p><strong>{c.person}</strong> of {c.partner} passed “{c.title}” on {day(c.taken_at)}.{c.expires_at && ` Valid until ${day(c.expires_at)}.`}</p>
+    <p><strong>{c.person}</strong> of {c.partner} passed “{c.title}” (version {c.version}) on {day(c.taken_at)}.{c.expires_at && ` Valid until ${day(c.expires_at)}.`}</p>
     <p className="muted">To keep a copy, print this page or save it as PDF from your browser.</p></main>
 }
