@@ -6,6 +6,18 @@
 			lb_try_duration 10s
 		}
 	}
+	# A partner's own software posts here. Only requests that carry an access key, and only these addresses.
+	@keys {
+		path /api/test/* /api/partner/* /api/account/*
+		header Authorization "Bearer key_*"
+	}
+	handle @keys {
+		uri strip_prefix /api
+		reverse_proxy {
+			dynamic a api 4000
+			lb_try_duration 10s
+		}
+	}
 	handle {
 		reverse_proxy {
 			dynamic a {

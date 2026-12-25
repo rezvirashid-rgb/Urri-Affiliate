@@ -20,6 +20,10 @@ const CHANNEL: Record<string, string> = { email: 'Email', phone: 'Phone', whatsa
 function Rate({ path }: { path: string }) {
   return <Open label="Rate it"><Form to={{ path, done: 'Thank you' }} submit="Send rating"><fieldset className="rate wide"><legend>Stars, 5 is best</legend>{[1, 2, 3, 4, 5].map((n) => <label key={n} className="check"><input type="radio" name="stars:int" value={n} required />{n}</label>)}</fieldset><Field label="Comment" wide><textarea name="comment" rows={2} /></Field></Form></Open>
 }
+function Recommend({ path }: { path: string }) {
+  return <Open label="Would you recommend us?"><Form to={{ path, done: 'Thank you' }} submit="Send answer"><Field label="How likely, from 0 (not at all) to 10 (certainly)"><select name="score:int" required defaultValue=""><option value="" disabled>Choose</option>{Array.from({ length: 11 }, (_, n) => <option key={n} value={n}>{n}</option>)}</select></Field>
+    <Field label="Why?" wide><textarea name="comment" rows={3} /></Field></Form></Open>
+}
 /** Where a customer's pages are: under their private link, or under their account. */
 export const placeOf = (token: string) => (token === 'me' ? '/my' : `/c/${token}`)
 /** Starts a message about something the customer bought or is buying. */
@@ -48,7 +52,7 @@ export async function Portal({ token, top }: { token: string; top?: ReactNode })
         <Steps steps={p.steps.filter((s: Row) => s.order_id === o.id)} base={`${api}/steps`} others="we do this for you" />
         {o.status === 'active' && o.billing !== 'one_time' && <MoreUsers path={`${api}/orders/${o.id}/more`} />}
         {o.status === 'active' && <Change api={api} here={here} o={o} asked={p.tickets.find((t: Row) => t.order_id === o.id && t.status !== 'resolved' && ['expansion', 'change', 'cancel'].includes(t.kind))} />}
-        {o.stars ? <p>Your rating: <Stars v={o.stars} /></p> : o.delivered_at && <Rate path={`${api}/orders/${o.id}/rating`} />}</li>)}</ul>}</section>
+        {o.stars ? <p>Your rating: <Stars v={o.stars} /></p> : o.delivered_at && <Rate path={`${api}/orders/${o.id}/rating`} />}{o.delivered_at && !progress.answered.includes(o.id) && <Recommend path={`${api}/orders/${o.id}/recommend`} />}</li>)}</ul>}</section>
       <section id="demos"><h2>Meetings</h2>{p.demos.length === 0 ? <Empty>No meetings yet.</Empty> : <ul className="review">{p.demos.map((d: Row) => <li key={d.id}>
         <Meeting m={d} api={`${api}/demos/${d.id}`} calendar={`${api}/demos/${d.id}/calendar`} kinds={kinds} />{d.recording_link && <p><a href={d.recording_link} rel="noreferrer">Watch the recording</a></p>}
         {d.rating ? <p>Your rating: <Stars v={d.rating} /></p> : d.status === 'completed' && <Rate path={`${api}/demos/${d.id}/rating`} />}</li>)}</ul>}

@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { translator } from '@/lib/i18n.ts'
+import { Level } from '@/components/level.tsx'
 import { RangeForm, rangeQuery } from '@/components/range.tsx'
 import { day, Head, Status, Timeline, Todo, Totals, many } from '@/components/ui.tsx'
 import { load, me, type Row } from '@/lib/api.ts'
@@ -23,6 +24,7 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
         {goal.current ? <p><label>{goal.months[0].done} of {goal.current} referrals<br /><progress max={goal.current} value={Math.min(goal.months[0].done, goal.current)} /></label></p> : <p>No target set for this month.</p>}
         <Form to={{ method: 'PUT', path: '/insights/target', done: 'Saved' }} submit="Save target" quiet><Field label="Referrals to register this month"><input name="count" type="number" min={1} defaultValue={goal.current ?? ''} required /></Field></Form>
         {goal.months.slice(goal.current ? 1 : 0).length > 0 && <ul className="notes">{goal.months.slice(goal.current ? 1 : 0).map((m: Row) => <li key={m.month}>{monthName(m.month)}: {m.done} of {m.target}</li>)}</ul>}</section>}
+        <Level />
         <section><h2>{t('What happened')}</h2><Timeline events={events} /></section></div>
     </div>
   </>

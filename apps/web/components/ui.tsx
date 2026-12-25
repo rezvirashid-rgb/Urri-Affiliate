@@ -6,6 +6,7 @@ import { homeOf, me, PLATFORM } from '@/lib/api.ts'
 import { signOut, switchAccount } from '@/lib/actions.ts'
 import { redirect } from 'next/navigation'
 import { Bangla } from '@/components/bangla.tsx'
+import { Language } from '@/components/language.tsx'
 import { lang, translator } from '@/lib/i18n.ts'
 import { Field, Form, Open } from './form.tsx'
 import { DataTable } from './table.tsx'
@@ -39,7 +40,7 @@ const NAV: Record<Me['kind'], Entry[]> = {
     ['Approvals', 'approvals', [['/desk/approvals', 'Approvals'], ['/desk/fraud', 'Fraud checks'], ['/desk/connections', 'Connections']], ['/desk/organizations']],
     ['Sales', 'sales', [['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/enquiries', 'Enquiries'], ['/desk/quotes', 'Quotes'], ['/desk/demos', 'Meetings']]],
     ['Inbox', 'inbox', [['/desk/messages', 'Messages'], ['/desk/support', 'Support'], ['/desk/help', 'Help answers']]],
-    ['Catalogue', 'catalogue', [['/desk/products', 'Products'], ['/desk/campaigns', 'Campaigns'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training']]],
+    ['Catalogue', 'catalogue', [['/desk/products', 'Products'], ['/desk/campaigns', 'Campaigns'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training'], ['/desk/levels', 'Levels and feedback']]],
     ['Customers', 'customers', [['/desk/customers', 'Customers']]],
     ['Finance', 'finance', [['/desk/money', 'Money'], ['/desk/sales', 'Sales and profit']]],
     ['Reports', 'reports', [['/desk/insights', 'Reports']]],
@@ -60,12 +61,13 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   const account = <>
     {kind === 'platform' && <form action="/desk/search" role="search"><input type="search" name="q" aria-label="Search everything" placeholder="Search" minLength={2} required /></form>}
     {kind === 'partner' && <><TopLink href="/partner/support" label={t('Help')} icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label={t('Account')} icon="settings" />}</>}
+    {kind === 'customer' && <Language />}
     <TopLink href={`${home}/profile`} label={user.name} icon="account" />
     <form action={signOut}><button className="plain">{t('Sign out')}</button></form>
   </>
   return (
     <div className="book">
-      {kind === 'partner' && (await lang()) === 'bn' && <Bangla />}
+      {kind !== 'platform' && (await lang()) === 'bn' && <Bangla />}
       <aside className="spine">
         <Link href="/" className="brand">{PLATFORM}</Link>
         <SideNav sections={sections} />

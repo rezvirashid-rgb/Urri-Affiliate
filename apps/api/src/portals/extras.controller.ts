@@ -8,7 +8,7 @@ import { Audience, Can, Id, Input, Me, optionalText, Query, Roles, text, uuid } 
 import { type Level, levelOf } from './levels.ts'
 
 const Estimate = z.object({ sale: z.coerce.number().positive().max(1_000_000_000), payments: z.coerce.number().int().min(1).max(36).default(1), campaignId: uuid.optional() })
-const Levels = z.object({ levels: z.array(z.object({ name: text(40), minSales: z.coerce.number().int().min(0), benefit: text(300), prioritySupport: z.boolean().default(false) })).min(1).max(6) })
+const Levels = z.object({ levels: z.array(z.object({ name: text(40), minSales: z.coerce.number().int().min(0), benefit: text(300), prioritySupport: z.coerce.boolean().default(false) })).min(1).max(6) })
 
 @Controller('partner')
 @Audience('partner')

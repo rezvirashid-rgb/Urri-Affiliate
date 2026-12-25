@@ -109,12 +109,14 @@ export class PortalController {
   @Get('progress') async progress(@Key() key: PortalKey) {
     const v = await this.portal.visitor(key)
     const mine = await this.view(v, async (tx) => ({ orders: (await tx.rows(`SELECT id FROM customer_api.account_orders`)).map((r) => r.id), invoices: (await tx.rows(`SELECT id FROM customer_api.account_invoices`)).map((r) => r.id) }))
+    const answered = (await this.db.system((tx) => tx.rows(`SELECT order_id FROM core.recommendations WHERE order_id = ANY ($1)`, [mine.orders]))).map((r) => r.order_id as string)
     return this.db.system(async (tx) => {
       const cancellations = await tx.rows(`SELECT t.id, o.ref, t.created_at AS asked, t.first_reply_at AS answered, (SELECT min(e.at) FROM core.domain_events e WHERE e.type = 'order.cancelled' AND e.subject_id = o.id) AS cancelled, t.resolved_at AS closed, t.resolution
         FROM core.tickets t JOIN core.orders o ON o.id = t.order_id WHERE t.kind = 'cancel' AND o.id = ANY ($1) ORDER BY t.created_at DESC`, [mine.orders])
       const refunds = await tx.rows(`SELECT r.id, i.ref, r.amount_minor AS amount, i.currency, r.created_at AS approved, g.state, g.at FROM core.refunds r JOIN core.payments p ON p.id = r.payment_id JOIN core.invoices i ON i.id = p.invoice_id LEFT JOIN core.gateway_refunds g ON g.refund_id = r.id
         WHERE i.id = ANY ($1) ORDER BY r.created_at DESC`, [mine.invoices])
       return {
+        answered,
         items: [
           ...cancellations.map((c) => ({ title: `Cancellation of ${c.ref}`, note: c.closed ? c.resolution : null, steps: [['You asked', c.asked], ['We answered', c.answered], ['Order cancelled', c.cancelled], ['Request closed', c.closed]].map(([label, at]) => ({ label, at: at ?? null })) })),
           ...refunds.map((r) => ({ title: `Refund of ${formatMoney(r.amount, r.currency)} on ${r.ref}`, note: r.state === 'failed' ? 'The payment company did not take it. We are sending it another way.' : null,

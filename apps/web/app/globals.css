@@ -289,3 +289,4 @@ section > p:not(.empty) + :is(.form, .scroll, .review, .todo, .shelf, table) { m
 /* Customers */
 .todo li > div > a + small { display: block; }
 .top form[role="search"] input { width: 10rem; min-height: 2.75rem; }
+.code { white-space: pre-wrap; overflow-wrap: anywhere; }

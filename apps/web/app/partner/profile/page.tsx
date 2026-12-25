@@ -1,3 +1,4 @@
+import { AlertsSection } from '@/components/alerts-section.tsx'
 import { Field, Form } from '@/components/form.tsx'
 import { Profile } from '@/components/office.tsx'
 import { Status } from '@/components/ui.tsx'
@@ -16,5 +17,6 @@ export default async function Page() {
       <Form to={{ method: 'PUT', path: '/auth/me/whatsapp', done: 'Saved' }} submit={user.whatsapp ? 'Stop WhatsApp notices' : 'Send me WhatsApp notices'} quiet><input type="hidden" name="on:bool" value={String(!user.whatsapp)} /></Form></section>}
     <section><h2>Language / ভাষা</h2><p className="muted">Partner pages and your emails are in Bangla. What people have typed stays as they wrote it.</p>
       <form action={setLanguage} className="switcher" aria-label="Language">{([['en', 'English'], ['bn', 'বাংলা']] as const).map(([v, label]) => <button key={v} name="lang" value={v} lang={v} aria-pressed={now === v}>{label}</button>)}</form></section>
+    <AlertsSection />
     <MyTransfer /></>
 }
