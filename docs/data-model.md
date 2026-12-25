@@ -100,6 +100,8 @@ erDiagram
 
 `memberships` carries the role, status and team. `organizations.account_type` says whether a partner is a person or an organization. Price and commission versions carry `effective_from`; the `current_` views take the latest version whose day has come.
 
+Campaigns add `campaign_joins` and `campaign_targets`, and a referral keeps its `campaign_id` and rate. Tickets keep their attachments in `files`. Organizations add `org_contacts`, `conversion_requests`, document dates on `files`, and `announcements`. Reports read `partner_api.performance` and `partner_api.link_days`; people keep `personal_targets`.
+
 ## Rules the database enforces
 
 1. The application cannot change or delete ledger entries, events, price versions, commission policies or agreements. Corrections are new rows.

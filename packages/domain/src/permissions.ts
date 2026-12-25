@@ -6,7 +6,9 @@ export type Action = (typeof ACTIONS)[number]
 
 export const ORG_ROLES: Record<Actor | 'customer', Record<string, { label: string; can: readonly Action[] }>> = {
   platform: {
-    admin: { label: 'Admin', can: ACTIONS }, coordinator: { label: 'Coordinator', can: ['catalogue', 'leads', 'deals', 'delivery', 'support', 'insights', 'referrals'] },
+    admin: { label: 'Super admin', can: ACTIONS }, coordinator: { label: 'Operations manager', can: ['catalogue', 'leads', 'deals', 'delivery', 'support', 'insights', 'referrals'] },
+    supplier_manager: { label: 'Supplier relationship manager', can: ['catalogue', 'support', 'insights'] }, product_manager: { label: 'Product manager', can: ['catalogue', 'support', 'insights'] },
+    compliance: { label: 'Compliance manager', can: ['catalogue', 'leads', 'support', 'insights', 'referrals'] },
     finance: { label: 'Finance', can: ['catalogue', 'leads', 'deals', 'delivery', 'support', 'money', 'pay', 'approve', 'insights', 'referrals'] },
   },
   partner: {
@@ -25,3 +27,12 @@ export function effective(kind: Actor | 'customer', role: string, e: Exceptions 
   const base: readonly string[] = e.custom ?? ORG_ROLES[kind][role]?.can ?? []
   return ACTIONS.filter((a) => !e.removed?.includes(a) && (base.includes(a) || !!e.granted?.includes(a)))
 }
+
+/** What a specialist on the platform team may change. Everyone on the team can read; other changes need a Super admin, Operations or Finance. */
+export const STAFF_AREAS: Record<string, RegExp> = {
+  supplier_manager: /^\/desk\/(suppliers(\/[^/]+(\/(files|offers))?)?$|products\/[^/]+\/cost$|import$)/,
+  product_manager: /^\/desk\/(products|campaigns|content|courses|options|exclusivities|workflows|templates\/|categories|marketing|import)(\/|$)/,
+  compliance: /^\/desk\/(organizations\/[^/]+\/(approve|suspend|verification)$|conversions\/|partnerships\/|tickets\/|ticket-messages\/|held\/|files\/|leads\/[^/]+\/(clear-conflict|decision)$)/,
+}
+/** Anyone on the team handles their own to-dos and messages. */
+export const STAFF_SHARED = /^\/(desk\/(tasks|messages)(\/|$)|insights\/)/

@@ -65,7 +65,13 @@ Built: personal and organization accounts with six roles and teams; two-step sig
 
 Not built, because each needs an outside provider: codes by SMS and sign-in with Google.
 
-Later: shares paid to members and their settlement, joining campaigns with special rates, departments and branches, custom roles, moving leads between members, dispute attachments, bulk invitations, turning a personal account into an organization, fraud detection, more languages and supplier connections.
+## Partner platform, phase 2
+
+Built: member shares, levels, leader incentive and member payments; departments, branches, custom roles, lead handover and bulk invitations; joining campaigns, campaign rates and targets, new versions of sales material; reports for any dates with comparisons, reconciliation, monthly targets and Excel; ticket attachments, stages, reopening and escalation; organization contacts, document dates, turning a personal account into an organization, uploading referrals, account export and announcements; six roles for the platform's own team.
+
+Limits: an upload takes CSV or pasted cells, not an Excel file; a report becomes a PDF through the browser's print button.
+
+Later: fraud detection, more languages, supplier connections, incentives and deeper results.
 
 ## Deliberate limits
 

@@ -313,3 +313,28 @@ describe('the organization account', () => {
     expect(await solo.no('POST', '/account/conversion', { name: 'Again', country: 'BD' })).toMatch(/already belong/)
   })
 })
+
+describe('the platform team', () => {
+  it('lets each specialist change only their own area', async () => {
+    const staff = async (role: string) => {
+      const email = `${role}@desk.test`
+      await h.admin.ok('POST', '/desk/staff', { email, role })
+      const { body } = (await h.db.system((tx) => tx.row(`SELECT body FROM core.outbox WHERE recipient = $1 ORDER BY created_at DESC LIMIT 1`, [email])))!
+      await h.call('POST', `/auth/invites/${/\/join\/([\w-]+)/.exec(body)![1]}`, { name: role, password: PASSWORD })
+      return h.login(email)
+    }
+    const today = h.now.toISOString().slice(0, 10)
+    const news = { title: 'Note', body: 'Note', audience: 'all', startsOn: today, endsOn: today }
+    const compliance = await staff('compliance'), products = await staff('product_manager'), suppliers = await staff('supplier_manager')
+    const org = await h.org('partner')
+    await compliance.ok('POST', `/desk/organizations/${org.id}/suspend`, { reason: 'Check' })
+    await compliance.ok('GET', '/desk/approvals')
+    expect(await compliance.no('POST', '/desk/payouts', {})).toMatch(/does not include/)
+    expect(await compliance.no('POST', '/desk/announcements', news)).toMatch(/does not include/)
+    expect(await products.no('POST', `/desk/organizations/${org.id}/approve`)).toMatch(/does not include/)
+    const { id: product } = await h.product({ product: { slug: 'staffed' } })
+    await products.ok('PUT', `/desk/products/${product}/featured`, { until: null })
+    await suppliers.ok('POST', '/desk/suppliers', { name: 'New source', country: 'BD' })
+    expect(await suppliers.no('PUT', `/desk/products/${product}/price`, {})).toMatch(/does not include/)
+  })
+})

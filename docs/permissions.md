@@ -22,7 +22,17 @@
 | Record payments, refunds, holds and payouts | | | ✓ | ✓ |
 | Change rules, allow a regulated country | | | | ✓ |
 
-Coordinator, finance and admin are platform staff. Suppliers have no account. New and suspended accounts can look but not act.
+Operations manager (coordinator), finance and super admin (admin) are platform staff. Suppliers have no account. New and suspended accounts can look but not act.
+
+Three specialist staff roles can read what the team reads and change only their own area:
+
+| Specialist | May change |
+|---|---|
+| Supplier relationship manager | Suppliers, their files and offers, purchase costs, the product spreadsheet import |
+| Product manager | Products, prices and commission, campaigns, sales material, training, categories, marketing templates |
+| Compliance manager | Account approval, suspension and verification, partner applications, organization requests, support and disputes, held messages and files, lead conflicts and decisions |
+
+Money actions and supplier payout accounts stay with finance and the super admin. All specialists handle to-dos and messages. The areas are listed in `packages/domain/src/permissions.ts` and enforced by the API.
 
 ## Inside an account
 
