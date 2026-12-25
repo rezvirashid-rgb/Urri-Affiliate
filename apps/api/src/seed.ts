@@ -237,13 +237,13 @@ try {
   await hana('POST', '/tickets', { kind: 'expansion', subject: 'People for the tenth cafe', body: 'We need 12 more people from next month.', orderId: lotusOrder })
 
   // Marketing: the desk's templates, one of them in Bangla, and a post that Rafi made.
-  await desk('PUT', '/desk/marketing/brand', { colour: '#a31f2b' })
+  await desk('PUT', '/desk/marketing/brand', { colour: '#4338ca' })
   const template = (t: object) => desk('POST', '/desk/marketing/templates', { action: 'Ask for a demo', body: '{summary}', caption: '{product}: {summary}. Ask me for a short demo.', ...t })
-  const { id: launch } = await template({ name: 'Introduce a product', format: 'square', layout: 'statement', colour: '#a31f2b', headline: 'Meet {product}' })
+  const { id: launch } = await template({ name: 'Introduce a product', format: 'square', layout: 'statement', colour: '#4338ca', headline: 'Meet {product}' })
   await template({ name: 'Flyer for a stand or a shop', format: 'a4', layout: 'frame', colour: '#1a6b43', headline: 'Less paper. More time for your business.', body: '{product}. {summary}.' })
-  await template({ name: 'Payday story', productId: hr, format: 'story', layout: 'statement', colour: '#17263a', headline: 'Payday without the paper pile', body: 'Attendance, leave and payslips in one place.' })
-  await template({ name: 'বাংলা পোস্ট', productId: hr, format: 'landscape', layout: 'frame', colour: '#1d4e89', headline: 'বেতন আর হাজিরা এখন এক জায়গায়', body: 'কাগজের ঝামেলা ছাড়াই কর্মীদের ছুটি, হাজিরা ও বেতন।', action: 'ডেমো দেখুন', caption: 'বেতন আর হাজিরার হিসাব এখন সহজ।' })
-  await rafi('PUT', '/partner/marketing/brand', { colour: '#1d4e89', contact: '+880 1700 000000, rafi@demo.test' })
+  await template({ name: 'Payday story', productId: hr, format: 'story', layout: 'statement', colour: '#1e1b4b', headline: 'Payday without the paper pile', body: 'Attendance, leave and payslips in one place.' })
+  await template({ name: 'বাংলা পোস্ট', productId: hr, format: 'landscape', layout: 'frame', colour: '#4338ca', headline: 'বেতন আর হাজিরা এখন এক জায়গায়', body: 'কাগজের ঝামেলা ছাড়াই কর্মীদের ছুটি, হাজিরা ও বেতন।', action: 'ডেমো দেখুন', caption: 'বেতন আর হাজিরার হিসাব এখন সহজ।' })
+  await rafi('PUT', '/partner/marketing/brand', { colour: '#4338ca', contact: '+880 1700 000000, rafi@demo.test' })
   const post = await rafi('POST', '/partner/marketing/designs', { templateId: launch, productId: hr, campaign: 'Facebook, December' })
   await http('GET', `/public/links/${(await rafi('GET', `/partner/marketing/designs/${post.id}`)).design.code}`)
   await sweep()

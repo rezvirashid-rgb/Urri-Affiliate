@@ -14,6 +14,7 @@
     "@app/domain": "workspace:*",
     "@fontsource-variable/anek-bangla": "^5.0.0",
     "@fontsource/hind-siliguri": "^5.0.0",
+    "lucide-react": "^1.96.0",
     "next": "^16.5.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.0",
@@ -21,6 +22,7 @@
   },
   "devDependencies": {
     "@app/db": "workspace:*",
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "1.63.0",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",

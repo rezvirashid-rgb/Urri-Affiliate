@@ -6,15 +6,41 @@ import { homeOf, me, PLATFORM } from '@/lib/api.ts'
 import { signOut } from '@/lib/actions.ts'
 import { redirect } from 'next/navigation'
 import { Field, Form, Open } from './form.tsx'
-import { NavLink } from './nav.tsx'
+import { BottomNav, type Section, SideNav, Tabs, TopLink } from './nav.tsx'
 
-type Item = [href: string, label: string, needs?: string]
-const NAV: Record<Me['kind'], Item[][]> = {
-  partner: [[['/partner', 'Today'], ['/partner/tasks', 'Tasks'], ['/partner/messages', 'Messages', 'deals']], [['/partner/products', 'Products'], ['/partner/training', 'Training'], ['/partner/library', 'Library'], ['/partner/marketing', 'Marketing', 'leads']], [['/partner/customers', 'My customers', 'leads'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals'], ['/partner/meetings', 'Meetings']],
-    [['/partner/earnings', 'Earnings', 'money'], ['/partner/insights', 'Results', 'insights']], [['/partner/support', 'Support', 'support'], ['/partner/team', 'Team'], ['/partner/account', 'Account']]],
-  customer: [[['/my', 'Overview'], ['/my/messages', 'Messages'], ['/my/ask', 'Ask or get a quote']], [['/#products', 'All products'], ['/my/saved', 'Saved products']], [['/my/company', 'Company and team']]],
-  platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training']], [['/desk/customers', 'Customers'], ['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Meetings'], ['/desk/quotes', 'Quotes']],
-    [['/desk/messages', 'Messages'], ['/desk/support', 'Support']], [['/desk/sales', 'Sales and profit'], ['/desk/money', 'Money'], ['/desk/insights', 'Results']], [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
+type Page = [href: string, label: string, needs?: string]
+type Entry = [label: string, icon: Section['icon'], pages: Page[], also?: string[]]
+/** The first four entries are the ones a phone shows at the bottom. */
+const NAV: Record<Me['kind'], Entry[]> = {
+  partner: [
+    ['Home', 'home', [['/partner', 'Home']]],
+    ['Products', 'products', [['/partner/products', 'Products']]],
+    ['Referrals', 'referrals', [['/partner/leads', 'Leads'], ['/partner/deals', 'Deals'], ['/partner/customers', 'Customers', 'leads']], ['/partner/accounts']],
+    ['Earnings', 'earnings', [['/partner/earnings', 'Earnings', 'money']], ['/partner/statements']],
+    ['Promote', 'promote', [['/partner/marketing', 'Links and posts', 'leads'], ['/partner/library', 'Library'], ['/partner/training', 'Training']]],
+    ['Planner', 'planner', [['/partner/tasks', 'Tasks'], ['/partner/meetings', 'Meetings']]],
+    ['Messages', 'messages', [['/partner/messages', 'Messages', 'deals']]],
+    ['Reports', 'reports', [['/partner/insights', 'Reports', 'insights']]],
+    ['Team', 'team', [['/partner/team', 'Team']]],
+  ],
+  customer: [
+    ['Home', 'home', [['/my', 'Home']]],
+    ['Messages', 'messages', [['/my/messages', 'Messages']]],
+    ['Ask', 'ask', [['/my/ask', 'Ask or get a quote']]],
+    ['Products', 'products', [['/my/saved', 'Saved products']]],
+    ['Company', 'company', [['/my/company', 'Company and team']]],
+  ],
+  platform: [
+    ['Home', 'home', [['/desk', 'Home']]],
+    ['Approvals', 'approvals', [['/desk/approvals', 'Approvals']], ['/desk/organizations']],
+    ['Sales', 'sales', [['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/enquiries', 'Enquiries'], ['/desk/quotes', 'Quotes'], ['/desk/demos', 'Meetings']]],
+    ['Inbox', 'inbox', [['/desk/messages', 'Messages'], ['/desk/support', 'Support']]],
+    ['Catalogue', 'catalogue', [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training']]],
+    ['Customers', 'customers', [['/desk/customers', 'Customers']]],
+    ['Finance', 'finance', [['/desk/money', 'Money'], ['/desk/sales', 'Sales and profit']]],
+    ['Reports', 'reports', [['/desk/insights', 'Reports']]],
+    ['Settings', 'settings', [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
+  ],
 }
 
 export async function Shell({ kind, children }: { kind: Me['kind']; children: ReactNode }) {
@@ -22,18 +48,36 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   if (!user) redirect('/login')
   if (user.kind !== kind) redirect('/')
   const home = homeOf(kind)
+  const sections = NAV[kind].flatMap(([label, icon, pages, also]): Section[] => {
+    const tabs = pages.filter(([, , needs]) => !needs || user.can.includes(needs)).map(([href, label]) => ({ href, label }))
+    return tabs.length ? [{ label, icon, tabs, also }] : []
+  })
+  const account = <>
+    {kind === 'partner' && <><TopLink href="/partner/support" label="Help" icon="help" /><TopLink href="/partner/account" label="Account" icon="settings" /></>}
+    <TopLink href={`${home}/profile`} label={user.name} icon="account" />
+    <form action={signOut}><button className="plain">Sign out</button></form>
+  </>
   return (
     <div className="book">
       <aside className="spine">
         <Link href="/" className="brand">{PLATFORM}</Link>
-        <nav aria-label="Main">{NAV[kind].map((group, i) => <div key={i}>{group.filter(([, , needs]) => !needs || user.can.includes(needs)).map(([href, label]) => <NavLink key={href} href={href}>{label}</NavLink>)}</div>)}</nav>
-        <div className="who"><strong>{user.orgName}</strong><Link href={`${home}/profile`}>{user.name}</Link>{kind !== 'customer' && <Link href={`${home}/news`}>{user.unread ? <strong>{user.unread} new</strong> : 'Notifications'}</Link>}<form action={signOut}><button>Sign out</button></form></div>
+        <SideNav sections={sections} />
       </aside>
-      <main className="page">
-        {user.orgStatus !== 'active' && <p className="notice">{user.orgStatus === 'pending' ? 'Your account is waiting for approval. You can look around, and start work once it is approved.' : 'Your account is suspended. Contact the platform team.'}</p>}
-        {!user.emailVerified && kind !== 'platform' && <div className="notice">Confirm your email address with the link we sent to {user.email}.<Form to={{ path: '/auth/verify', done: 'Sent. Look in your inbox.' }} submit="Send it again" quiet /></div>}
-        {children}
-      </main>
+      <div className="main">
+        <header className="top">
+          <Link href={home} className="brand">{PLATFORM}</Link>
+          <p className="org"><strong>{user.orgName}</strong></p>
+          <div className="wide-only">{account}</div>
+          {kind !== 'customer' && <TopLink href={`${home}/news`} label="Notifications" icon="bell" count={user.unread} />}
+        </header>
+        <main className="page">
+          <Tabs sections={sections} />
+          {user.orgStatus !== 'active' && <p className="notice">{user.orgStatus === 'pending' ? 'Your account is waiting for approval. You can look around, and start work once it is approved.' : 'Your account is suspended. Contact the platform team.'}</p>}
+          {!user.emailVerified && kind !== 'platform' && <div className="notice">Confirm your email address with the link we sent to {user.email}.<Form to={{ path: '/auth/verify', done: 'Sent. Look in your inbox.' }} submit="Send it again" quiet /></div>}
+          {children}
+        </main>
+      </div>
+      <BottomNav sections={sections}>{account}</BottomNav>
     </div>
   )
 }
@@ -63,7 +107,7 @@ export function Table({ cols, rows, empty, keys }: { cols: Array<string | { labe
   const num = cols.map((c) => typeof c !== 'string')
   const names = cols.map((c) => (typeof c === 'string' ? c : c.label))
   return (
-    <div className="scroll"><table>
+    <div className="scroll" role="region" tabIndex={0} aria-label={`Table: ${cols.map((c) => (typeof c === 'string' ? c : c.label)).join(', ')}`}><table>
       <thead><tr>{names.map((n, i) => <th key={i} className={num[i] ? 'num' : ''}>{n}</th>)}</tr></thead>
       <tbody>{rows.map((r, i) => <tr key={keys?.[i] ?? i}>{r.map((cell, j) => <td key={j} data-label={names[j]} className={num[j] ? 'num' : ''}>{cell}</td>)}</tr>)}</tbody>
     </table></div>

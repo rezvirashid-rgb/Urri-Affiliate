@@ -2,16 +2,18 @@
 import { type ReactNode, startTransition, useActionState, useEffect, useRef, useState } from 'react'
 import { type FormState, send, type SignIn, signIn, type Target } from '@/lib/actions.ts'
 
-type Props = { children?: ReactNode; submit: string; /** Leaves the fields as they are after saving. */ keep?: boolean; quiet?: boolean; danger?: boolean; className?: string; linkLabel?: string } & ({ to: Target; auth?: never } | { auth: SignIn; to?: never })
+type Props = { children?: ReactNode; submit: string; /** Leaves the fields as they are after saving. */ keep?: boolean; quiet?: boolean; danger?: boolean; className?: string; linkLabel?: string; /** What a destructive button will do, asked before it runs. */ confirm?: string } & ({ to: Target; auth?: never } | { auth: SignIn; to?: never })
 
 /** Submits to the API, keeps what was typed if it is refused, and says what happened. */
-export function Form({ children, submit, keep, quiet, danger, className, linkLabel = 'Customer page, shown once', ...rest }: Props) {
+export function Form({ children, submit, keep, quiet, danger, className, linkLabel = 'Customer page, shown once', confirm, ...rest }: Props) {
   const ref = useRef<HTMLFormElement>(null)
   const action = rest.auth ? signIn.bind(null, rest.auth) : send.bind(null, rest.to!)
   const [state, run, pending] = useActionState<FormState, FormData>(action, {})
+  const dialog = useRef<HTMLDialogElement>(null), held = useRef<FormData>(null)
   useEffect(() => { if (state.done && !state.text && !keep) ref.current?.reset() }, [state, keep])
+  const go = (data: FormData) => startTransition(() => run(data))
   return (
-    <form ref={ref} className={`form ${className ?? ''}`} onSubmit={(e) => { e.preventDefault(); const data = new FormData(e.currentTarget); startTransition(() => run(data)) }}>
+    <form ref={ref} className={`form ${className ?? ''}`} onSubmit={(e) => { e.preventDefault(); const data = new FormData(e.currentTarget); if (danger) { held.current = data; dialog.current?.showModal() } else go(data) }}>
       {children}
       <div className="form-end">
         <button className={quiet ? 'button quiet' : danger ? 'button danger' : 'button'} disabled={pending}>{pending ? 'Working…' : submit}</button>
@@ -20,6 +22,8 @@ export function Form({ children, submit, keep, quiet, danger, className, linkLab
       {state.link && <p className="link-out">{linkLabel}: <a href={state.link}>{state.link.replace(/^https?:\/\//, '').slice(0, 44)}…</a> <Copy text={state.link} /></p>}
       {state.secret && <p className="link-out"><code>{state.secret}</code> <Copy text={state.secret} /></p>}
       {state.text && <div className="draft"><p>{state.text}</p><Copy text={state.text} /></div>}
+      {danger && <dialog ref={dialog} aria-label={`Confirm: ${submit}`}><h3>{submit}?</h3><p>{confirm ?? 'This changes records that other people rely on. Check that you chose the right one.'}</p>
+        <div className="form-end"><button type="button" className="button danger" onClick={() => { dialog.current?.close(); if (held.current) go(held.current) }}>Yes, {submit.charAt(0).toLowerCase() + submit.slice(1)}</button><button type="button" className="button quiet" onClick={() => dialog.current?.close()}>Go back</button></div></dialog>}
     </form>
   )
 }
