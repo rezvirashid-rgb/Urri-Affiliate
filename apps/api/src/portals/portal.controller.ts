@@ -15,7 +15,8 @@ import { Db, must } from '../shared/core.ts'
 import { Id, Input, Key, limit, type PortalKey, optionalText, Public, text, uuid } from '../shared/http.ts'
 import { TicketsService } from '../support/tickets.service.ts'
 import { Enquiry } from './customer.controller.ts'
-import { sendCalendar } from './work.controller.ts'
+import { BookingService } from '../booking/booking.service.ts'
+import { Booking, NewTime, sendCalendar } from './work.controller.ts'
 
 const Rating = z.object({ stars: z.number().int().min(1).max(5), comment: optionalText(1000) })
 const Request = z.object({ kind: z.enum(['support', 'expansion', 'renewal', 'privacy', 'other']), subject: text(200), body: text(5000), priority, orderId: uuid.optional(), dealId: uuid.optional() })
@@ -25,7 +26,7 @@ const Consent = z.object({ email: z.boolean().optional(), phone: z.boolean().opt
 @Public() @Controller('portal/:token')
 export class PortalController {
   constructor(@Inject(Db) private db: Db, @Inject(PortalService) private portal: PortalService, @Inject(QuotesService) private quotes: QuotesService, @Inject(DemosService) private demos: DemosService, @Inject(OrdersService) private orders: OrdersService,
-    @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService, @Inject(CrmService) private crm: CrmService, @Inject(TestProvider) private test: TestProvider, @Inject(ConversationsService) private talks: ConversationsService) {}
+    @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService, @Inject(CrmService) private crm: CrmService, @Inject(TestProvider) private test: TestProvider, @Inject(ConversationsService) private talks: ConversationsService, @Inject(BookingService) private booking: BookingService) {}
 
   private view<T>(v: Visitor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'customer', ...v }, work) }
   /** The link and the record must belong together before anything is read or changed. */
@@ -86,6 +87,9 @@ export class PortalController {
   @Post('invoices/:id/pay') @HttpCode(200) async pay(@Key() key: PortalKey, @Id() id: string) { return this.portal.pay((await this.own(key, 'account_invoices', id, 'Invoice')).row) }
 
   @Get('demos/:id/calendar') async calendar(@Key() key: PortalKey, @Id() id: string, @Res() res: Response) { const { row } = await this.own(key, 'demos', id, 'Demo'); sendCalendar(res, await must(Promise.resolve(row.starts_at ? row : undefined), 'Scheduled demo')) }
+  @Post('demos/:id/move') @HttpCode(204) async moveDemo(@Key() key: PortalKey, @Id() id: string, @Input(NewTime) b: z.infer<typeof NewTime>) { await this.own(key, 'demos', id, 'Meeting'); await this.booking.move('customer', id, b.startsAt, b.timeZone) }
+  @Post('demos/:id/cancel') @HttpCode(204) async cancelDemo(@Key() key: PortalKey, @Id() id: string) { await this.own(key, 'demos', id, 'Meeting'); await this.booking.cancel(id) }
+  @Post('deals/:id/bookings') async book(@Key() key: PortalKey, @Id() id: string, @Input(Booking) b: z.infer<typeof Booking>) { await this.own(key, 'deals', id, 'Order'); limit(`booking:${id}`, 20, 60); return this.booking.forDeal('customer', id, b) }
   @Post('demos/:id/rating') @HttpCode(204) async rateDemo(@Key() key: PortalKey, @Id() id: string, @Input(Rating) b: z.infer<typeof Rating>) { await this.own(key, 'demos', id, 'Demo'); await this.demos.rate(id, b.stars, b.comment) }
   @Post('orders/:id/rating') @HttpCode(204) async rateOrder(@Key() key: PortalKey, @Id() id: string, @Input(Rating) b: z.infer<typeof Rating>) { await this.own(key, 'account_orders', id, 'Order'); await this.portal.rateOrder(id, b.stars, b.comment) }
   @Post('steps/:id/done') @HttpCode(204) async step(@Key() key: PortalKey, @Id() id: string) { const { row } = await this.own(key, 'onboarding_steps', id, 'Step'); await must(Promise.resolve(row.yours ? row : undefined), 'Step'); await this.orders.finishStep('customer', id) }

@@ -24,7 +24,7 @@ The platform is always the seller or authorised reseller. The owner adds every p
 | 2 Partner management | Profiles, directory, teams, one level of invited partners, documents, matching, scorecard | Automatic identity check, mobile number check |
 | 3 Partner CRM | Own customers, several contacts with roles, consent, list import, lead score, activities, tasks, reminders | |
 | 4 Suppliers and catalogue | Private supplier records with contacts, contracts, purchases and bank account; products in one form with live profit; spreadsheet import | Reading .xlsx files directly |
-| 5 Demos | Request, free times, schedule, confirm, reminders, calendar file, attendance, result, rating | Two-way calendar sync |
+| 5 Meetings | Team hours, time off, booking of demos, calls, setup sessions and reviews by visitors, customers and partners, moving and cancelling, reminders, calendar file, attendance, result, rating. Asking for a demo with suggested times still works | Two-way calendar sync |
 | 6 Quotes and orders | Options, discounts, approval, versions, acceptance by name, printable quote and invoice, documents | Certified e-signature |
 | 7 Commission and payouts | Every commission type in the brief, shares, ledger, statements, tax kept back, limits, requests, chargebacks | Real gateways, automatic bank payouts, bank statement matching |
 | 8 Customer portal | Account with a team and saved products, or a private link without one. Questions, quotes, orders, invoices, onboarding, demos, support, documents, ratings, contact choices, referring others | |
@@ -50,6 +50,8 @@ An AI sales assistant drafts emails, answers and next steps for partners once an
 | A stranger could register with a customer's address | Orders appear only after the address is confirmed from inside the same account. A new password by email ends every other session | Built |
 | A customer who came through a partner returns alone | The link is remembered for 90 days, and the account stays with that partner | Built |
 | Anyone can write an email in someone else's name | It is posted only if the sender's domain is proven and the sender belongs to the conversation. Otherwise it waits for the desk | Built |
+| Two people take the same time | One booking at a time, and a database rule that refuses overlapping meetings of one person | Built |
+| A link to a meeting is forwarded | It opens one meeting, shows no names or notes, and can only move or cancel it | Accepted |
 | Two partners register the same customer | Both see "under review". Only the desk sees the conflict | Built |
 | Industries sell differently | Four workflow templates share fixed stage types | Built |
 | "Lifetime Revenue Rights" can read as an investment | Renamed to revenue entitlement: contractual, not transferable, with clear end conditions | Built |

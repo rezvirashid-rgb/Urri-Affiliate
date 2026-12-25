@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
-import { PURPOSES, when } from '@/components/deal.tsx'
+import { Book, freeTimes, Meeting } from '@/components/booking.tsx'
+import { PURPOSES } from '@/components/deal.tsx'
 import { Field, Form, Open } from '@/components/form.tsx'
 import { Enquire } from '@/components/front.tsx'
 import { amountOf, billing, Choices, day, Empty, Head, Inbox, Money, Stars, Status, Steps, Table } from '@/components/ui.tsx'
@@ -20,13 +21,13 @@ export function Write({ api, here, deals }: { api: string; here: string; deals: 
 /** Everything a customer bought or is buying. The same for a private link and for an account (`me`). */
 export async function Portal({ token, top }: { token: string; top?: ReactNode }) {
   const mine = token === 'me', here = placeOf(token), api = `/portal/${token}`
-  const p = await load(api)
+  const [p, kinds] = await Promise.all([load(api), freeTimes()])
   const customer = p.deals[0]?.customer_name, advisor = p.deals[0]
   const quotes = p.quotes.filter((q: Row) => q.status === 'sent' || q.status === 'viewed'), unpaid = p.invoices.filter((i: Row) => i.status === 'open')
   const steps = p.steps.filter((s: Row) => s.yours && !s.done_at), demos = p.demos.filter((d: Row) => d.status === 'completed' && !d.rating)
   const todo: Array<[string, string]> = [...quotes.map((q: Row) => [`${here}/quotes/${q.id}`, `Read and answer quote ${q.ref}`]), ...unpaid.map((i: Row) => [`${here}/invoices/${i.id}`, `Pay invoice ${i.ref}, ${amountOf(i.total_minor, i.currency)}, due ${day(i.due_at)}`]), ...(steps.length ? [['#orders', `Finish ${steps.length} setup ${steps.length === 1 ? 'step' : 'steps'}`]] : []), ...(demos.length ? [['#demos', 'Rate your demo']] : [])] as Array<[string, string]>
   return <>
-    {top}{mine && p.deals.length === 0 ? null : <>{!mine && <Head title={customer ? `Hello, ${customer}` : 'Your orders'}>{advisor && <>Your advisor is {advisor.partner_name}{advisor.partner_email && <>, <a href={`mailto:${advisor.partner_email}`}>{advisor.partner_email}</a></>}. This page is private. Share its address only with people in your company.</>}</Head>}
+    {top}{mine && p.deals.length === 0 ? p.demos.length > 0 && <section id="demos"><h2>Your meetings</h2><ul className="review">{p.demos.map((d: Row) => <li key={d.id}><Meeting m={d} api={`${api}/demos/${d.id}`} calendar={`${api}/demos/${d.id}/calendar`} kinds={kinds} /></li>)}</ul></section> : <>{!mine && <Head title={customer ? `Hello, ${customer}` : 'Your orders'}>{advisor && <>Your advisor is {advisor.partner_name}{advisor.partner_email && <>, <a href={`mailto:${advisor.partner_email}`}>{advisor.partner_email}</a></>}. This page is private. Share its address only with people in your company.</>}</Head>}
     {mine && <p>Your advisor is {advisor.partner_name}{advisor.partner_email && <>, <a href={`mailto:${advisor.partner_email}`}>{advisor.partner_email}</a></>}.</p>}
     <section><h2>Waiting for you</h2>{todo.length === 0 ? <Empty>Nothing is waiting for you.</Empty> : <ul className="todo">{todo.map(([href, text]) => <li key={href + text}>{href.startsWith('#') ? <a href={href}>{text}</a> : <Link href={href}>{text}</Link>}</li>)}</ul>}</section>
     <div className="split"><div>
@@ -35,10 +36,10 @@ export async function Portal({ token, top }: { token: string; top?: ReactNode })
         <p>Quantity {o.quantity}, {o.billing === 'one_time' ? 'one payment' : `billed every ${o.billing === 'monthly' ? 'month' : 'year'}`}{o.renews_at ? `, next period starts ${day(o.renews_at)}` : ''}</p>
         <Steps steps={p.steps.filter((s: Row) => s.order_id === o.id)} base={`${api}/steps`} others="we do this for you" />
         {o.stars ? <p>Your rating: <Stars v={o.stars} /></p> : o.delivered_at && <Rate path={`${api}/orders/${o.id}/rating`} />}</li>)}</ul>}</section>
-      <section id="demos"><h2>Demos</h2>{p.demos.length === 0 ? <Empty>No demos yet.</Empty> : <ul className="review">{p.demos.map((d: Row) => <li key={d.id}>
-        <div className="title"><h3>{d.product_name}</h3><Status v={d.status} /><small>{d.mode === 'online' ? 'Online' : 'In person'}, {d.starts_at ? when(d) : 'we are finding a time'}</small></div>
-        {d.place && <p>{d.place}</p>}{d.meeting_link && d.status !== 'completed' && <p><a href={d.meeting_link} rel="noreferrer">Join the meeting</a>, <a href={`/download${api}/demos/${d.id}/calendar`}>add to calendar</a></p>}{d.recording_link && <p><a href={d.recording_link} rel="noreferrer">Watch the recording</a></p>}
-        {d.rating ? <p>Your rating: <Stars v={d.rating} /></p> : d.status === 'completed' && <Rate path={`${api}/demos/${d.id}/rating`} />}</li>)}</ul>}</section>
+      <section id="demos"><h2>Meetings</h2>{p.demos.length === 0 ? <Empty>No meetings yet.</Empty> : <ul className="review">{p.demos.map((d: Row) => <li key={d.id}>
+        <Meeting m={d} api={`${api}/demos/${d.id}`} calendar={`${api}/demos/${d.id}/calendar`} kinds={kinds} />{d.recording_link && <p><a href={d.recording_link} rel="noreferrer">Watch the recording</a></p>}
+        {d.rating ? <p>Your rating: <Stars v={d.rating} /></p> : d.status === 'completed' && <Rate path={`${api}/demos/${d.id}/rating`} />}</li>)}</ul>}
+        {p.deals[0] && <Book path={`${api}/deals/${p.deals[0].id}/bookings`} kinds={kinds} />}</section>
       <section><h2>Documents</h2><Table cols={['Document', 'Added']} empty="No documents yet." rows={p.files.map((f: Row) => [<a key="f" href={`/download${api}/files/${f.id}`}>{f.label}</a>, day(f.created_at)])} />
         {p.deals[0] && <Open label="Send us a document"><Form to={{ path: `${api}/deals/${p.deals[0].id}/files`, done: 'Received' }} submit="Send document"><Field label="File" hint="PDF, Office, text or picture, up to 10 MB" wide><input type="file" name="_:file" required /></Field><Field label="Type"><select name="purpose"><Choices from={PURPOSES.filter(([v]) => v !== 'proposal')} /></select></Field></Form></Open>}</section>
     </div><div>

@@ -41,6 +41,8 @@ beforeAll(async () => {
   const { id: lead } = await one(`INSERT INTO core.leads (partner_org_id, created_by, product_id, customer_id, policy_id, agreement_version, company_name, country, contact_name, contact_email, requirement, consent_confirmed, protected_until, enquiry_id) VALUES ($1, $2, $3, $4, $5, 1, 'Shop', 'BD', 'Ana', 'ana@shop.test', '', true, now(), $6) RETURNING id`, [partner, boss, product, customer, policy, enquiry])
   deal = (await one(`INSERT INTO core.opportunities (lead_id, product_id, customer_id, partner_org_id, supplier_org_id, workflow, stage_key, stage_type) VALUES ($1, $2, $3, $4, $5, '[]', 'new', 'open') RETURNING id`, [lead, product, customer, partner, orbit])).id
   await one(`INSERT INTO core.messages (opportunity_id, user_id, org_id, sender_kind, body, status) VALUES ($1, $2, $3, 'partner', 'Internal: slow to pay', 'delivered')`, [deal, boss, partner])
+  // Two old demos whose times overlap. They must not stop the upgrade.
+  for (const minutes of [30, 45]) await one(`INSERT INTO core.demos (opportunity_id, mode, attendees, focus, status, presenter_id, starts_at, minutes) VALUES ($1, 'online', 'Ana', 'Stock', 'confirmed', $2, '2030-01-07T09:00:00Z', $3)`, [deal, boss, minutes])
   before = await money()
   await migrate(admin, app)
 })
@@ -62,6 +64,13 @@ describe('moving from supplier accounts to supplier records', () => {
       { kind: 'customer', deal: null, contact_email: 'bo@shop.test', body: 'Does it print?', sender_kind: 'customer' },
       { kind: 'team', deal: true, contact_email: null, body: 'Internal: slow to pay', sender_kind: 'partner' }])
     expect((await one(`SELECT count(*)::int AS n FROM core.conversations c JOIN core.memberships m ON m.org_id = c.partner_org_id WHERE NOT EXISTS (SELECT 1 FROM core.conversation_reads r WHERE r.conversation_id = c.id AND r.user_id = m.user_id)`)).n).toBe(0)
+  })
+  it('keeps old demos, gives each its own link, and refuses new overlaps', async () => {
+    const { rows } = await owner.pool.query(`SELECT kind, status, manage_key FROM core.demos`)
+    expect(rows.map((d) => [d.kind, d.status])).toEqual([['demo', 'confirmed'], ['demo', 'confirmed']])
+    expect(new Set(rows.map((d) => d.manage_key)).size).toBe(2)
+    const again = () => one(`INSERT INTO core.demos (kind, contact_email, mode, attendees, focus, status, presenter_id, starts_at, minutes) SELECT 'call', 'x@x.test', 'phone', '', '', 'confirmed', id, '2031-01-07T09:00:00Z', 30 FROM core.users LIMIT 1`)
+    await again(); await expect(again()).rejects.toThrow(/one_meeting_at_a_time/)
   })
   it('moves open work to the desk and accepts submitted offers', async () => {
     expect((await owner.pool.query(`SELECT kind, org_id, status FROM core.tasks ORDER BY kind`)).rows).toEqual([{ kind: 'deliver', org_id: null, status: 'open' }, { kind: 'review_content', org_id: null, status: 'done' }])

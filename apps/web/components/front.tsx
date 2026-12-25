@@ -1,5 +1,7 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { Book } from '@/components/booking.tsx'
+import type { Bookable } from '@/components/clock.tsx'
 import { homeOf, me, PLATFORM, type Row } from '@/lib/api.ts'
 import { Field, Form } from './form.tsx'
 import { amountOf, billing, CountrySelect, countryName, Empty, Stars, Status } from './ui.tsx'
@@ -68,6 +70,13 @@ export function Ask({ products, chosen, next }: { products: Row[]; chosen?: stri
     {products.length === 1 ? <input type="hidden" name="product" value={products[0]!.slug} /> : <Field label="Product" wide><select name="product" defaultValue={chosen}>{products.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}</select></Field>}
     <Field label="What do you need?" wide><textarea name="message" rows={4} required /></Field><Wants />
     <label className="check wide"><input type="checkbox" name="consent:bool" required /><span>You may contact me about this product.</span></label></Form>
+}
+
+/** A visitor picks a time and says who they are. */
+export function BookNow({ product, kinds, code, signedIn }: { product: Row; kinds: Bookable[]; code?: string; signedIn?: boolean }) {
+  return <Book label="See the free times" path={signedIn ? '/my/bookings' : '/public/bookings'} kinds={kinds} next={signedIn ? '/my' : '/meet/:key'}><input type="hidden" name="product" value={product.slug} />
+    {!signedIn && <>{code && <input type="hidden" name="code" value={code} />}<Field label="Company"><input name="companyName" autoComplete="organization" required /></Field><Field label="Country"><CountrySelect /></Field><Field label="Your name"><input name="contactName" autoComplete="name" required /></Field><Field label="Your email"><input name="contactEmail" type="email" autoComplete="email" required /></Field>
+      <label className="check wide"><input type="checkbox" name="consent:bool" required /><span>You may contact me about this product.</span></label></>}</Book>
 }
 
 export function Enquire({ path, products, code, submit = 'Send enquiry', done = 'Thank you. We received your enquiry (:ref) and will contact you.' }: { path: string; products: Row[]; code?: string; submit?: string; done?: string }) {

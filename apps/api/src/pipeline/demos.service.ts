@@ -1,15 +1,18 @@
 import type { Row, Tx } from '@app/db'
-import { addDays, STAGE_TYPES, type Workflow } from '@app/domain'
+import { addDays, meetingName, STAGE_TYPES, type Workflow } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { assertHidden } from '../catalogue/catalogue.service.ts'
-import { portalLink } from '../customers/links.ts'
+import { mailMeeting } from '../booking/meeting.ts'
+import { MEETING } from '../booking/booking.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
-import { type Actor, Clock, closeTask, Db, must, notify, notifyDesk, openTask, queueEmail, recordEvent, requireActive, RuleError } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, HOUSE, must, notify, notifyDesk, openTask, recordEvent, requireActive, RuleError } from '../shared/core.ts'
 import { PipelineService } from './pipeline.service.ts'
 
 export interface DemoRequest { mode: 'online' | 'in_person'; attendees: string; focus: string; preferredTimes?: string; slotId?: string }
 export interface DemoPlan { startsAt: string; minutes: number; meetingLink?: string; place?: string; presenterId?: string }
 export interface DemoResult { attended: string; outcome: string; questions?: string; nextStep?: string; recordingLink?: string }
+
+const name = (m: Row, first = false) => `${first ? meetingName(m.kind) : meetingName(m.kind).toLowerCase()} ${m.ref}`
 
 /** From a request to feedback. On products under your own brand the desk's words and links never name the supplier. */
 @Injectable()
@@ -63,13 +66,18 @@ export class DemosService {
       if (me.kind === 'partner') throw new RuleError('Our team sets the time')
       if (p.presenterId) await must(tx.row(`SELECT 1 FROM core.memberships WHERE user_id = $1 AND org_id = $2`, [p.presenterId, me.orgId]), 'Presenter')
       await assertHidden(tx, m.product_id, [p.place, p.meetingLink])
+      // Whoever sets the time holds it, unless someone else is named. Otherwise the time would still look free.
+      const presenter = p.presenterId ?? m.presenter_id ?? me.userId
+      await tx.rows(`SELECT pg_advisory_xact_lock(hashtext('booking'))`)
+      const other = await tx.row(`SELECT ref FROM core.demos WHERE presenter_id = $1 AND id <> $2 AND busy && tstzrange($3::timestamptz, $3::timestamptz + $4 * interval '1 minute')`, [presenter, demoId, p.startsAt, p.minutes])
+      if (other) throw new RuleError(`This presenter already has ${other.ref} at that time`)
       const base = process.env.MEETING_BASE_URL
       const link = p.meetingLink ?? m.meeting_link ?? (m.mode === 'online' && base ? `${base.replace(/\/$/, '')}/${m.id}` : null)
-      await tx.rows(`UPDATE core.demos SET status = 'scheduled', starts_at = $2, minutes = $3, meeting_link = $4, place = coalesce($5, place), presenter_id = coalesce($6, presenter_id), slot_id = CASE WHEN starts_at IS DISTINCT FROM $2 THEN NULL ELSE slot_id END, reminded_at = NULL WHERE id = $1`,
-        [demoId, p.startsAt, p.minutes, link, p.place ?? null, p.presenterId ?? null])
-      await openTask(tx, { key: `demo-confirm:${demoId}:${new Date(p.startsAt).getTime()}`, kind: 'arrange_demo', title: `Confirm demo ${m.ref} with the customer`, opportunityId: m.opportunity_id, dueAt: addDays(this.clock.now(), 1) })
+      await tx.rows(`UPDATE core.demos SET status = 'scheduled', starts_at = $2, minutes = $3, meeting_link = $4, place = coalesce($5, place), presenter_id = $6, sequence = sequence + 1, slot_id = CASE WHEN starts_at IS DISTINCT FROM $2 THEN NULL ELSE slot_id END, reminded_at = NULL WHERE id = $1`,
+        [demoId, p.startsAt, p.minutes, link, p.place ?? null, presenter])
+      await openTask(tx, { key: `demo-confirm:${demoId}:${new Date(p.startsAt).getTime()}`, kind: 'arrange_demo', title: `Confirm ${name(m)} with the customer`, opportunityId: m.opportunity_id, dueAt: addDays(this.clock.now(), 1) })
       await closeTask(tx, `demo:${demoId}`)
-      return { type: 'demo.scheduled', summary: `Demo ${m.ref} scheduled` }
+      return { type: 'demo.scheduled', summary: `${name(m, true)} scheduled` }
     })
   }
 
@@ -81,43 +89,44 @@ export class DemosService {
       if (m.mode === 'in_person' && !m.place) throw new RuleError('Add the place first')
       await tx.rows(`UPDATE core.demos SET status = 'confirmed' WHERE id = $1`, [demoId])
       await this.closeTasks(tx, demoId)
-      await this.mailCustomer(tx, m)
-      return { type: 'demo.confirmed', summary: `Demo ${m.ref} confirmed` }
+      await mailMeeting(tx, { ...m, status: 'confirmed' }, `Your ${meetingName(m.kind).toLowerCase()} is confirmed.`)
+      return { type: 'demo.confirmed', summary: `${name(m, true)} confirmed` }
     })
   }
 
   async complete(me: Actor, demoId: string, r: DemoResult): Promise<void> {
     await this.change(me, demoId, ['scheduled', 'confirmed'], async (tx, m) => {
-      if (m.starts_at > this.clock.now()) throw new RuleError('This demo has not happened yet')
+      if (m.starts_at > this.clock.now()) throw new RuleError('This meeting has not happened yet')
       await this.assertNeutral(tx, me, m, [r.attended, r.outcome, r.questions, r.nextStep, r.recordingLink])
       await tx.rows(`UPDATE core.demos SET status = 'completed', attended = $2, outcome = $3, questions = $4, next_step = $5, recording_link = $6, closed_at = $7 WHERE id = $1`, [demoId, r.attended, r.outcome, r.questions ?? null, r.nextStep ?? null, r.recordingLink ?? null, this.clock.now()])
       await this.closeTasks(tx, demoId)
       const order = STAGE_TYPES as readonly string[]
       const next = (m.workflow as Workflow).find((s) => s.type === 'demo')
-      if (next && order.indexOf(m.stage_type) < order.indexOf('demo')) await this.pipeline.setStage(tx, me, { ...m, id: m.opportunity_id, ref: m.deal_ref }, next, { demoDate: m.starts_at.toISOString().slice(0, 10), outcome: r.outcome })
-      return { type: 'demo.completed', summary: `Demo ${m.ref} completed` }
+      if (next && m.kind === 'demo' && m.opportunity_id && order.indexOf(m.stage_type) < order.indexOf('demo')) await this.pipeline.setStage(tx, me, { ...m, id: m.opportunity_id, ref: m.deal_ref }, next, { demoDate: m.starts_at.toISOString().slice(0, 10), outcome: r.outcome })
+      return { type: 'demo.completed', summary: `${name(m, true)} completed` }
     })
   }
   async close(me: Actor, demoId: string, status: 'no_show' | 'cancelled', reason: string): Promise<void> {
     await this.change(me, demoId, status === 'no_show' ? ['scheduled', 'confirmed'] : ['requested', 'scheduled', 'confirmed'], async (tx, m) => {
-      if (status === 'no_show' && (!m.starts_at || m.starts_at > this.clock.now())) throw new RuleError('This demo has not happened yet')
+      if (status === 'no_show' && (!m.starts_at || m.starts_at > this.clock.now())) throw new RuleError('This meeting has not happened yet')
       await this.assertNeutral(tx, me, m, [reason])
-      await tx.rows(`UPDATE core.demos SET status = $2, outcome = $3, closed_at = $4 WHERE id = $1`, [demoId, status, reason, this.clock.now()])
+      await tx.rows(`UPDATE core.demos SET status = $2, outcome = $3, closed_at = $4, sequence = sequence + 1 WHERE id = $1`, [demoId, status, reason, this.clock.now()])
       await this.closeTasks(tx, demoId)
-      return { type: `demo.${status}`, summary: status === 'no_show' ? `Customer missed demo ${m.ref}` : `Demo ${m.ref} cancelled` }
+      // The customer already knows this time, so they must also learn that it is off.
+      if (m.status !== 'requested' && status === 'cancelled' && m.starts_at > this.clock.now()) await mailMeeting(tx, { ...m, status, sequence: m.sequence + 1 }, 'Your meeting is cancelled. Write to us if you want a new time.')
+      return { type: `demo.${status}`, summary: status === 'no_show' ? `Customer missed ${name(m)}` : `${name(m, true)} cancelled` }
     })
   }
 
   private async change(me: Actor, demoId: string, from: string[], work: (tx: Tx, m: Row) => Promise<{ type: string; summary: string }>): Promise<void> {
-    const { opportunity_id } = await must(this.db.system((tx) => tx.row(`SELECT opportunity_id FROM core.demos WHERE id = $1`, [demoId])), 'Demo')
-    await this.pipeline.authorize(me, opportunity_id)
+    if (me.kind === 'partner') await must(this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, (tx) => tx.row(`SELECT 1 FROM partner_api.demos WHERE id = $1`, [demoId])), 'Meeting')
     await this.db.system(async (tx) => {
       await requireActive(tx, me)
-      const m = await must(tx.row(`SELECT m.*, o.ref AS deal_ref, o.lead_id, o.product_id, o.customer_id, o.partner_org_id, o.supplier_org_id, o.workflow, o.stage_key, o.stage_type, p.brand_mode, p.name AS product_name, l.contact_email, l.contact_name
-        FROM core.demos m JOIN core.opportunities o ON o.id = m.opportunity_id JOIN core.products p ON p.id = o.product_id JOIN core.leads l ON l.id = o.lead_id WHERE m.id = $1 FOR UPDATE OF m, o`, [demoId]), 'Demo')
-      if (!from.includes(m.status)) throw new RuleError(`This demo is ${m.status.replace('_', ' ')}`)
+      await tx.rows(`SELECT 1 FROM core.opportunities WHERE id = (SELECT opportunity_id FROM core.demos WHERE id = $1) FOR UPDATE`, [demoId])
+      const m = await must(tx.row(`${MEETING} WHERE m.id = $1 FOR UPDATE OF m`, [demoId]), 'Meeting')
+      if (!from.includes(m.status)) throw new RuleError(`This meeting is ${m.status.replace('_', ' ')}`)
       const e = await work(tx, m)
-      await this.leads.touch(tx, m.lead_id)
+      if (m.lead_id) await this.leads.touch(tx, m.lead_id)
       await recordEvent(tx, me, { ...e, subject: ['demo', demoId], opportunityId: m.opportunity_id, partnerOrgId: m.partner_org_id, supplierOrgId: m.supplier_org_id, visibleTo: ['partner'] })
     })
   }
@@ -128,38 +137,24 @@ export class DemosService {
   private async closeTasks(tx: Tx, demoId: string): Promise<void> {
     await tx.rows(`UPDATE core.tasks SET status = 'done', done_at = now() WHERE status = 'open' AND (dedupe_key = 'demo:' || $1 OR dedupe_key LIKE 'demo-confirm:' || $1 || ':%')`, [demoId])
   }
-  private async mailCustomer(tx: Tx, m: Row): Promise<void> {
-    await queueEmail(tx, { to: m.contact_email, template: 'demo', values: { name: m.contact_name, product: m.product_name, when: m.starts_at.toISOString().slice(0, 16).replace('T', ' '), link: await portalLink(tx, m.customer_id, m.partner_org_id, this.clock.now()) } })
-  }
 
   /** The customer's opinion, asked for on their private page. */
   async rate(demoId: string, rating: number, feedback?: string): Promise<void> {
     await this.db.system(async (tx) => {
-      const m = await must(tx.row(`UPDATE core.demos SET rating = $2, feedback = $3 WHERE id = $1 AND status = 'completed' AND rating IS NULL RETURNING ref, opportunity_id`, [demoId, rating, feedback ?? null]), 'Completed demo')
-      await recordEvent(tx, 'customer', { type: 'demo.rated', subject: ['demo', demoId], opportunityId: m.opportunity_id, visibleTo: ['partner'], summary: `Customer rated demo ${m.ref}` })
+      const m = await must(tx.row(`UPDATE core.demos SET rating = $2, feedback = $3 WHERE id = $1 AND status = 'completed' AND rating IS NULL RETURNING ref, kind, opportunity_id`, [demoId, rating, feedback ?? null]), 'Completed demo')
+      await recordEvent(tx, 'customer', { type: 'demo.rated', subject: ['demo', demoId], opportunityId: m.opportunity_id, visibleTo: ['partner'], summary: `Customer rated ${name(m)}` })
     })
   }
 
   /** One day before, both sides and the customer are reminded. */
   async remind(tx: Tx): Promise<void> {
     const now = this.clock.now()
-    for (const m of await tx.rows(
-      `UPDATE core.demos m SET reminded_at = $1 FROM core.opportunities o, core.products p, core.leads l WHERE o.id = m.opportunity_id AND p.id = o.product_id AND l.id = o.lead_id AND m.status = 'confirmed' AND m.reminded_at IS NULL AND m.starts_at BETWEEN $1 AND $2
-       RETURNING m.id, m.ref, m.starts_at, m.opportunity_id, o.partner_org_id, o.supplier_org_id, o.customer_id, p.name AS product_name, l.contact_email, l.contact_name`, [now, addDays(now, 1)])) {
-      const notice = { action: 'deals', title: `Demo ${m.ref} is tomorrow`, opportunityId: m.opportunity_id, email: true } as const
-      await notify(tx, { ...notice, orgId: m.partner_org_id })
-      await notifyDesk(tx, notice)
-      await this.mailCustomer(tx, m)
+    for (const { id } of await tx.rows(`UPDATE core.demos SET reminded_at = $1 WHERE status = 'confirmed' AND reminded_at IS NULL AND starts_at BETWEEN $1 AND $2 RETURNING id`, [now, addDays(now, 1)])) {
+      const m = await must(tx.row(`${MEETING} WHERE m.id = $1`, [id]), 'Meeting')
+      const notice = { action: 'deals', title: `${name(m, true)} with ${m.company_name} is tomorrow`, opportunityId: m.opportunity_id, email: true } as const
+      if (m.partner_org_id && m.partner_org_id !== HOUSE) await notify(tx, { ...notice, orgId: m.partner_org_id, place: 'meetings' })
+      await notifyDesk(tx, { ...notice, place: 'demos' })
+      await mailMeeting(tx, m, `A reminder: your ${meetingName(m.kind).toLowerCase()} is tomorrow.`)
     }
   }
-}
-
-/** A calendar file that opens in any calendar app. */
-export function calendarFile(m: Row, platform: string): string {
-  const stamp = (d: Date) => d.toISOString().replace(/[-:]|\.\d{3}/g, '')
-  const clean = (v: string) => v.replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\r?\n/g, '\\n')
-  const end = new Date(m.starts_at.getTime() + m.minutes * 60_000)
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Partner sales//EN', 'BEGIN:VEVENT', `UID:${m.id}@demo`, `DTSTAMP:${stamp(m.starts_at)}`, `DTSTART:${stamp(m.starts_at)}`, `DTEND:${stamp(end)}`,
-    `SUMMARY:${clean(`${m.product_name} demo`)}`, `LOCATION:${clean(m.meeting_link ?? m.place ?? '')}`, `DESCRIPTION:${clean(`Arranged by ${platform}. Reference ${m.ref}.`)}`, 'END:VEVENT', 'END:VCALENDAR']
-  return lines.join('\r\n')
 }

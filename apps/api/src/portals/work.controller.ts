@@ -5,7 +5,9 @@ import { Upload } from '../account/account.controller.ts'
 import { OrdersService } from '../billing/orders.service.ts'
 import { QuotesService } from '../billing/quotes.service.ts'
 import { FilesService } from '../files/files.service.ts'
-import { calendarFile, DemosService } from '../pipeline/demos.service.ts'
+import { BookingService } from '../booking/booking.service.ts'
+import { calendarFile } from '../booking/meeting.ts'
+import { DemosService } from '../pipeline/demos.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
 import { type Actor, Db, must } from '../shared/core.ts'
 import { amount, Audience, bps, Can, Id, Input, link, Me, optionalText, text, uuid, when } from '../shared/http.ts'
@@ -20,13 +22,15 @@ const Quote = z.object({
   unitPrice: amount.optional(), taxBps: bps.optional(), overrideReason: optionalText(500),
   custom: z.array(z.object({ name: text(200), quantity, unitPrice: amount, unitNet: amount.optional(), recurring: z.boolean().default(false) })).max(20).optional(),
 })
+export const Booking = z.object({ kind: z.enum(['demo', 'call', 'setup', 'review']), startsAt: when, timeZone: text(60), note: optionalText(1000), phone: optionalText(40) })
+export const NewTime = z.object({ startsAt: when, timeZone: text(60) })
 const DealFile = Upload.extend({ purpose: z.enum(['requirement', 'proposal', 'contract', 'purchase_order', 'nda', 'other']), visibleTo: z.array(z.enum(['partner', 'customer'])).max(2).default([]) })
 
 /** Work on a deal that partners and the desk share. Each service checks what the caller's side may do. */
 @Audience('partner', 'platform') @Controller('work')
 export class WorkController {
   constructor(@Inject(Db) private db: Db, @Inject(PipelineService) private pipeline: PipelineService, @Inject(DemosService) private demos: DemosService, @Inject(QuotesService) private quotes: QuotesService,
-    @Inject(OrdersService) private orders: OrdersService, @Inject(FilesService) private files: FilesService) {}
+    @Inject(OrdersService) private orders: OrdersService, @Inject(FilesService) private files: FilesService, @Inject(BookingService) private booking: BookingService) {}
 
   @Put('deals/:id/people') @Can('deals') @HttpCode(204) assign(@Me() me: Actor, @Id() id: string, @Input(z.object({ ownerId: uuid.optional(), technicalId: uuid.optional() })) b: { ownerId?: string; technicalId?: string }) { return this.pipeline.assign(me, id, b) }
   @Post('deals/:id/files') @Can('deals') async file(@Me() me: Actor, @Id() id: string, @Input(DealFile) b: z.infer<typeof DealFile>) {
@@ -35,13 +39,18 @@ export class WorkController {
   }
 
   @Post('deals/:id/demos') @Can('deals') demo(@Me() me: Actor, @Id() id: string, @Input(Demo) b: z.infer<typeof Demo>) { return this.demos.request(me, id, b) }
+  @Post('deals/:id/bookings') @Can('deals') async book(@Me() me: Actor, @Id() id: string, @Input(Booking.extend({ attendees: optionalText(500) })) b: z.infer<typeof Booking> & { attendees?: string }) { await this.pipeline.authorize(me, id); return this.booking.forDeal(me, id, b) }
+  @Post('demos/:id/move') @Can('deals') @HttpCode(204) async move(@Me() me: Actor, @Id() id: string, @Input(NewTime) b: z.infer<typeof NewTime>) {
+    if (me.kind === 'partner') await must(this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, (tx) => tx.row(`SELECT 1 FROM partner_api.demos WHERE id = $1`, [id])), 'Meeting')
+    await this.booking.move(me, id, b.startsAt, b.timeZone)
+  }
   @Post('demos/:id/schedule') @Can('deals') @HttpCode(204) schedule(@Me() me: Actor, @Id() id: string, @Input(Plan) b: z.infer<typeof Plan>) { return this.demos.schedule(me, id, b) }
   @Post('demos/:id/confirm') @Can('deals') @HttpCode(204) confirm(@Me() me: Actor, @Id() id: string) { return this.demos.confirm(me, id) }
   @Post('demos/:id/complete') @Can('deals') @HttpCode(204) complete(@Me() me: Actor, @Id() id: string, @Input(Result) b: z.infer<typeof Result>) { return this.demos.complete(me, id, b) }
   @Post('demos/:id/close') @Can('deals') @HttpCode(204) close(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['no_show', 'cancelled']), reason: text(500) })) b: { status: 'no_show' | 'cancelled'; reason: string }) { return this.demos.close(me, id, b.status, b.reason) }
   @Get('demos/:id/calendar') async calendar(@Me() me: Actor, @Id() id: string, @Res() res: Response) {
     const m = me.kind === 'platform'
-      ? await this.db.system((tx) => tx.row(`SELECT m.*, p.name AS product_name FROM core.demos m JOIN core.opportunities o ON o.id = m.opportunity_id JOIN core.products p ON p.id = o.product_id WHERE m.id = $1`, [id]))
+      ? await this.db.system((tx) => tx.row(`SELECT m.*, p.name AS product_name FROM core.demos m LEFT JOIN core.opportunities o ON o.id = m.opportunity_id LEFT JOIN core.products p ON p.id = coalesce(m.product_id, o.product_id) WHERE m.id = $1`, [id]))
       : await this.db.run({ as: me.kind, orgId: me.orgId, userId: me.userId }, (tx) => tx.row(`SELECT * FROM partner_api.demos WHERE id = $1`, [id]))
     sendCalendar(res, await must(Promise.resolve(m?.starts_at ? m : undefined), 'Scheduled demo'))
   }

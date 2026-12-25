@@ -54,7 +54,12 @@ erDiagram
   products ||--o{ content_items : "is explained by"
   products ||--o{ courses : "is taught in"
   courses ||--o{ course_results : gives
-  opportunities ||--o{ demos : has
+  opportunities |o--o{ demos : has
+  enquiries |o--o{ demos : "is booked as"
+  users ||--o| staff_calendars : keeps
+  staff_calendars ||--o{ staff_hours : "is open in"
+  users ||--o{ time_off : takes
+  users |o--o{ demos : holds
   opportunities ||--o{ quotes : "has versions of"
   quotes |o--o| orders : "becomes when accepted"
   orders ||--o{ onboarding_steps : needs
@@ -66,6 +71,8 @@ erDiagram
 ```
 
 A conversation of kind `customer` is read by the customer, their partner and the desk. One of kind `team` is read by the partner and the desk only. `inbound_emails` keeps every arriving email and what became of it.
+
+`demos` holds every meeting: demo, call, setup session and review. The table kept its first name. A meeting without a deal moves into the deal when one opens. `busy` is filled by the database for planned meetings and carries the rule that one person has one meeting at a time.
 
 A customer account is an organization of kind `customer`. It is not tied to one `customers` row: confirmed email addresses decide which deals it opens.
 

@@ -97,13 +97,13 @@ export async function notifyDesk(tx: Tx, n: Omit<Notice, 'orgId'>): Promise<void
 export const appUrl = (path = ''): string => `${(process.env.APP_URL ?? 'http://localhost:3000').replace(/\/$/, '')}${path}`
 
 /** `above` is printed before the template, where an answer ends. */
-export interface Mail { to: string; orgId?: string | null; template: string; values: Record<string, string>; replyTo?: string; above?: string }
+export interface Mail { to: string; orgId?: string | null; template: string; values: Record<string, string>; replyTo?: string; above?: string; calendar?: string }
 /** Fills a template the platform can edit, and queues it. Delivery happens after the transaction, with retries. */
 export async function queueEmail(tx: Tx, m: Mail): Promise<void> {
   const t = await must(tx.row(`SELECT t.subject, t.body, o.name AS platform FROM core.message_templates t, core.organizations o WHERE t.key = $1 AND o.kind = 'platform'`, [m.template]), 'Message template')
   const values: Record<string, string> = { platform: t.platform, app: appUrl(), ...m.values }
   const fill = (s: string) => s.replace(/\{(\w+)\}/g, (all, k) => values[k] ?? all)
-  await tx.rows(`INSERT INTO core.outbox (channel, recipient, org_id, subject, body, reply_to) VALUES ('email', $1, $2, $3, $4, $5)`, [m.to, m.orgId ?? null, fill(t.subject).replace(/[\r\n]+/g, ' '), (m.above ? `${m.above}\n\n` : '') + fill(t.body), m.replyTo ?? null])
+  await tx.rows(`INSERT INTO core.outbox (channel, recipient, org_id, subject, body, reply_to, calendar) VALUES ('email', $1, $2, $3, $4, $5, $6)`, [m.to, m.orgId ?? null, fill(t.subject).replace(/[\r\n]+/g, ' '), (m.above ? `${m.above}\n\n` : '') + fill(t.body), m.replyTo ?? null, m.calendar ?? null])
 }
 async function queueWebhooks(tx: Tx, orgId: string, event: Record<string, unknown>): Promise<void> {
   await tx.rows(`INSERT INTO core.outbox (channel, recipient, webhook_id, org_id, subject, body) SELECT 'webhook', url, id, org_id, $2, $3 FROM core.webhooks WHERE org_id = $1 AND active`, [orgId, event.type, toJson({ ...event, at: new Date().toISOString() })])

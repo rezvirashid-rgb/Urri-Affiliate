@@ -225,6 +225,12 @@ try {
   now = realNow
   await meet(rafi, delta, 'Shift planning for 150 staff', 'Omar Said, operations manager', 4)
   for (const [n, hour] of [[3, 8], [5, 10], [6, 13]]) await desk('POST', '/work/demo-slots', { offerId: offerOf[hr], startsAt: later(n!, hour), minutes: 45, mode: 'online' })
+  // The desk's own hours, and two meetings booked from them: one by a visitor through a partner's link, one by a customer.
+  const week = [1, 2, 3, 4, 5].flatMap((weekday) => [{ weekday, from: '09:00', to: '13:00' }, { weekday, from: '14:00', to: '18:00' }])
+  await desk('PUT', '/desk/calendar', { timeZone: 'Asia/Dhaka', kinds: ['demo', 'call', 'setup', 'review'], meetingLink: 'https://meet.example/desk', hours: week })
+  const free = async (kind: string, nth: number) => ({ kind, timeZone: 'Asia/Singapore', startsAt: (await http('GET', '/public/times')).find((k: Json) => k.kind === kind).times[nth] })
+  await http('POST', '/public/bookings', { ...await free('demo', 9), product: 'people-desk', code, companyName: 'Harbour Clinic', country: 'SG', contactName: 'Mei Tan', contactEmail: 'mei@harbourclinic.example', note: 'We have 60 staff in three shifts.', consent: true })
+  await account('POST', `/portal/me/deals/${lotus}/bookings`, { ...await free('review', 30), note: 'How the first months went' })
   await sweep()
   console.log(`Demo data loaded. Sign in with password "${PASSWORD}":\n  desk@demo.test    platform\n  rafi@demo.test    sales partner\n  lumen@demo.test   sales partner with a team\n  mira@demo.test    sales partner invited by lumen\nCustomer pages: /c/${lotusPage} and /pay/${abcOrder.customerToken}`)
 } finally {

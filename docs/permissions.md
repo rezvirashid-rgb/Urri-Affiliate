@@ -14,6 +14,7 @@
 | Confirm a win or a delivery | | ✓ | ✓ | ✓ |
 | Write to a customer | Own deals and enquiries | ✓ | ✓ | ✓ |
 | Read and join every conversation | | ✓ | ✓ | ✓ |
+| Keep own booking hours and time off | | ✓ | ✓ | ✓ |
 | Review held messages, unplaced emails and files | | ✓ | ✓ | ✓ |
 | Record payments, refunds, holds and payouts | | | ✓ | ✓ |
 | Change rules, allow a regulated country | | | | ✓ |

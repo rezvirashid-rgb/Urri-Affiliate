@@ -48,7 +48,7 @@ export async function loadReference(db: Database, admin: { name: string; email: 
       ['quote', 'Quote for a customer', 'Your quote {quote}', `${hello}Your quote {quote} is ready. You can read, accept or decline it until {until}:\n{link}\n\nThis link is private to you.${bye}`],
       ['invoice', 'Invoice for a customer', 'Invoice {invoice} for {amount}', `${hello}Invoice {invoice} for {amount} is ready. See it and pay here:\n{link}\n\nThis link is private to you.${bye}`],
       ['receipt', 'Payment received', 'We received your payment for {invoice}', `${hello}Thank you. We received {amount} for invoice {invoice}.${bye}`],
-      ['demo', 'Demo details for a customer', 'Your {product} demo', `${hello}Your demo of {product} is on {when} (UTC). Details and calendar file:\n{link}${bye}`],
+      ['meeting', 'Meeting booked, moved, cancelled or tomorrow', '{what}: {when}', `${hello}{intro}\n\n{what}\n{when}\n{where}\n\nSee the details, move it or cancel it:\n{link}${bye}`],
       ['customer_link', 'Private page for a customer', 'Your page at {platform}', `${hello}Follow your enquiry, quotes, orders and support requests here:\n{link}\n\nThis link is private to you.${bye}`],
       ['customer_update', 'News for a customer', '{title}', `{title}${bye}`],
       ['enquiry', 'Enquiry received', 'We received your enquiry about {product}', `${hello}Thank you for asking about {product}. Your reference is {ref}. {partner} will contact you soon.${bye}`],

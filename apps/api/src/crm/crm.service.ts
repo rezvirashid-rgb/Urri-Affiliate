@@ -13,6 +13,8 @@ export interface ProspectInput {
 }
 export interface ContactInput { name: string; title?: string; email?: string; phone?: string; buyingRole: string; preferredChannel?: string; consent: boolean }
 export interface EnquiryInput { companyName: string; country: string; website?: string; contactName: string; contactEmail: string; contactPhone?: string; message: string; wantsDemo: boolean; wantsQuote?: boolean }
+/** Where an enquiry came from. `quiet`: another email already tells the customer. */
+export interface EnquirySource { code?: string; customerId?: string; partnerOrgId?: string; accountId?: string; conversationId?: string; quiet?: boolean }
 
 /** A partner's own customer list, its referral links, and the enquiries they bring in. */
 @Injectable()
@@ -82,32 +84,31 @@ export class CrmService {
     await this.db.system((tx) => tx.rows(`INSERT INTO core.link_visits (link_id, day, visits) SELECT id, $2, 1 FROM core.referral_links WHERE code = $1 AND active ON CONFLICT (link_id, day) DO UPDATE SET visits = core.link_visits.visits + 1`, [code, this.clock.now()]))
   }
   /** Someone asked about a product. Through a referral page it goes straight to that partner; otherwise the platform picks one. */
-  async enquire(slug: string, e: EnquiryInput, from: { code?: string; customerId?: string; partnerOrgId?: string; accountId?: string; conversationId?: string } = {}): Promise<{ ref: string; id: string }> {
-    return this.db.system(async (tx) => {
-      const p = await must(tx.row(`SELECT id, name FROM core.products WHERE slug = $1 AND status = 'published'`, [slug]), 'Product')
-      // A customer who came through a partner's link stays with that partner for every product the partner sells.
-      const account = from.accountId ? await tx.row(`SELECT referral_link_id AS id, referred_partner_id AS partner_org_id FROM core.organizations WHERE id = $1 AND referred_partner_id IS NOT NULL`, [from.accountId]) : undefined
-      const link = account ?? (from.code ? await tx.row(`SELECT id, partner_org_id FROM core.referral_links WHERE code = $1 AND active`, [from.code]) : undefined)
-      const wanted = link?.partner_org_id ?? from.partnerOrgId
-      // A partner who may no longer sell this product does not receive the enquiry.
-      const partner = wanted ? await tx.row(`SELECT o.id, o.name FROM core.organizations o JOIN core.partnerships ps ON ps.partner_org_id = o.id AND ps.product_id = $2 AND ps.status = 'approved' WHERE o.id = $1 AND o.status = 'active'`, [wanted, p.id]) : undefined
-      const row = await must(tx.row(`INSERT INTO core.enquiries (product_id, link_id, referred_by_customer_id, company_name, country, website, contact_name, contact_email, contact_phone, message, wants_demo, created_at, wants_quote) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
-        [p.id, link?.id ?? null, from.customerId ?? null, e.companyName, e.country, e.website ?? null, e.contactName, e.contactEmail, e.contactPhone ?? null, e.message, e.wantsDemo, this.clock.now(), e.wantsQuote ?? false]), 'Enquiry')
-      // Someone who wrote by email is already in a conversation. Everyone else starts one with this question.
-      if (from.conversationId) await must(tx.row(`UPDATE core.conversations SET enquiry_id = $2, product_id = $3, subject = $4, contact_name = $5 WHERE id = $1 AND enquiry_id IS NULL RETURNING id`, [from.conversationId, row.id, p.id, `${p.name} (${row.ref})`, e.contactName]), 'Conversation')
-      else {
-        const user = from.accountId ? await tx.row(`SELECT id FROM core.users WHERE email = $1`, [e.contactEmail]) : undefined
-        const talk = await this.talks.open(tx, { kind: 'customer', subject: `${p.name} (${row.ref})`, productId: p.id, enquiryId: row.id, contactName: e.contactName, contactEmail: e.contactEmail })
-        // A recommendation is not the contact person's own text.
-        if (!from.customerId) await this.talks.add(tx, { kind: 'customer', name: e.contactName, email: e.contactEmail, userId: user?.id, orgId: from.accountId }, talk, e.message, { quiet: true })
-      }
-      if (partner) await this.give(tx, row, partner.id, p.name)
-      else await openTask(tx, { key: `enquiry:${row.id}`, kind: 'assign_enquiry', title: `Answer ${row.ref}, or choose a partner for it (${p.name}, ${e.country})`, dueAt: addDays(this.clock.now(), 1) })
-      const { name: platform } = await must(tx.row(`SELECT name FROM core.organizations WHERE kind = 'platform'`), 'Platform')
-      if (!from.conversationId) await queueEmail(tx, { to: e.contactEmail, template: 'enquiry', values: { name: e.contactName, product: p.name, ref: row.ref, partner: partner?.name ?? platform } })
-      await recordEvent(tx, 'customer', { type: 'enquiry.received', subject: ['enquiry', row.id], partnerOrgId: partner?.id, summary: `Enquiry ${row.ref} received` })
-      return { ref: row.ref, id: row.id }
-    })
+  enquire(slug: string, e: EnquiryInput, from: EnquirySource = {}): Promise<{ ref: string; id: string }> { return this.db.system((tx) => this.receive(tx, slug, e, from)) }
+  async receive(tx: Tx, slug: string, e: EnquiryInput, from: EnquirySource): Promise<{ ref: string; id: string; productId: string; partnerOrgId?: string }> {
+    const p = await must(tx.row(`SELECT id, name FROM core.products WHERE slug = $1 AND status = 'published'`, [slug]), 'Product')
+    // A customer who came through a partner's link stays with that partner for every product the partner sells.
+    const account = from.accountId ? await tx.row(`SELECT referral_link_id AS id, referred_partner_id AS partner_org_id FROM core.organizations WHERE id = $1 AND referred_partner_id IS NOT NULL`, [from.accountId]) : undefined
+    const link = account ?? (from.code ? await tx.row(`SELECT id, partner_org_id FROM core.referral_links WHERE code = $1 AND active`, [from.code]) : undefined)
+    const wanted = link?.partner_org_id ?? from.partnerOrgId
+    // A partner who may no longer sell this product does not receive the enquiry.
+    const partner = wanted ? await tx.row(`SELECT o.id, o.name FROM core.organizations o JOIN core.partnerships ps ON ps.partner_org_id = o.id AND ps.product_id = $2 AND ps.status = 'approved' WHERE o.id = $1 AND o.status = 'active'`, [wanted, p.id]) : undefined
+    const row = await must(tx.row(`INSERT INTO core.enquiries (product_id, link_id, referred_by_customer_id, company_name, country, website, contact_name, contact_email, contact_phone, message, wants_demo, created_at, wants_quote) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+      [p.id, link?.id ?? null, from.customerId ?? null, e.companyName, e.country, e.website ?? null, e.contactName, e.contactEmail, e.contactPhone ?? null, e.message, e.wantsDemo, this.clock.now(), e.wantsQuote ?? false]), 'Enquiry')
+    // Someone who wrote by email is already in a conversation. Everyone else starts one with this question.
+    if (from.conversationId) await must(tx.row(`UPDATE core.conversations SET enquiry_id = $2, product_id = $3, subject = $4, contact_name = $5 WHERE id = $1 AND enquiry_id IS NULL RETURNING id`, [from.conversationId, row.id, p.id, `${p.name} (${row.ref})`, e.contactName]), 'Conversation')
+    else {
+      const user = from.accountId ? await tx.row(`SELECT id FROM core.users WHERE email = $1`, [e.contactEmail]) : undefined
+      const talk = await this.talks.open(tx, { kind: 'customer', subject: `${p.name} (${row.ref})`, productId: p.id, enquiryId: row.id, contactName: e.contactName, contactEmail: e.contactEmail })
+      // A recommendation is not the contact person's own text.
+      if (!from.customerId) await this.talks.add(tx, { kind: 'customer', name: e.contactName, email: e.contactEmail, userId: user?.id, orgId: from.accountId }, talk, e.message, { quiet: true })
+    }
+    if (partner) await this.give(tx, row, partner.id, p.name)
+    else await openTask(tx, { key: `enquiry:${row.id}`, kind: 'assign_enquiry', title: `Answer ${row.ref}, or choose a partner for it (${p.name}, ${e.country})`, dueAt: addDays(this.clock.now(), 1) })
+    const { name: platform } = await must(tx.row(`SELECT name FROM core.organizations WHERE kind = 'platform'`), 'Platform')
+    if (!from.conversationId && !from.quiet) await queueEmail(tx, { to: e.contactEmail, template: 'enquiry', values: { name: e.contactName, product: p.name, ref: row.ref, partner: partner?.name ?? platform } })
+    await recordEvent(tx, 'customer', { type: 'enquiry.received', subject: ['enquiry', row.id], partnerOrgId: partner?.id, summary: `Enquiry ${row.ref} received` })
+    return { ref: row.ref, id: row.id, productId: p.id, partnerOrgId: partner?.id }
   }
   /** Someone wrote by email without saying which product. The desk fills in the rest, and it becomes an enquiry like any other. */
   async enquiryFromMail(conversationId: string, e: { product: string; companyName: string; country: string; contactName: string }): Promise<{ ref: string; id: string }> {
@@ -140,7 +141,7 @@ export class CrmService {
       [partnerOrgId, e.company_name, e.country, e.website, named ? 'Our team is checking this question. You will see it under Messages.' : e.message, e.link_id ? 'Referral link' : e.referred_by_customer_id ? 'Customer recommendation' : 'Platform enquiry', e.product_id, this.clock.now()]), 'Customer')
     await tx.rows(`INSERT INTO core.prospect_contacts (prospect_id, name, email, phone, consent, consent_at) VALUES ($1, $2, $3, $4, true, $5)`, [p.id, e.contact_name, e.contact_email, e.contact_phone, this.clock.now()])
     await tx.rows(`UPDATE core.enquiries SET partner_org_id = $2, prospect_id = $3 WHERE id = $1`, [e.id, partnerOrgId, p.id])
-    await tx.rows(`UPDATE core.conversations SET partner_org_id = $2 WHERE enquiry_id = $1`, [e.id, partnerOrgId])
+    for (const t of ['conversations', 'demos']) await tx.rows(`UPDATE core.${t} SET partner_org_id = $2 WHERE enquiry_id = $1`, [e.id, partnerOrgId])
     await notify(tx, { orgId: partnerOrgId, action: 'leads', title: `New enquiry about ${product} from ${e.company_name}${e.wants_demo ? ', asking for a demo' : e.wants_quote ? ', asking for a quote' : ''}`, place: 'prospects', email: true })
   }
 }

@@ -1,10 +1,12 @@
 import { ORG_ROLES } from '@app/domain'
 import { Controller, Delete, Get, HttpCode, Inject, Post, Put } from '@nestjs/common'
 import { z } from 'zod'
+import { BookingService } from '../booking/booking.service.ts'
 import { CrmService } from '../crm/crm.service.ts'
 import { IdentityService } from '../identity/identity.service.ts'
 import { type Actor, Db, must } from '../shared/core.ts'
 import { Audience, Can, country, email, Id, Input, limit, Me, optionalText, text } from '../shared/http.ts'
+import { Booking } from './work.controller.ts'
 
 type Customer = Actor<'customer'>
 const Question = z.object({ product: text(120), message: text(), phone: optionalText(40), wantsDemo: z.boolean().default(false), wantsQuote: z.boolean().default(false), consent: z.literal(true, 'Please confirm that we may contact you') })
@@ -13,7 +15,7 @@ const Company = z.object({ name: text(200), country, website: optionalText(200) 
 /** What a signed-in customer has besides their orders: questions, saved products and their team. Orders use the same routes as a private link, under /portal/me. */
 @Audience('customer') @Controller('my')
 export class MyController {
-  constructor(@Inject(Db) private db: Db, @Inject(CrmService) private crm: CrmService, @Inject(IdentityService) private identity: IdentityService) {}
+  constructor(@Inject(Db) private db: Db, @Inject(CrmService) private crm: CrmService, @Inject(IdentityService) private identity: IdentityService, @Inject(BookingService) private booking: BookingService) {}
 
   @Get() home(@Me() me: Customer) {
     return this.db.run({ as: 'customer', accountId: me.orgId }, async (tx) => ({
@@ -23,8 +25,16 @@ export class MyController {
   }
   @Post('enquiries') async ask(@Me() me: Customer, @Input(Question) b: z.infer<typeof Question>) {
     limit(`enquiry:${me.orgId}`, 20, 60)
+    return this.crm.enquire(b.product, { ...await this.contact(me, b.phone), message: b.message, wantsDemo: b.wantsDemo, wantsQuote: b.wantsQuote }, { accountId: me.orgId })
+  }
+  @Post('bookings') async book(@Me() me: Customer, @Input(Booking.extend({ product: text(120) })) b: z.infer<typeof Booking> & { product: string }) {
+    limit(`booking:${me.orgId}`, 20, 60)
+    const who = await this.contact(me, b.phone)
+    return this.booking.fromEnquiry(b.product, { ...b, phone: b.phone ?? who.contactPhone }, who, { accountId: me.orgId })
+  }
+  private async contact(me: Customer, phone?: string) {
     const who = await must(this.db.system((tx) => tx.row(`SELECT u.email, u.phone, o.country, o.website FROM core.users u, core.organizations o WHERE u.id = $1 AND o.id = $2`, [me.userId, me.orgId])), 'Account')
-    return this.crm.enquire(b.product, { companyName: me.orgName, country: who.country, website: who.website ?? undefined, contactName: me.userName, contactEmail: who.email, contactPhone: b.phone ?? who.phone ?? undefined, message: b.message, wantsDemo: b.wantsDemo, wantsQuote: b.wantsQuote }, { accountId: me.orgId })
+    return { companyName: me.orgName, country: who.country as string, website: who.website as string ?? undefined, contactName: me.userName, contactEmail: who.email as string, contactPhone: phone ?? who.phone as string ?? undefined }
   }
   @Post('saved/:id') @HttpCode(204) async save(@Me() me: Customer, @Id() id: string) {
     await must(this.db.run({ as: 'customer' }, (tx) => tx.row(`SELECT id FROM customer_api.products WHERE id = $1`, [id])), 'Product')

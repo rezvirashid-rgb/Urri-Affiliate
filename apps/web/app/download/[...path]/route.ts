@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import { api } from '@/lib/api.ts'
 
 const ID = '[\\w-]+'
-const ALLOWED = [`account/files/${ID}`, `desk/files/${ID}`, `work/demos/${ID}/calendar`, 'insights/export/[a-z]+', 'desk/sales/export', `portal/${ID}/files/${ID}`, `portal/${ID}/demos/${ID}/calendar`, `public/files/${ID}`].map((p) => new RegExp(`^${p}$`))
+const ALLOWED = [`account/files/${ID}`, `desk/files/${ID}`, `work/demos/${ID}/calendar`, 'insights/export/[a-z]+', 'desk/sales/export', `portal/${ID}/files/${ID}`, `portal/${ID}/demos/${ID}/calendar`, `public/files/${ID}`, 'public/meetings/[0-9a-f]{64}/calendar'].map((p) => new RegExp(`^${p}$`))
 const KEEP = ['content-type', 'content-disposition', 'content-security-policy', 'x-content-type-options', 'cache-control']
 
 /** Hands over a file with the visitor's own session. The API decides whether they may have it. */

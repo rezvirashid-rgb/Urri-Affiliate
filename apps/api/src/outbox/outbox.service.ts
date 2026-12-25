@@ -32,13 +32,13 @@ export class OutboxService {
     const secrets = new Map((await this.db.system((tx) => tx.rows(`SELECT id, secret, active FROM core.webhooks WHERE id = ANY ($1)`, [due.map((m) => m.webhook_id).filter(Boolean)]))).map((w) => [w.id, w]))
     const results = await Promise.all(due.map(async (m) => {
       try {
-        if (m.channel === 'email') await this.mail!.sendMail({ from: process.env.MAIL_FROM ?? 'no-reply@localhost', to: m.recipient, replyTo: m.reply_to ?? process.env.INBOUND_ADDRESS, subject: m.subject, text: m.body })
+        if (m.channel === 'email') await this.mail!.sendMail({ from: process.env.MAIL_FROM ?? 'no-reply@localhost', to: m.recipient, replyTo: m.reply_to ?? process.env.INBOUND_ADDRESS, subject: m.subject, text: m.body, ...(m.calendar && { attachments: [{ filename: 'meeting.ics', content: m.calendar, contentType: 'text/calendar; charset=utf-8' }] }) })
         else {
           const hook = secrets.get(m.webhook_id)
           if (!hook?.active) throw new Error('This webhook was turned off')
           await post(m.recipient, m.body, { 'x-event': m.subject, 'x-delivery': m.id, 'x-signature': createHmac('sha256', hook.secret).update(m.body).digest('hex') })
         }
-        await this.db.system((tx) => tx.rows(`UPDATE core.outbox SET status = 'sent', sent_at = now(), body = '', error = NULL WHERE id = $1`, [m.id]))
+        await this.db.system((tx) => tx.rows(`UPDATE core.outbox SET status = 'sent', sent_at = now(), body = '', calendar = NULL, error = NULL WHERE id = $1`, [m.id]))
         return true
       } catch (e) {
         const last = m.attempts >= MAX_ATTEMPTS

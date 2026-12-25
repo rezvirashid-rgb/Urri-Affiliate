@@ -22,9 +22,10 @@ flowchart LR
 | `apps/api/admin` | Staff, plans, tax rates, categories, sales processes, email texts |
 | `apps/api/catalogue` | Suppliers, purchase prices, products, spreadsheet import, prices, commission policies, partnerships, supplier replacement, listing details, options, exclusivity, sales material, courses |
 | `apps/api/crm` | A partner's own customers, contacts, referral links, enquiries |
+| `apps/api/booking` | Team hours, free times, bookings, moving, cancelling, calendar files |
 | `apps/api/conversations` | Messages between customer, partner and desk, held texts, arriving email |
 | `apps/api/leads` | Registration, duplicate check, score, warnings, decision |
-| `apps/api/pipeline` | Stages, activities, shares, demos |
+| `apps/api/pipeline` | Stages, activities, shares, demo requests and results |
 | `apps/api/billing` | Quotes, orders, invoices, payments, refunds, chargebacks, ledger, plan fees, payouts |
 | `apps/api/customers` | Private customer links, customer accounts, and everything a customer can do in both |
 | `apps/api/support` | Support requests, disputes and appeals |
@@ -75,3 +76,11 @@ Implement `PaymentProvider` in `apps/api/src/billing/providers.ts`, which verifi
 - **API keys.** An account whose plan allows it can create a key. It works like that person's session and is limited by the same views.
 - **Webhooks.** Each delivery is signed with the secret shown once when the address is added.
 - **Assistant.** It sees only what the calling partner can already read, so it cannot reveal a hidden supplier. Its drafts are for a person to check, and nothing is sent automatically.
+
+## Booking
+
+`packages/domain/src/booking.ts` works out free times from a person's weekly hours, time off, planned meetings, notice and break. It works on that person's own clock, so nine o'clock stays nine o'clock when summer time starts. `GET /public/times` gives the union for the whole team, as moments only.
+
+A booking works the times out again, waits its turn, and goes to the free person with the fewest meetings ahead. The database refuses an overlap in any case. The booker gets an email in their own time zone with a calendar file, and a link that moves or cancels this one meeting. A later calendar file has the same id and a higher number, so calendar apps replace the entry.
+
+To sync with Google or Microsoft later, add their busy times to `busy` in `BookingService.free` and write the meeting out in `ready` and `tell`. Nothing else needs to know.

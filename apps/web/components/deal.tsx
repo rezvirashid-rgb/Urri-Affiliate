@@ -2,6 +2,7 @@ import { invoiceTotals } from '@app/domain'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import type { Row } from '@/lib/api.ts'
+import { Book, freeTimes, kindName, modeName, When } from '@/components/booking.tsx'
 import { Field, Form, Open, Repeat } from './form.tsx'
 import { AddTask, amountOf, billing, Choices, day, Empty, label, moment, Money, Stars, Status, Table, Todo } from './ui.tsx'
 
@@ -11,28 +12,30 @@ export const MODES: Array<[string, string]> = [['online', 'Online'], ['in_person
 const lines = (rows: Array<[string, ReactNode]>) => rows.filter(([, v]) => v).map(([k, v]) => <p key={k}><strong>{k}:</strong> {v}</p>)
 
 /** One demo with everything its viewer may do next. */
-export function Demo({ d, side, act, team = [], children }: { d: Row; side: Side; act: boolean; team?: Row[]; children?: ReactNode }) {
+export function Demo({ d, side, act, team = [], title, children }: { d: Row; side: Side; act: boolean; team?: Row[]; title?: ReactNode; children?: ReactNode }) {
   const base = `/work/demos/${d.id}`, open = ['requested', 'scheduled', 'confirmed'].includes(d.status), set = d.status === 'scheduled' || d.status === 'confirmed'
   const past = d.starts_at && new Date(d.starts_at) < new Date()
-  return <li><div className="title"><h3>{d.ref}</h3><Status v={d.status} label={d.status === 'confirmed' ? 'Confirmed with the customer' : undefined} /><small>{d.mode === 'online' ? 'Online' : 'In person'}, {when(d)}</small></div>
+  return <li><div className="title"><h3>{title ?? `${kindName(d.kind)} ${d.ref}`}</h3><Status v={d.status} label={d.status === 'confirmed' ? 'Confirmed with the customer' : undefined} /><small>{modeName(d.mode)}, <When m={d} /></small></div>
     {children}
-    {lines([['Who attends', d.attendees], ['Show', d.focus], ['Presenter', d.presenter], ['Place', d.place], ['Meeting link', d.meeting_link && <a href={d.meeting_link} rel="noreferrer">{d.meeting_link}</a>], ['Result', d.outcome], ['Attended', d.attended], ['Open questions', d.questions], ['Next step', d.next_step], ['Recording', d.recording_link && <a href={d.recording_link} rel="noreferrer">Watch</a>], ['Customer rating', d.rating && <Stars v={d.rating} />], ['Customer comment', d.feedback]])}
+    {lines([['Who attends', d.attendees], [d.kind === 'demo' ? 'Show' : 'About', d.focus], ['Presenter', d.presenter], [d.mode === 'phone' ? 'Call this number' : 'Place', d.place], ['Meeting link', d.meeting_link && <a href={d.meeting_link} rel="noreferrer">{d.meeting_link}</a>], ['Result', d.outcome], ['Attended', d.attended], ['Open questions', d.questions], ['Next step', d.next_step], ['Recording', d.recording_link && <a href={d.recording_link} rel="noreferrer">Watch</a>], ['Customer rating', d.rating && <Stars v={d.rating} />], ['Customer comment', d.feedback]])}
     {d.starts_at && open && <p><a href={`/download/${base.slice(1)}/calendar`}>Add to calendar</a></p>}
     {act && open && <div className="moves">
       {side !== 'partner' && <Open label={set ? 'Move or edit' : 'Set the time'}><Form to={{ path: `${base}/schedule`, done: 'Time saved' }} submit="Save time">
         <Field label="Start (UTC)"><input name="startsAt:utc" type="datetime-local" defaultValue={d.starts_at?.slice(0, 16)} required /></Field>
         <Field label="Minutes"><input name="minutes:int" type="number" min={10} max={480} defaultValue={d.minutes ?? 45} required /></Field>
-        {d.mode === 'online' ? <Field label="Meeting link" wide><input name="meetingLink" type="url" placeholder="https://" defaultValue={d.meeting_link ?? ''} /></Field> : <Field label="Place" wide><input name="place" defaultValue={d.place ?? ''} /></Field>}
-        {team.length > 0 && <Field label="Presenter"><select name="presenterId" defaultValue={d.presenter_id ?? ''}><option value="">Not chosen</option>{team.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>}</Form></Open>}
+        {d.mode === 'online' ? <Field label="Meeting link" wide><input name="meetingLink" type="url" placeholder="https://" defaultValue={d.meeting_link ?? ''} /></Field> : <Field label={d.mode === 'phone' ? 'Phone number' : 'Place'} wide><input name="place" defaultValue={d.place ?? ''} /></Field>}
+        {team.length > 0 && <Field label="Presenter"><select name="presenterId" defaultValue={d.presenter_id ?? ''}><option value="">Me</option>{team.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>}</Form></Open>}
       {d.status === 'scheduled' && <Form to={{ path: `${base}/confirm`, done: 'Confirmed. The customer receives the details by email.' }} submit="Confirm with the customer" quiet />}
       {set && past && <Open label="Record the result"><Form to={{ path: `${base}/complete`, done: 'Result saved' }} submit="Save result">
         <Field label="Who came" wide><input name="attended" required /></Field><Field label="How it went" wide><textarea name="outcome" rows={3} required /></Field>
         <Field label="Open questions" wide><textarea name="questions" rows={2} /></Field><Field label="Next step"><input name="nextStep" /></Field><Field label="Recording link"><input name="recordingLink" type="url" placeholder="https://" /></Field></Form></Open>}
       <Open label={past ? 'It did not happen' : 'Cancel'}><Form to={{ path: `${base}/close`, done: 'Saved' }} submit="Save" danger><Field label="What happened"><select name="status">{past && <option value="no_show">Customer did not come</option>}<option value="cancelled">Cancelled</option></select></Field><Field label="Reason" wide><input name="reason" required /></Field></Form></Open></div>}</li>
 }
-export function Demos({ deal, demos, side, act, slots = [], team }: { deal: Row; demos: Row[]; side: Side; act: boolean; slots?: Row[]; team?: Row[] }) {
+export async function Demos({ deal, demos, side, act, slots = [], team }: { deal: Row; demos: Row[]; side: Side; act: boolean; slots?: Row[]; team?: Row[] }) {
+  const kinds = act ? await freeTimes() : []
   const closed = deal.stage_type === 'won' || deal.stage_type === 'lost'
-  return <section><h2>Demos</h2>{demos.length === 0 ? <Empty>No demo yet.</Empty> : <ul className="review">{demos.map((d) => <Demo key={d.id} d={d} side={side} act={act} team={team} />)}</ul>}
+  return <section><h2>Meetings</h2>{demos.length === 0 ? <Empty>No meeting yet.</Empty> : <ul className="review">{demos.map((d) => <Demo key={d.id} d={d} side={side} act={act} team={team} />)}</ul>}
+    {act && <Book path={`/work/deals/${deal.id}/bookings`} kinds={kinds} label="Book a free time" attendees />}
     {act && !closed && <Open label="Request a demo"><Form to={{ path: `/work/deals/${deal.id}/demos`, done: 'Demo requested' }} submit="Request demo">
       {slots.length > 0 && <Field label="Free time" wide><select name="slotId"><option value="">None of these, I suggest a time</option>{slots.map((s) => <option key={s.id} value={s.id}>{when(s)}, {s.mode === 'online' ? 'online' : 'in person'}</option>)}</select></Field>}
       <Field label="How"><select name="mode"><Choices from={MODES} /></select></Field>
@@ -91,7 +94,7 @@ export function DealTasks({ tasks, team, dealId, side, base }: { tasks: Row[]; t
 }
 export function People({ deal, team }: { deal: Row; team: Row[] }) {
   if (team.length < 2) return null
-  return <Open label="Change who works on this"><Form to={{ method: 'PUT', path: `/work/deals/${deal.id}/people`, done: 'Saved' }} submit="Save person"><Field label="Salesperson"><select name="ownerId" defaultValue={deal.partner_user_id ?? ''}><option value="">Not chosen</option>{team.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field></Form></Open>
+  return <Open label="Change who works on this"><Form to={{ method: 'PUT', path: `/work/deals/${deal.id}/people`, done: 'Saved' }} submit="Save person"><Field label="Salesperson"><select name="ownerId" defaultValue={deal.partner_user_id ?? ''}><option value="">Me</option>{team.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field></Form></Open>
 }
 
 /** Email, phone and WhatsApp open in the person's own app, and only where the customer allowed it. */
