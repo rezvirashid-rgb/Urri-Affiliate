@@ -20,6 +20,7 @@ export default async function Links() {
         <p><a href={`/r/${l.code}`}>{site.replace(/^https?:\/\//, '')}/r/{l.code}</a> <Copy text={`/r/${l.code}`} label="Copy link" /></p>
         {l.state === 'active' && <p className="share"><span>Share on</span> <a href={`https://wa.me/?text=${encodeURIComponent(`${site}/r/${l.code}`)}`} target="_blank" rel="noreferrer">WhatsApp</a> <a href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(`${site}/r/${l.code}`)}`} target="_blank" rel="noreferrer">Facebook</a> <a href={`mailto:?subject=${encodeURIComponent(l.product_name)}&body=${encodeURIComponent(`${site}/r/${l.code}`)}`}>Email</a></p>}
         <p>{many(l.visits, 'visit')}, {l.enquiries} {l.enquiries === 1 ? 'enquiry' : 'enquiries'}, {many(l.leads, 'lead')}, {l.won} won</p>
+        {l.late_visits > 0 && <p><small>{many(l.late_visits, 'visit')} after it stopped working. These are not credited to you.</small></p>}
         {l.ends_on && <p><small>{l.state === 'expired' ? 'Ended' : 'Ends'} on {day(l.ends_on)}. Visitors after that are told the link has ended.</small></p>}
         <div className="moves"><Open label="Show the code"><div className="qr" role="img" aria-label={`Code for ${l.campaign}`} dangerouslySetInnerHTML={{ __html: squares[i]! }} /></Open>
           {may && <Form to={{ method: 'PUT', path: `/partner/links/${l.id}`, done: 'Saved' }} submit={l.active ? 'Pause link' : 'Start again'} quiet><input type="hidden" name="active:bool" value={String(!l.active)} /></Form>}</div></li>)}</ul>}

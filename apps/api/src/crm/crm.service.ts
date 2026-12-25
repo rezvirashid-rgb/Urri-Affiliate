@@ -88,7 +88,10 @@ export class CrmService {
     await this.db.system(async (tx) => {
       const now = this.clock.now()
       const known = await tx.row(`INSERT INTO core.link_visits (link_id, day, visits) SELECT id, $2, 1 FROM core.referral_links WHERE code = $1 AND active AND (ends_on IS NULL OR ends_on >= $2::date) ON CONFLICT (link_id, day) DO UPDATE SET visits = core.link_visits.visits + 1 RETURNING link_id`, [code, now])
-      if (!known) await badCode(tx, code, now)
+      if (!known) {
+        await tx.rows(`INSERT INTO core.link_visits (link_id, day, visits, late) SELECT id, $2, 0, 1 FROM core.referral_links WHERE code = $1 ON CONFLICT (link_id, day) DO UPDATE SET late = core.link_visits.late + 1`, [code, now])
+        await badCode(tx, code, now)
+      }
     })
   }
   /** Someone asked about a product. Through a referral page it goes straight to that partner; otherwise the platform picks one. */

@@ -284,6 +284,8 @@ describe('teams and access', () => {
     await h.admin.ok('PUT', `/desk/products/${product.id}/availability`, { availability: 'active' })
     const old = await partner.ok('POST', '/partner/links', { productId: product.id, campaign: 'Ended', endsOn: '2020-01-01' })
     expect((await h.call('GET', `/public/links/${old.code}`)).body).toEqual({ broken: 'expired' })
+    const seen = (await partner.ok('GET', '/partner/links')).links.find((l: Json) => l.code === old.code)
+    expect([seen.late_visits, seen.visits]).toEqual([1, 0])
   })
 
   it('partners are warned once before a campaign ends, and again if it is extended', async () => {

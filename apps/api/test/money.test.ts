@@ -33,6 +33,8 @@ describe('36-month subscription at $1,000 and 10%', () => {
     await h.payout()
 
     const mine = await partner.ok('GET', '/partner/earnings')
+    expect((await partner.ok('GET', '/partner/home')).earnings.length).toBeGreaterThan(0)
+    expect((await partner.ok('GET', '/partner/home?from=2000-01-01&to=2000-01-31')).earnings).toEqual([])
     expect(mine.items).toHaveLength(36)
     expect(mine.totals).toEqual([{ currency: 'USD', waiting: '0', payable: '0', paid: '360000', on_hold: '0' }])
     expect(sum((await supplier.detail()).purchases)).toBe(75_000n * 18n)

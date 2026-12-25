@@ -53,20 +53,20 @@ export class PartnerController {
   @Post('leads/sheet') @Can('leads') @HttpCode(200) leadSheet(@Me() me: Actor, @Input(z.object({ sheet: z.string().min(1, 'Choose a file or paste the cells').max(200_000, 'The sheet is too large'), submit: z.boolean().default(false) })) b: { sheet: string; submit: boolean }) {
     return this.organization.leadSheet(me, b.sheet, b.submit, (row) => { const r = Lead.safeParse(row); return r.success ? { data: r.data, errors: [] } : { errors: r.error.issues.filter((i) => i.path[0] !== 'productId').map((i) => `${i.path.join(' ')}: ${i.message}`) } })
   }
-  @Get('home') async home(@Me() me: Actor) {
+  @Get('home') async home(@Me() me: Actor, @Query(z.object({ from: z.iso.date().optional(), to: z.iso.date().optional() })) q: { from?: string; to?: string }) {
     const announcements = await this.organization.current(me.orgId)
     return this.read(me, async (tx) => ({
       announcements, incidents: await this.growth.recentIncidents(),
       tasks: await tx.rows(`SELECT * FROM partner_api.tasks ORDER BY due_at`),
       counts: await tx.row(`SELECT (SELECT count(*)::int FROM partner_api.leads WHERE status IN ('submitted', 'info_requested')) AS open_leads, (SELECT count(*)::int FROM partner_api.deals WHERE stage_type NOT IN ('won', 'lost')) AS active_deals,
         (SELECT count(*)::int FROM partner_api.deals WHERE stage_type = 'won') AS won_deals, (SELECT count(*)::int FROM partner_api.products WHERE partnership_status = 'approved') AS products`),
-      earnings: await this.totals(tx),
+      earnings: await this.totals(tx, q),
       events: await tx.rows(`SELECT e.*, d.ref AS deal_ref, d.customer_name FROM partner_api.events e JOIN partner_api.deals d ON d.id = e.opportunity_id ORDER BY e.id DESC LIMIT 12`),
     }))
   }
-  private totals(tx: Tx) {
+  private totals(tx: Tx, range: { from?: string; to?: string } = {}) {
     return tx.rows(`SELECT currency, coalesce(sum(amount_minor) FILTER (WHERE status IN ('pending', 'approved')), 0)::bigint AS waiting, coalesce(sum(amount_minor) FILTER (WHERE status IN ('payable', 'processing')), 0)::bigint AS payable,
-      coalesce(sum(amount_minor) FILTER (WHERE status IN ('paid', 'clawed_back')), 0)::bigint AS paid, coalesce(sum(amount_minor) FILTER (WHERE status IN ('on_hold', 'disputed')), 0)::bigint AS on_hold FROM partner_api.earnings GROUP BY currency ORDER BY currency`)
+      coalesce(sum(amount_minor) FILTER (WHERE status IN ('paid', 'clawed_back')), 0)::bigint AS paid, coalesce(sum(amount_minor) FILTER (WHERE status IN ('on_hold', 'disputed')), 0)::bigint AS on_hold FROM partner_api.earnings WHERE created_at >= coalesce($1::date, '-infinity') AND created_at < coalesce($2::date + 1, 'infinity') GROUP BY currency ORDER BY currency`, [range.from ?? null, range.to ?? null])
   }
 
   @Get('products') products(@Me() me: Actor, @Query(PartnerSearch) q: z.infer<typeof PartnerSearch>) {
@@ -88,8 +88,16 @@ export class PartnerController {
   @Get('products/:slug') product(@Me() me: Actor, @Param('slug') slug: string) {
     return this.read(me, async (tx) => {
       const product = await must(tx.row(`SELECT * FROM partner_api.products WHERE slug = $1`, [slug]), 'Product')
+      // Said before they fill anything in, not only after they are refused.
+      const why: string[] = []
+      const own = await this.db.system((s) => s.row(`SELECT status, lead_partner_id FROM core.organizations WHERE id = $1`, [me.orgId]))
+      if (own && own.status !== 'active') why.push(own.status === 'pending' ? 'Your account is still waiting for approval.' : 'Your account is suspended.')
+      if (!product.partnership_status || ['rejected', 'invited'].includes(product.partnership_status)) {
+        if (own?.lead_partner_id && !product.allow_sub_partners) why.push('This product is only open to partners who joined directly, and you joined through another partner.')
+      }
+      if (product.team_open === false) why.push('Your team has not been given this product. Ask the owner of your organization.')
       return {
-        product, agreement: await tx.row(`SELECT * FROM partner_api.agreement`), options: await tx.rows(`SELECT * FROM partner_api.product_options WHERE product_id = $1 ORDER BY name`, [product.id]),
+        why, product, agreement: await tx.row(`SELECT * FROM partner_api.agreement`), options: await tx.rows(`SELECT * FROM partner_api.product_options WHERE product_id = $1 ORDER BY name`, [product.id]),
         content: await tx.rows(`SELECT * FROM partner_api.content WHERE product_id = $1 ORDER BY kind, title`, [product.id]), slots: await tx.rows(`SELECT * FROM partner_api.demo_slots WHERE product_id = $1 AND starts_at > now() ORDER BY starts_at LIMIT 20`, [product.id]),
         courses: await tx.rows(`SELECT id, title, summary, jsonb_array_length(lessons) AS lessons, coalesce(cardinality(lessons_done), 0) AS done, EXISTS (SELECT 1 FROM partner_api.course_results r WHERE r.course_id = c.id AND r.mine AND r.passed AND (r.expires_at IS NULL OR r.expires_at > now())) AS passed FROM partner_api.courses c WHERE product_id = $1`, [product.id]),
       }

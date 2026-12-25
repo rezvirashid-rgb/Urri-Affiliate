@@ -98,12 +98,13 @@ export async function Account({ base }: P) {
   const [{ account: a, documents, payoutAccounts }, user] = await Promise.all([load('/account'), me()])
   const may = user!.can.includes('account'), money = user!.can.includes('money')
   const progress = base === '/partner' ? await load('/account/progress') : null
+  const blockers = base === '/partner' && may ? await load('/account/blockers') : null
   const { keys, webhooks, allowed } = may ? await load('/account/integrations') : { keys: [], webhooks: [], allowed: false }
   const organization = base === '/partner' && may ? await load('/account/organization') : null
   return <><Head title="Account">{a.ref}</Head>
     {progress && progress.missing.length > 0 && <section><h2>Still to finish</h2><ul className="bullets">{progress.missing.map((m: string) => <li key={m}>{m}</li>)}</ul></section>}
     {progress?.ownership && <section><h2>Ownership</h2><p>Account: <Status v={user!.orgStatus} /> Ownership: <Status v={progress.ownership === 'approved' ? 'completed' : progress.ownership === 'rejected' ? 'rejected' : 'waiting'} label={progress.ownership === 'approved' ? 'Approved' : progress.ownership === 'rejected' ? 'Not approved' : 'Being checked'} /></p>{progress.ownershipNote && <p>{progress.ownershipNote}</p>}</section>}
-    {may && user!.orgStatus === 'suspended' && !user!.reactivationAskedAt && <section><h2>Ask to be reactivated</h2><Form to={{ path: '/account/reactivation', done: 'Sent. We will answer by email.' }} submit="Send request"><Field label="What has changed" wide><textarea name="reason" rows={3} required /></Field></Form></section>}
+    {may && user!.orgStatus === 'suspended' && !user!.reactivationAskedAt && <section><h2>Ask to be reactivated</h2><Form to={{ path: '/account/reactivation', done: 'Sent. We will answer by email.' }} submit="Send request"><Field label="A file that supports your request" hint="Optional. PDF or picture, up to 10 MB" wide><input type="file" name="file:file" /></Field><Field label="What has changed" wide><textarea name="reason" rows={3} required /></Field></Form></section>}
     <div className="split"><div>
       <section><h2>Profile</h2><Form to={{ method: 'PUT', path: '/account', done: 'Profile saved' }} submit="Save profile">
         <Field label="Website"><input name="website" type="url" placeholder="https://" defaultValue={a.website ?? ''} /></Field>
@@ -144,7 +145,12 @@ export async function Account({ base }: P) {
     </div></div>
     {may && <section><h2>Close this account</h2>{user!.closeAskedAt
       ? <><p>You asked to close it on {day(user!.closeAskedAt)}. We will answer by email.</p><Form to={{ method: 'DELETE', path: '/account/closing', done: 'The account stays open' }} submit="Keep my account" quiet /></>
-      : <><p>We check for unpaid money and open work first. Records of past referrals and payments are kept.</p><Open label="Ask to close this account"><Form to={{ path: '/account/closing', done: 'Sent. We will answer by email.' }} submit="Ask to close" danger confirm="We will close the account after checking for unpaid money and open work."><Field label="Why are you leaving?" wide><textarea name="reason" rows={3} required /></Field></Form></Open></>}</section>}
+      : <><p>We check for unpaid money and open work first. Records of past referrals and payments are kept.</p>
+        {blockers && (blockers.deals.length > 0 || blockers.referrals > 0 || blockers.unpaid.length > 0 || blockers.requests > 0) && <div className="notice"><p><strong>To settle first:</strong></p><ul className="bullets">
+          {blockers.deals.length > 0 && <li><Link href="/partner/deals">{blockers.deals.length} open {blockers.deals.length === 1 ? 'deal' : 'deals'}</Link>: {blockers.deals.slice(0, 5).map((d: Row) => d.customer_name).join(', ')}</li>}
+          {blockers.referrals > 0 && <li><Link href="/partner/leads">Referrals being checked: {blockers.referrals}</Link></li>}
+          {blockers.unpaid.map((u: Row) => <li key={u.currency}><Link href="/partner/earnings">Money not yet paid: {amountOf(u.amount, u.currency)}</Link></li>)}
+          {blockers.requests > 0 && <li><Link href="/partner/support">Open requests: {blockers.requests}</Link></li>}</ul></div>}<Open label="Ask to close this account"><Form to={{ path: '/account/closing', done: 'Sent. We will answer by email.' }} submit="Ask to close" danger confirm="We will close the account after checking for unpaid money and open work."><Field label="Why are you leaving?" wide><textarea name="reason" rows={3} required /></Field></Form></Open></>}</section>}
   </>
 }
 

@@ -23,7 +23,7 @@ export default async function Leads() {
         {l.deal_id && <p><Link href={`/partner/deals/${l.deal_id}`}>Open the deal</Link></p>}
         <p><Link href={`/partner/leads/${l.id}`}>Attribution record</Link></p>
         {moves && <Open label="Hand to a colleague"><Form to={{ method: 'PUT', path: `/partner/leads/${l.id}/owner`, done: 'Handed over' }} submit="Hand over"><Field label="New person" hint="Who registered it, and any share of its commission, stays as it is"><select name="userId" required>{members.filter((m: Row) => m.status === 'active' && m.id !== (l.handled_by ?? l.registered_by_id)).map((m: Row) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field></Form></Open>}
-        {l.status === 'submitted' && <small>Protected for you until {day(l.protected_until)}</small>}
+        {!['rejected', 'expired', 'lost'].includes(l.status) && l.protected_until && <small>Credited to you until {day(l.protected_until)}{new Date(l.protected_until) < new Date() ? ' (ended)' : ''}</small>}
         {l.status === 'info_requested' && <Form to={{ path: `/partner/leads/${l.id}/info`, done: 'Sent' }} submit="Send information"><Field label="More information" wide><textarea name="requirement" rows={3} required /></Field></Form>}
         {l.status === 'rejected' && <Open label="I disagree"><Form to={{ path: '/account/tickets', next: '/partner/support/:id' }} submit="Send"><input type="hidden" name="kind" value="lead_dispute" /><input type="hidden" name="leadId" value={l.id} /><input type="hidden" name="subject" value={`Lead ${l.ref}`} /><Field label="Why should we look again?" wide><textarea name="body" rows={3} required /></Field></Form></Open>}
       </li>)}</ul>}

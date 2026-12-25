@@ -7,7 +7,7 @@ import { load, type Row } from '@/lib/api.ts'
 
 const LEAD: Record<string, string> = { shared: 'You and our team share the work', partner_led: 'You lead the sale', supplier_led: 'Our team leads the sale after your introduction' }
 export default async function Product({ params }: { params: Promise<{ slug: string }> }) {
-  const [{ product: p, agreement, options, content, courses }, assistant, path] = await Promise.all([load(`/partner/products/${encodeURIComponent((await params).slug)}`), load('/partner/assistant'), load('/partner/path')])
+  const [{ product: p, agreement, options, content, courses, why }, assistant, path] = await Promise.all([load(`/partner/products/${encodeURIComponent((await params).slug)}`), load('/partner/assistant'), load('/partner/path')])
   const next = path.find((x: Row) => x.id === p.id)
   const sells = p.partnership_status === 'approved', apply = !p.partnership_status || p.partnership_status === 'invited' || p.partnership_status === 'rejected'
   return <>
@@ -43,6 +43,8 @@ export default async function Product({ params }: { params: Promise<{ slug: stri
               <fieldset className="field wide"><legend>The customer may be contacted by</legend>{[['email', 'Email'], ['phone', 'Phone'], ['whatsapp', 'WhatsApp']].map(([v, l]) => <label className="check" key={v}><input type="checkbox" name="channels:many" value={v} defaultChecked={v === 'email'} />{l}</label>)}</fieldset>
               <label className="check wide"><input type="checkbox" name="consent:bool" required /><span>The customer agreed that I share these details to discuss this product.</span></label>
             </Form></section>
+        ) : why.length > 0 ? (
+          <section><h2>You cannot sell this yet</h2><ul className="bullets">{why.map((w: string) => <li key={w}>{w}</li>)}</ul><p><Link href="/partner/support">Ask us about it</Link></p></section>
         ) : apply ? (
           <section><h2>{p.partnership_status === 'invited' ? 'You are invited to sell this' : 'Apply to sell this'}</h2>
             {p.partnership_status === 'rejected' && <p className="notice">Your last application was not accepted. You can apply again.</p>}

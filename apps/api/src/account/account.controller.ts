@@ -50,11 +50,24 @@ export class AccountController {
       payoutAccounts: await tx.rows(`SELECT * FROM ${api}.payout_accounts ORDER BY created_at DESC`),
     }))
   }
+  /** What stands in the way of closing the account. */
+  @Get('blockers') @Can('account') blockers(@Me() me: Actor) {
+    return this.read(me, async (tx, api) => ({
+      deals: await tx.rows(`SELECT ref, customer_name FROM ${api}.deals WHERE stage_type NOT IN ('won', 'lost') ORDER BY created_at`),
+      referrals: (await tx.row(`SELECT count(*)::int AS n FROM ${api}.leads WHERE status IN ('submitted', 'info_requested')`))!.n,
+      unpaid: await tx.rows(`SELECT currency, sum(amount_minor)::bigint AS amount FROM ${api}.earnings WHERE status NOT IN ('paid', 'reversed', 'clawed_back') GROUP BY currency HAVING sum(amount_minor) <> 0 ORDER BY currency`),
+      requests: (await tx.row(`SELECT count(*)::int AS n FROM ${api}.tickets WHERE status NOT IN ('resolved', 'closed')`))!.n,
+    }))
+  }
+  @Get('checklist') checklist(@Me() me: Actor) { return this.accounts.checklist(me) }
   @Get('terms') terms(@Me() me: Actor) { return this.accounts.terms(me) }
   @Post('terms') @Can('account') @HttpCode(204) acceptTerms(@Me() me: Actor, @Input(z.object({ accept: z.literal(true, { message: 'Tick the box to accept' }) })) _: unknown) { return this.accounts.acceptTerms(me) }
   @Get('progress') progress(@Me() me: Actor) { return this.accounts.progress(me) }
   @Put() @Can('account') @HttpCode(204) profile(@Me() me: Actor, @Input(Profile) b: z.infer<typeof Profile>) { return this.accounts.updateProfile(me, b) }
-  @Post('reactivation') @Can('account') @HttpCode(204) reactivation(@Me() me: Actor, @Input(z.object({ reason: text(500) })) b: { reason: string }) { return this.identity.ask(me, 'reactivation', b.reason) }
+  @Post('reactivation') @Can('account') @HttpCode(204) async reactivation(@Me() me: Actor, @Input(z.object({ reason: text(500), file: Upload.omit({ label: true }).optional() })) b: { reason: string; file?: { mime: string; data: string } }) {
+    if (b.file) await this.accounts.submitVerification(me, { ...b.file, label: 'Sent with a reactivation request' })
+    return this.identity.ask(me, 'reactivation', b.reason)
+  }
   @Post('closing') @Can('account') @HttpCode(204) closing(@Me() me: Actor, @Input(z.object({ reason: text(500) })) b: { reason: string }) { return this.identity.ask(me, 'closing', b.reason) }
   @Delete('closing') @Can('account') @HttpCode(204) keep(@Me() me: Actor) { return this.identity.keepAccount(me) }
   @Post('verification') @Can('account') verification(@Me() me: Actor, @Input(Upload.extend({ expiresOn: z.iso.date().optional() })) b: z.infer<typeof Upload> & { expiresOn?: string }) { return this.accounts.submitVerification(me, b) }

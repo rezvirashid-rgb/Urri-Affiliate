@@ -52,6 +52,32 @@ export class AccountService {
     })
   }
 
+  /** First steps for a new partner. Each is ticked from what has really been done. */
+  async checklist(me: Actor): Promise<Array<{ label: string; place: string; done: boolean }>> {
+    const { missing } = await this.progress(me)
+    return this.db.system(async (tx) => {
+      const x = await must(tx.row(`SELECT o.account_type,
+          EXISTS (SELECT 1 FROM core.partnerships p WHERE p.partner_org_id = o.id AND p.status = 'approved') AS product,
+          EXISTS (SELECT 1 FROM core.course_results r WHERE r.org_id = o.id AND r.user_id = $2 AND r.passed) AS trained,
+          EXISTS (SELECT 1 FROM core.referral_links l WHERE l.partner_org_id = o.id) AS link,
+          EXISTS (SELECT 1 FROM core.leads l WHERE l.partner_org_id = o.id) AS referral,
+          (SELECT count(*) FROM core.memberships m WHERE m.org_id = o.id AND m.status = 'active') > 1 AS team,
+          EXISTS (SELECT 1 FROM core.member_rules r WHERE r.org_id = o.id) AS shares
+        FROM core.organizations o WHERE o.id = $1`, [me.orgId, me.userId]), 'Account')
+      const can = (p: string) => (me.can ?? []).includes(p as never)
+      const steps: Array<[boolean, string, string, unknown]> = [
+        [can('account'), 'Finish your account details', 'account', !missing.length],
+        [x.account_type === 'organization' && can('team'), 'Invite a colleague', 'team', x.team],
+        [x.account_type === 'organization' && can('money'), 'Decide how members share commission', 'shares', x.shares],
+        [can('catalogue'), 'Choose a product to sell', 'products', x.product],
+        [can('leads'), 'Pass a course', 'training', x.trained],
+        [can('leads'), 'Create a referral link', 'links', x.link],
+        [can('leads'), 'Register your first customer', 'leads', x.referral],
+      ]
+      return steps.filter(([show]) => show).map(([, label, place, done]) => ({ label, place, done: !!done }))
+    })
+  }
+
   async updateProfile(me: Actor, p: ProfileInput): Promise<void> {
     await this.db.system(async (tx) => {
       await tx.rows(`UPDATE core.organizations SET website = $2, about = $3, industries = $4, segments = $5, coverage = $6, partner_type = CASE WHEN kind = 'partner' THEN $7 END, public_profile = $8 WHERE id = $1`,

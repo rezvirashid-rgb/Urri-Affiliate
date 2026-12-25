@@ -53,3 +53,55 @@ describe('joining', () => {
     expect(await partner.no('POST', '/account/verification', { label: 'Trade licence', ...file })).toMatch(/date/)
   })
 })
+
+describe('first steps and account', () => {
+  const h = new Harness()
+  const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params))
+  beforeAll(async () => { await h.start('partner_platform_test_joining') })
+  afterAll(() => h.stop())
+
+  it('ticks the starter list from what has been done', async () => {
+    const partner = await h.org('partner')
+    const list = await partner.ok('GET', '/account/checklist')
+    expect(list.map((c: Json) => c.place)).toContain('products')
+    expect(list.find((c: Json) => c.place === 'leads').done).toBe(false)
+  })
+
+  it('shows what is open before an account is closed', async () => {
+    const partner = await h.org('partner')
+    expect(await partner.ok('GET', '/account/blockers')).toEqual({ deals: [], referrals: 0, unpaid: [], requests: 0 })
+  })
+
+  it('takes a file with a reactivation request', async () => {
+    const partner = await h.org('partner')
+    await sql(`UPDATE core.organizations SET status = 'suspended' WHERE id = $1`, [partner.id])
+    await partner.ok('POST', '/account/reactivation', { reason: 'The papers are renewed', file: { mime: 'application/pdf', data: Buffer.from('%PDF-1.4 x').toString('base64') } })
+    expect((await sql(`SELECT label FROM core.files WHERE org_id = $1`, [partner.id])).map((f) => f.label)).toEqual(['Sent with a reactivation request'])
+  })
+
+  it('ticks a step once it is done', async () => {
+    const partner = await h.org('partner')
+    await partner.ok('PUT', '/account', { about: 'x', industries: ['Retail'], segments: [], coverage: ['BD'], publicProfile: false })
+    const before = (await partner.ok('GET', '/account/checklist')).find((c: Json) => c.place === 'leads')
+    expect(before.done).toBe(false)
+    const product = await h.product()
+    await h.join(partner, product.id)
+    expect((await partner.ok('GET', '/account/checklist')).find((c: Json) => c.place === 'products').done).toBe(true)
+  })
+
+  it('says why a product cannot be sold before they apply', async () => {
+    const lead = await h.org('partner'), partner = await h.org('partner')
+    const product = await h.product()
+    await sql(`UPDATE core.products SET allow_sub_partners = false WHERE id = $1`, [product.id])
+    await sql(`UPDATE core.organizations SET lead_partner_id = $2 WHERE id = $1`, [partner.id, lead.id])
+    const slug = (await sql(`SELECT slug FROM core.products WHERE id = $1`, [product.id]))[0]!.slug
+    expect((await partner.ok('GET', `/partner/products/${slug}`)).why.join()).toMatch(/joined directly/)
+    expect((await lead.ok('GET', `/partner/products/${slug}`)).why).toEqual([])
+  })
+
+  it('totals only what was earned in the chosen dates', async () => {
+    const partner = await h.org('partner')
+    expect((await partner.ok('GET', '/partner/home')).earnings).toEqual([])
+    expect((await partner.ok('GET', '/partner/home?from=2020-01-01&to=2020-01-31')).earnings).toEqual([])
+  })
+})
