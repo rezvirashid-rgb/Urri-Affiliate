@@ -16,10 +16,10 @@ type Entry = [label: string, icon: Section['icon'], pages: Page[], also?: string
 const NAV: Record<Me['kind'], Entry[]> = {
   partner: [
     ['Home', 'home', [['/partner', 'Home']]],
-    ['Products', 'products', [['/partner/products', 'Products', 'catalogue']]],
+    ['Products', 'products', [['/partner/products', 'Products', 'catalogue'], ['/partner/campaigns', 'Campaigns', 'catalogue']]],
     ['Referrals', 'referrals', [['/partner/leads', 'Leads', 'referrals'], ['/partner/deals', 'Deals', 'referrals'], ['/partner/customers', 'Customers', 'leads']], ['/partner/accounts']],
     ['Earnings', 'earnings', [['/partner/earnings', 'Earnings', 'money']], ['/partner/statements']],
-    ['Promote', 'promote', [['/partner/marketing', 'Links and posts', 'leads'], ['/partner/library', 'Library', 'catalogue'], ['/partner/training', 'Training', 'catalogue']]],
+    ['Promote', 'promote', [['/partner/links', 'Links and codes', 'referrals'], ['/partner/marketing', 'Posts and flyers', 'leads'], ['/partner/library', 'Library', 'catalogue'], ['/partner/training', 'Training', 'catalogue']]],
     ['Planner', 'planner', [['/partner/tasks', 'Tasks', 'support'], ['/partner/meetings', 'Meetings', 'deals']]],
     ['Messages', 'messages', [['/partner/messages', 'Messages', 'deals']]],
     ['Reports', 'reports', [['/partner/insights', 'Reports', 'insights']]],
@@ -37,7 +37,7 @@ const NAV: Record<Me['kind'], Entry[]> = {
     ['Approvals', 'approvals', [['/desk/approvals', 'Approvals']], ['/desk/organizations']],
     ['Sales', 'sales', [['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/enquiries', 'Enquiries'], ['/desk/quotes', 'Quotes'], ['/desk/demos', 'Meetings']]],
     ['Inbox', 'inbox', [['/desk/messages', 'Messages'], ['/desk/support', 'Support']]],
-    ['Catalogue', 'catalogue', [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training']]],
+    ['Catalogue', 'catalogue', [['/desk/products', 'Products'], ['/desk/campaigns', 'Campaigns'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training']]],
     ['Customers', 'customers', [['/desk/customers', 'Customers']]],
     ['Finance', 'finance', [['/desk/money', 'Money'], ['/desk/sales', 'Sales and profit']]],
     ['Reports', 'reports', [['/desk/insights', 'Reports']]],

@@ -1,3 +1,4 @@
+import { formatMoney } from '@app/domain'
 import type { Row, Tx } from '@app/db'
 import { checkMargin, type CommissionPolicy, type SupplyTerms, screenText, supplierIdentifiers } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
@@ -208,10 +209,47 @@ export class CatalogueService {
     if (actor.role !== 'admin' && actor.role !== 'finance') throw new RuleError('Only finance or an admin can accept a price below the minimum margin')
   }
 
+  /** Partners who sell a product are told when something about it changes. */
+  private async tellSellers(tx: Tx, productId: string, title: string, place: string): Promise<void> {
+    for (const s of await tx.rows(`SELECT partner_org_id FROM core.partnerships WHERE product_id = $1 AND status = 'approved'`, [productId])) await notify(tx, { orgId: s.partner_org_id, action: 'catalogue', title, place, email: true })
+  }
+  /** Whether new links, enquiries and referrals are taken. Referrals already running are not touched. */
+  async setAvailability(actor: Actor, productId: string, availability: 'active' | 'unavailable' | 'paused' | 'discontinued'): Promise<void> {
+    await this.db.system(async (tx) => {
+      const p = await must(tx.row(`SELECT name, availability FROM core.products WHERE id = $1 FOR UPDATE`, [productId]), 'Product')
+      if (p.availability === availability) return
+      await tx.rows(`UPDATE core.products SET availability = $2 WHERE id = $1`, [productId, availability])
+      const said = { active: 'is available again', unavailable: 'is temporarily unavailable. Do not start new referrals for now', paused: 'is paused. New links and referrals are not taken', discontinued: 'is discontinued. Your referrals and earnings stay as they are' }[availability]
+      await this.tellSellers(tx, productId, `${p.name} ${said}.`, 'products')
+      await recordEvent(tx, actor, { type: 'product.availability_changed', subject: ['product', productId], summary: `Product ${availability}`, details: { from: p.availability, to: availability } })
+    })
+  }
+  async saveCampaign(actor: Actor, c: { id?: string; productId: string; title: string; terms: string; eligibility?: string; specialRules?: string; startsOn: string; endsOn: string }): Promise<void> {
+    if (c.endsOn < c.startsOn) throw new RuleError('The end date is before the start date')
+    await this.db.system(async (tx) => {
+      const p = await must(tx.row(`SELECT name FROM core.products WHERE id = $1`, [c.productId]), 'Product')
+      const v = [c.productId, c.title, c.terms, c.eligibility ?? null, c.specialRules ?? null, c.startsOn, c.endsOn]
+      const row = c.id
+        ? await must(tx.row(`UPDATE core.campaigns SET product_id = $1, title = $2, terms = $3, eligibility = $4, special_rules = $5, starts_on = $6, ends_on = $7 WHERE id = $8 RETURNING id`, [...v, c.id]), 'Campaign')
+        : await must(tx.row(`INSERT INTO core.campaigns (product_id, title, terms, eligibility, special_rules, starts_on, ends_on, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, [...v, actor.userId]), 'Campaign')
+      if (!c.id) await this.tellSellers(tx, c.productId, `New campaign for ${p.name}: ${c.title}, until ${c.endsOn}.`, 'campaigns')
+      await recordEvent(tx, actor, { type: c.id ? 'campaign.changed' : 'campaign.created', subject: ['campaign', row.id], summary: `Campaign "${c.title}" ${c.id ? 'changed' : 'created'}`, details: { startsOn: c.startsOn, endsOn: c.endsOn } })
+    })
+  }
+  /** A week and a day before a campaign ends. */
+  async campaignEndings(tx: Tx, today: Date): Promise<void> {
+    for (const [column, days, words] of [['warned_day', 1, 'ends tomorrow'], ['warned_week', 7, 'ends within a week']] as const) {
+      const soon = await tx.rows(`UPDATE core.campaigns SET ${column} = ends_on${column === 'warned_day' ? ', warned_week = ends_on' : ''} WHERE ends_on >= $1::date AND ends_on <= $1::date + $2::int AND starts_on <= $1::date AND ${column} IS DISTINCT FROM ends_on RETURNING product_id, title, ends_on::text AS ends`, [today, days])
+      for (const c of soon) await this.tellSellers(tx, c.product_id, `Campaign "${c.title}" ${words}, on ${c.ends}.`, 'campaigns')
+    }
+  }
+
   private async addPrice(tx: Tx, actor: Actor, productId: string, price: bigint, overrideReason?: string): Promise<void> {
     const v = await must(tx.row(
       `INSERT INTO core.price_versions (product_id, version, price_minor, guard_override_reason, created_by) SELECT $1, max(version) + 1, $2, $3, $4 FROM core.price_versions WHERE product_id = $1 RETURNING version`,
       [productId, price, overrideReason ?? null, actor.userId]), 'Price')
+    const p = await must(tx.row(`SELECT p.name, p.currency, (SELECT price_minor FROM core.price_versions WHERE product_id = p.id AND version = $2) AS old FROM core.products p WHERE p.id = $1`, [productId, v.version - 1]), 'Product')
+    await this.tellSellers(tx, productId, `The price of ${p.name} changed from ${formatMoney(p.old, p.currency)} to ${formatMoney(price, p.currency)}. Quotes already sent keep their price.`, 'products')
     await recordEvent(tx, actor, { type: 'product.price_changed', subject: ['product', productId], summary: `Price updated to version ${v.version}`, details: { price, overrideReason } })
   }
 

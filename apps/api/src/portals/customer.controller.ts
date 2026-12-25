@@ -14,7 +14,7 @@ import { country, email, Id, Input, limit, optionalText, Public, Query, text } f
 
 export const Enquiry = z.object({
   product: text(120), companyName: text(200), country, website: optionalText(200), contactName: text(120), contactEmail: email, contactPhone: optionalText(40), message: text(), wantsDemo: z.boolean().default(false), wantsQuote: z.boolean().default(false),
-  consent: z.literal(true, 'Please confirm that we may contact you'),
+  consent: z.literal(true, 'Please confirm that we may contact you'), referralCode: optionalText(20),
 })
 
 /** The public storefront and the page for one order. Reads use the app_customer role. */
@@ -44,14 +44,22 @@ export class CustomerController {
   @Get('public/partners/:ref') partner(@Param('ref') ref: string) { return must(this.db.run({ as: 'customer' }, (tx) => tx.row(`SELECT * FROM customer_api.partners WHERE ref = $1`, [ref])), 'Partner') }
   @Get('public/links/:code') async link(@Param('code') code: string, @Ip() ip: string, @Query(z.object({ preview: z.string().optional() })) q: { preview?: string }) {
     const page = await this.db.run({ as: 'customer' }, async (tx) => {
-      const l = await must(tx.row(`SELECT * FROM customer_api.referral_pages WHERE code = $1`, [code]), 'Page')
+      const l = await tx.row(`SELECT * FROM customer_api.referral_pages WHERE code = $1`, [code])
+      if (!l) return undefined
       const product = await must(tx.row(`SELECT * FROM customer_api.products WHERE slug = $1`, [l.slug]), 'Product')
       return { page: l, product, content: await tx.rows(`SELECT * FROM customer_api.content WHERE product_id = $1 ORDER BY kind, title`, [product.id]) }
     })
+    // A link that no longer works says why, instead of "not found".
+    if (!page) return { broken: await this.whyBroken(code) }
     if (q.preview) return page
     // Reloading the page many times counts only a few visits.
     try { limit(`visit:${ip}:${code}`, 5, 60); await this.crm.visited(code) } catch { /* a visit that is not counted still shows the page */ }
     return page
+  }
+  private async whyBroken(code: string): Promise<'unknown' | 'paused' | 'expired' | 'unavailable'> {
+    const l = await this.db.system((tx) => tx.row(`SELECT l.active, l.ends_on < current_date AS expired FROM core.referral_links l WHERE l.code = $1`, [code]))
+    if (l?.expired) await this.crm.visited(code).catch(() => undefined)
+    return !l ? 'unknown' : !l.active ? 'paused' : l.expired ? 'expired' : 'unavailable'
   }
   @Post('public/enquiries') enquire(@Ip() ip: string, @Input(Enquiry.extend({ code: optionalText(40) })) b: z.infer<typeof Enquiry> & { code?: string }) { limit(`enquiry:${ip}`, 10, 60); return this.crm.enquire(b.product, b, { code: b.code }).then(({ ref }) => ({ ref })) }
   /** Product pictures and published brochures only. */

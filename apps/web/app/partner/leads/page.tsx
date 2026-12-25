@@ -14,6 +14,7 @@ export default async function Leads() {
         {l.score !== null && <p>Lead score {l.score} of 100{l.score_reasons.length > 0 && <small>. {l.score_reasons.join(', ')}</small>}</p>}
         {l.partner_message && <p><strong>From the platform:</strong> {l.partner_message}</p>}
         {l.deal_id && <p><Link href={`/partner/deals/${l.deal_id}`}>Open the deal</Link></p>}
+        <p><Link href={`/partner/leads/${l.id}`}>Attribution record</Link></p>
         {l.status === 'submitted' && <small>Protected for you until {day(l.protected_until)}</small>}
         {l.status === 'info_requested' && <Form to={{ path: `/partner/leads/${l.id}/info`, done: 'Sent' }} submit="Send information"><Field label="More information" wide><textarea name="requirement" rows={3} required /></Field></Form>}
         {l.status === 'rejected' && <Open label="I disagree"><Form to={{ path: '/account/tickets', next: '/partner/support/:id' }} submit="Send"><input type="hidden" name="kind" value="lead_dispute" /><input type="hidden" name="leadId" value={l.id} /><input type="hidden" name="subject" value={`Lead ${l.ref}`} /><Field label="Why should we look again?" wide><textarea name="body" rows={3} required /></Field></Form></Open>}

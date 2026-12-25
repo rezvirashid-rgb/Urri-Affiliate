@@ -39,6 +39,7 @@ export class LeadsService {
          FROM core.products p JOIN core.categories c ON c.id = p.category_id
          JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_policies pol ON pol.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id JOIN core.organizations so ON so.id = s.supplier_org_id
          LEFT JOIN core.partnerships ps ON ps.product_id = p.id AND ps.partner_org_id = $2 WHERE p.id = $1 AND p.status = 'published'`, [input.productId, partnerId]), 'Product')
+      if (product.availability !== 'active') throw new RuleError('This product is not available for new referrals right now')
       if (!direct && product.partnership !== 'approved') throw new RuleError('You need approval to sell this product first')
       if (!input.consent) throw new RuleError('Confirm that the customer agreed to be contacted')
       await entityFor(tx, input.country, product.currency)

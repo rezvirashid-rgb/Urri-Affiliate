@@ -11,13 +11,14 @@ export default async function Product({ params }: { params: Promise<{ slug: stri
   const sells = p.partnership_status === 'approved', apply = !p.partnership_status || p.partnership_status === 'invited' || p.partnership_status === 'rejected'
   return <>
     <Head title={p.name}>{p.summary}</Head>
+    {p.availability !== 'active' && <p className="notice">{p.availability === 'discontinued' ? 'This product is discontinued. Your earlier referrals and earnings stay as they are.' : p.availability === 'paused' ? 'This product is paused. New links and referrals are not taken.' : 'This product is temporarily unavailable. Do not start new referrals for now.'}</p>}
     <div className="split">
       <div>
         {sells && p.training_required && !p.certified && <p className="notice">Pass the training before you register a lead for this product. {courses[0] && <Link href={`/partner/training/${courses[0].id}`}>Start the course</Link>}</p>}
         <About p={p}>
           {options.length > 0 && <section><h2>Options</h2><ul className="notes">{options.map((o: Row) => <li key={o.id}><strong>{o.name}</strong>, {amountOf(o.unit_price_minor, p.currency)} {o.recurring ? billing(p.billing) : 'once'}{o.description && <p>{o.description}</p>}</li>)}</ul></section>}
           {content.length > 0 && <section><h2>Sales material</h2><Material items={content} files="account/files" /></section>}</About>
-        {sells ? (
+        {p.availability !== 'active' ? null : sells ? (
           <section><h2>Register a lead</h2>
             <Form to={{ path: '/partner/leads', done: 'Lead registered. You will see the decision under Leads.' }} submit="Register lead">
               <input type="hidden" name="productId" value={p.id} />

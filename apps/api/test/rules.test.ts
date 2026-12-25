@@ -254,6 +254,53 @@ describe('teams and access', () => {
     await who.ok('DELETE', '/account/closing')
   })
 
+  it('a referral keeps one permanent record, and a typed code belongs to the member who owns it', async () => {
+    const slug = (await h.db.system((tx) => tx.row(`SELECT slug FROM core.products WHERE id = $1`, [product.id])))!.slug
+    const ask = (over: Json) => h.call('POST', '/public/enquiries', { product: slug, companyName: 'Code Buyer', country: 'US', contactName: 'Cy', contactEmail: 'cy@buyer.test', message: 'Tell me more', consent: true, ...over })
+    const kim = await h.login('kim@p.test'), codes = (await kim.ok('GET', '/partner/links')).codes
+    const mine = codes.find((c: Json) => c.mine).code
+    expect((await ask({ referralCode: 'NOSUCH00' })).status).toBe(422)
+    expect((await ask({ referralCode: mine.toLowerCase() })).status).toBe(201)
+    expect((await kim.ok('GET', '/partner/prospects')).prospects.map((x: Json) => x.name)).toContain('Code Buyer')
+
+    const deal = await h.deal(partner, product.id)
+    const lead = (await partner.ok('GET', '/partner/leads')).find((l: Json) => l.deal_id === deal)
+    const [record] = await partner.ok('GET', `/partner/attributions/${lead.id}`)
+    expect(record).toMatchObject({ lead_ref: lead.ref, came_by: 'registered', terms_version: expect.any(Number) })
+    expect(await rival.ok('GET', `/partner/attributions/${lead.id}`)).toEqual([])
+    await expect(h.db.system((tx) => tx.rows(`UPDATE core.attributions SET team_name = 'x'`))).rejects.toThrow(/permission denied/)
+  })
+
+  it('a product that is not available takes no new links, leads or enquiries, and favourites are each person\'s own', async () => {
+    await partner.ok('PUT', `/partner/favourites/${product.id}`, { on: true })
+    const favourite = async (c: Client) => (await c.ok('GET', '/partner/products')).products.find((x: Json) => x.id === product.id).favourite
+    expect(await favourite(partner)).toBe(true)
+    expect(await favourite(await h.login('kim@p.test'))).toBe(false)
+    const link = await partner.ok('POST', '/partner/links', { productId: product.id, campaign: 'Before the pause' })
+    await h.admin.ok('PUT', `/desk/products/${product.id}/availability`, { availability: 'paused' })
+    expect((await partner.req('POST', '/partner/links', { productId: product.id, campaign: 'After' })).status).toBe(422)
+    expect((await h.call('GET', `/public/links/${link.code}`)).body).toEqual({ broken: 'unavailable' })
+    expect((await partner.ok('GET', '/partner/products')).products.find((x: Json) => x.id === product.id).availability).toBe('paused')
+    await h.admin.ok('PUT', `/desk/products/${product.id}/availability`, { availability: 'active' })
+    const old = await partner.ok('POST', '/partner/links', { productId: product.id, campaign: 'Ended', endsOn: '2020-01-01' })
+    expect((await h.call('GET', `/public/links/${old.code}`)).body).toEqual({ broken: 'expired' })
+  })
+
+  it('partners are warned once before a campaign ends, and again if it is extended', async () => {
+    h.now = new Date() // The screen's state follows the database's own date.
+    const day = (n: number) => later(n).slice(0, 10)
+    const body = { productId: product.id, title: 'Short offer', terms: 'New customers', startsOn: day(0), endsOn: day(5) }
+    await h.admin.ok('POST', '/desk/campaigns', body)
+    const told = async () => (await partner.ok('GET', '/auth/notifications')).filter((n: Json) => /ends within a week/.test(n.title)).length
+    await h.sweep(); await h.sweep()
+    expect(await told()).toBe(1)
+    const [c] = (await h.admin.ok('GET', '/desk/campaigns')).campaigns
+    await h.admin.ok('PUT', `/desk/campaigns/${c.id}`, { ...body, endsOn: day(6) })
+    await h.sweep()
+    expect(await told()).toBe(2)
+    expect((await partner.ok('GET', '/partner/campaigns'))[0]).toMatchObject({ title: 'Short offer', state: 'open' })
+  })
+
   it('a coordinator cannot touch money or the rules', async () => {
     await h.admin.ok('POST', '/desk/staff', { email: 'co@platform.test', role: 'coordinator' })
     await h.call('POST', `/auth/invites/${await mailed('co@platform.test', 'join')}`, { name: 'Co', password: 'test-password-1' })

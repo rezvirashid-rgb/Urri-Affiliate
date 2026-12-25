@@ -41,6 +41,7 @@ const Settle = z.discriminatedUnion('status', [z.object({ status: z.literal('pai
 const QuoteDecision = z.discriminatedUnion('status', [z.object({ status: z.literal('approved'), taxBps: bps.optional(), note: optionalText(500) }), z.object({ status: z.literal('rejected'), note: text(500) })])
 
 /** The platform team's workspace. Everything here sees both sides. */
+const Campaign = z.object({ productId: uuid, title: text(120), terms: text(4000), eligibility: optionalText(1000), specialRules: optionalText(2000), startsOn: z.iso.date('Choose a start date'), endsOn: z.iso.date('Choose an end date') })
 @Audience('platform') @Controller('desk')
 export class DeskController {
   constructor(@Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
@@ -97,6 +98,15 @@ export class DeskController {
   @Post('products') createProduct(@Me() me: Actor, @Input(Product) b: z.infer<typeof Product>) { return this.catalogue.createProduct(me, b) }
   @Post('products/:id/publish') @HttpCode(204) publish(@Me() me: Actor, @Id() id: string, @Input(Checklist) b: z.infer<typeof Checklist>) { return this.catalogue.publish(me, id, b) }
   @Post('products/:id/pause') @HttpCode(204) pause(@Me() me: Actor, @Id() id: string) { return this.catalogue.pause(me, id) }
+  @Put('products/:id/availability') @Roles() @HttpCode(204) availability(@Me() me: Actor, @Id() id: string, @Input(z.object({ availability: z.enum(['active', 'unavailable', 'paused', 'discontinued']) })) b: { availability: 'active' | 'unavailable' | 'paused' | 'discontinued' }) { return this.catalogue.setAvailability(me, id, b.availability) }
+  @Get('campaigns') campaigns() {
+    return this.db.system(async (tx) => ({
+      campaigns: await tx.rows(`SELECT c.id, c.product_id, c.title, c.terms, c.eligibility, c.special_rules, c.starts_on::text, c.ends_on::text, p.name AS product_name FROM core.campaigns c JOIN core.products p ON p.id = c.product_id ORDER BY c.ends_on DESC`),
+      products: await tx.rows(`SELECT id, name FROM core.products WHERE status = 'published' ORDER BY name`),
+    }))
+  }
+  @Post('campaigns') @Roles() @HttpCode(204) addCampaign(@Me() me: Actor, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.catalogue.saveCampaign(me, b) }
+  @Put('campaigns/:id') @Roles() @HttpCode(204) editCampaign(@Me() me: Actor, @Id() id: string, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.catalogue.saveCampaign(me, { ...b, id }) }
   @Put('products/:id/price') @HttpCode(204) price(@Me() me: Actor, @Id() id: string, @Input(z.object({ price: amount, overrideReason: optionalText(500) })) b: { price: string; overrideReason?: string }) { return this.catalogue.changePrice(me, id, b.price, b.overrideReason) }
   @Put('products/:id/commission') @HttpCode(204) commission(@Me() me: Actor, @Id() id: string, @Input(z.object({ commission: PolicyInput, overrideReason: optionalText(500) })) b: { commission: z.infer<typeof PolicyInput>; overrideReason?: string }) { return this.catalogue.changeCommission(me, id, b.commission, b.overrideReason) }
   @Put('products/:id/supplier') @HttpCode(204) supplier(@Me() me: Actor, @Id() id: string, @Input(z.object({ offerId: z.uuid(), moveExisting: z.boolean(), reason: text(), overrideReason: optionalText(500) })) b: { offerId: string; moveExisting: boolean; reason: string; overrideReason?: string }) { return this.catalogue.replaceSupplier(me, id, b.offerId, b) }

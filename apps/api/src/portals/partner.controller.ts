@@ -4,7 +4,7 @@ import { AccountsService } from '../customers/accounts.service.ts'
 import { z } from 'zod'
 import { CatalogueService } from '../catalogue/catalogue.service.ts'
 import { EnablementService } from '../catalogue/enablement.service.ts'
-import { filterChoices, Search, type SearchInput, searchProducts } from '../catalogue/search.ts'
+import { filterChoices, PartnerSearch, searchProducts } from '../catalogue/search.ts'
 import { ConversationsService } from '../conversations/conversations.service.ts'
 import { CrmService } from '../crm/crm.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
@@ -31,7 +31,7 @@ const Contact = z.object({
   id: uuid.optional(), name: text(120), title: optionalText(120), email: email.optional(), phone: optionalText(40), buyingRole: z.enum(['decision_maker', 'influencer', 'technical', 'finance', 'user', 'unknown']).default('unknown'),
   preferredChannel: z.enum(['email', 'phone', 'whatsapp', 'meeting']).optional(), consent: z.boolean().default(false),
 })
-const ReferralLink = z.object({ productId: uuid, campaign: text(80), headline: optionalText(120), message: optionalText(500) })
+const ReferralLink = z.object({ productId: uuid, campaign: text(80), headline: optionalText(120), message: optionalText(500), channel: optionalText(40), endsOn: day.optional() })
 
 /** Reads run as the app_partner database role, which can only open the partner_api views. */
 @Audience('partner') @Controller('partner')
@@ -54,9 +54,21 @@ export class PartnerController {
       coalesce(sum(amount_minor) FILTER (WHERE status IN ('paid', 'clawed_back')), 0)::bigint AS paid, coalesce(sum(amount_minor) FILTER (WHERE status IN ('on_hold', 'disputed')), 0)::bigint AS on_hold FROM partner_api.earnings GROUP BY currency ORDER BY currency`)
   }
 
-  @Get('products') products(@Me() me: Actor, @Query(Search) q: SearchInput) {
+  @Get('products') products(@Me() me: Actor, @Query(PartnerSearch) q: z.infer<typeof PartnerSearch>) {
     return this.read(me, async (tx) => ({ products: await searchProducts(tx, 'partner_api.products', q), ...(await filterChoices(tx, 'partner_api.products')) }))
   }
+  @Put('favourites/:id') @Can('catalogue') @HttpCode(204) async favourite(@Me() me: Actor, @Id() id: string, @Input(z.object({ on: z.boolean() })) b: { on: boolean }) {
+    await must(this.read(me, (tx) => tx.row(`SELECT 1 FROM partner_api.products WHERE id = $1`, [id])), 'Product')
+    await this.db.system((tx) => b.on ? tx.rows(`INSERT INTO core.favourites (user_id, org_id, product_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [me.userId, me.orgId, id]) : tx.rows(`DELETE FROM core.favourites WHERE user_id = $1 AND org_id = $2 AND product_id = $3`, [me.userId, me.orgId, id]))
+  }
+  @Get('campaigns') campaigns(@Me() me: Actor) { return this.read(me, (tx) => tx.rows(`SELECT * FROM partner_api.campaigns ORDER BY state = 'ended', starts_on DESC, title`)) }
+  @Get('links') links(@Me() me: Actor) {
+    return this.read(me, async (tx) => ({
+      links: await tx.rows(`SELECT * FROM partner_api.referral_links ORDER BY state = 'active' DESC, created_at DESC`), codes: await tx.rows(`SELECT * FROM partner_api.referral_codes ORDER BY user_id IS NOT NULL, mine DESC, owner`),
+      products: await tx.rows(`SELECT id, name FROM partner_api.products WHERE partnership_status = 'approved' AND availability = 'active' ORDER BY name`),
+    }))
+  }
+  @Get('attributions/:leadId') attribution(@Me() me: Actor, @Param('leadId') leadId: string) { return this.read(me, (tx) => tx.rows(`SELECT * FROM partner_api.attributions WHERE lead_id = $1 ORDER BY recorded_at`, [uuid.parse(leadId)])) }
   @Get('products/:slug') product(@Me() me: Actor, @Param('slug') slug: string) {
     return this.read(me, async (tx) => {
       const product = await must(tx.row(`SELECT * FROM partner_api.products WHERE slug = $1`, [slug]), 'Product')
@@ -73,7 +85,7 @@ export class PartnerController {
   @Get('prospects') prospects(@Me() me: Actor) {
     return this.read(me, async (tx) => ({
       prospects: await tx.rows(`SELECT p.*, (SELECT count(*)::int FROM partner_api.prospect_contacts c WHERE c.prospect_id = p.id) AS contacts FROM partner_api.prospects p ORDER BY p.status = 'new' DESC, p.created_at DESC LIMIT 500`),
-      links: await tx.rows(`SELECT * FROM partner_api.referral_links ORDER BY active DESC, created_at DESC`), products: await tx.rows(`SELECT id, name, slug FROM partner_api.products WHERE partnership_status = 'approved' ORDER BY name`), team: await tx.rows(`SELECT id, name FROM partner_api.team ORDER BY name`),
+      links: await tx.rows(`SELECT * FROM partner_api.referral_links ORDER BY state = 'active' DESC, created_at DESC`), products: await tx.rows(`SELECT id, name, slug FROM partner_api.products WHERE partnership_status = 'approved' ORDER BY name`), team: await tx.rows(`SELECT id, name FROM partner_api.team ORDER BY name`),
     }))
   }
   @Get('customers') wonCustomers(@Me() me: Actor) { return this.accounts.partnerList(me) }
