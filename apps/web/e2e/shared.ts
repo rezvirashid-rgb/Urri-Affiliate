@@ -3,7 +3,7 @@ import type { Browser, Page } from '@playwright/test'
 
 export const SHOTS = process.env.SHOTS ?? 'test-results/shots'
 export const DEMO = 'demo-password-1'
-// Every hidden company in the demo data, plus the one this test creates.
+// Every hidden supplier in the demo data, plus the one this test creates.
 export const HIDDEN = ['Nimbus', 'Orbit', 'Vega ', 'Vega_', 'vegacloud', 'nimbus.test']
 mkdirSync(SHOTS, { recursive: true })
 

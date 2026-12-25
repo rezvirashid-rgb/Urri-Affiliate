@@ -36,7 +36,7 @@ export class PortalService {
       if (!o.delivered_at) throw new RuleError('You can rate this once it is delivered')
       if (!(await tx.row(`INSERT INTO core.ratings (order_id, stars, comment, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING order_id`, [orderId, stars, comment ?? null, this.clock.now()]))) throw new RuleError('You have already rated this')
       // The comment is free text, so only the platform reads it.
-      await recordEvent(tx, 'customer', { type: 'order.rated', subject: ['order', orderId], opportunityId: o.opportunity_id, visibleTo: ['partner', 'supplier'], summary: `Customer rated ${stars} out of 5`, details: { comment } })
+      await recordEvent(tx, 'customer', { type: 'order.rated', subject: ['order', orderId], opportunityId: o.opportunity_id, visibleTo: ['partner'], summary: `Customer rated ${stars} out of 5`, details: { comment } })
     })
   }
 

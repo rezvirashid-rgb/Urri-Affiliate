@@ -67,7 +67,7 @@ export class PortalController {
   @Post('deals/:id/files') async upload(@Param('token') token: string, @Id() id: string, @Input(Upload.extend({ purpose: z.enum(['requirement', 'purchase_order', 'contract', 'nda', 'other']) })) b: z.infer<typeof Upload> & { purpose: 'requirement' | 'purchase_order' | 'contract' | 'nda' | 'other' }) {
     const { v } = await this.own(token, 'deals', id, 'Project')
     limit(`upload:${v.customerId}`, 30, 60)
-    return this.files.addToDeal({ customer: true }, id, b, b.purpose, ['partner', 'supplier'])
+    return this.files.addToDeal({ customer: true }, id, b, b.purpose, ['partner'])
   }
   @Get('files/:id') async file(@Param('token') token: string, @Id() id: string, @Res() res: Response) { const { row } = await this.own(token, 'files', id, 'File'); this.files.send(res, await this.files.open(id, async () => row)) }
 

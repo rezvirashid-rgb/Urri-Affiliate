@@ -4,7 +4,7 @@ import { HIDDEN, open, row, shot, signIn } from './shared.ts'
 
 /** A customer from a partner's link to a rating, without the desk creating the order by hand. */
 test('a referral link leads to a demo, an accepted quote, a payment and a rating', async ({ browser }) => {
-  const [rafi, desk, vega, customer] = await Promise.all([signIn(browser, 'rafi@demo.test'), signIn(browser, 'desk@demo.test'), signIn(browser, 'vega@demo.test'), open(browser)])
+  const [rafi, desk, customer] = await Promise.all([signIn(browser, 'rafi@demo.test'), signIn(browser, 'desk@demo.test'), open(browser)])
 
   await rafi.goto('/partner/customers')
   await rafi.locator('summary', { hasText: 'Create a link' }).click()
@@ -35,16 +35,13 @@ test('a referral link leads to a demo, an accepted quote, a payment and a rating
   await rafi.getByLabel('The customer agreed').check()
   await rafi.getByRole('button', { name: 'Register lead' }).click()
   await expect(rafi.getByText('Lead registered')).toBeVisible()
-  await vega.goto('/supplier/leads')
-  await row(vega, 'Northside Gyms').getByRole('button', { name: 'Send answer' }).click()
-  await expect(row(vega, 'Northside Gyms').getByText('Can serve')).toBeVisible()
   await desk.goto('/desk/leads')
   await row(desk, 'Northside Gyms').getByRole('button', { name: 'Save decision' }).click()
   await row(desk, 'Northside Gyms').getByRole('link', { name: 'Open the deal' }).click()
   await expect(desk).toHaveURL(/\/desk\/deals\//)
   const dealId = desk.url().split('/').pop()!
 
-  // Demo: the partner asks, the company sets the time, the platform adds the link.
+  // Demo: the partner asks, our team sets the time and the link.
   await rafi.goto(`/partner/deals/${dealId}`)
   await rafi.locator('summary', { hasText: 'Request a demo' }).click()
   await rafi.getByLabel('Suggested times').fill('Any morning')
@@ -53,15 +50,9 @@ test('a referral link leads to a demo, an accepted quote, a payment and a rating
   await rafi.getByRole('button', { name: 'Request demo' }).click()
   await expect(rafi.getByText('Suggested: Any morning')).toBeVisible()
   const start = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 16)
-  await vega.goto('/supplier/demos')
-  const asked = row(vega, 'Northside Gyms')
-  await asked.getByText('Set the time').click()
-  await expect(asked.getByText('The platform adds the link')).toBeVisible()
-  await asked.getByLabel('Start (UTC)').fill(start)
-  await asked.getByRole('button', { name: 'Save time' }).click()
-  await expect(asked.getByText('Scheduled')).toBeVisible()
   await desk.reload()
-  await desk.getByText('Move or edit').click()
+  await desk.getByText('Set the time').click()
+  await desk.getByLabel('Start (UTC)').fill(start)
   await desk.getByLabel('Meeting link').fill('https://meet.example/northside')
   await desk.getByRole('button', { name: 'Save time' }).click()
   await expect(desk.getByRole('link', { name: 'https://meet.example/northside' })).toBeVisible()
@@ -71,13 +62,14 @@ test('a referral link leads to a demo, an accepted quote, a payment and a rating
   const db = new Database(databaseUrls('partner_platform_e2e').app)
   await db.system((tx) => tx.rows(`UPDATE core.demos SET starts_at = now() - interval '1 hour' WHERE opportunity_id = $1`, [dealId]))
   await db.close()
-  await vega.reload()
-  await asked.getByText('Record the result').click()
-  await asked.getByLabel('Who came').fill('Beth Cole')
-  await asked.getByLabel('How it went').fill('Wants to start with all five gyms')
-  await asked.getByRole('button', { name: 'Save result' }).click()
-  await expect(asked.getByText('Completed')).toBeVisible()
-  await shot(vega, 'company-demos')
+  await desk.goto('/desk/demos')
+  await row(desk, 'Northside Gyms').getByRole('link').first().click()
+  await desk.getByText('Record the result').click()
+  await desk.getByLabel('Who came').fill('Beth Cole')
+  await desk.getByLabel('How it went').fill('Wants to start with all five gyms')
+  await desk.getByRole('button', { name: 'Save result' }).click()
+  await expect(desk.getByText('Wants to start with all five gyms').first()).toBeVisible()
+  await shot(desk, 'desk-demo')
 
   // Quote: $400 a month and $250 once for the import, less 10%, plus 20% tax.
   await rafi.reload()
@@ -111,9 +103,10 @@ test('a referral link leads to a demo, an accepted quote, a payment and a rating
   await shot(customer, 'customer-invoice')
 
   // Delivery, a rating and a request for help
-  await vega.goto(`/supplier/deals/${dealId}`)
-  await vega.getByRole('button', { name: 'Confirm delivery' }).click()
-  await expect(vega.getByRole('button', { name: 'Confirm delivery' })).toHaveCount(0)
+  await desk.reload()
+  await desk.locator('summary', { hasText: 'Confirm delivery' }).click()
+  await desk.getByRole('button', { name: 'Confirm delivery' }).click()
+  await expect(desk.locator('summary', { hasText: 'Confirm delivery' })).toHaveCount(0)
   await customer.goto(quote.split('/quotes')[0]!)
   const order = customer.locator('#orders')
   await order.getByText('Rate it').click()

@@ -14,19 +14,19 @@ import { AccountService } from './account.service.ts'
 export const Upload = z.object({ label: text(200), mime: text(120), data: z.string().min(1, 'Choose a file').max(14_500_000, 'Files can be up to 10 MB') })
 const Profile = z.object({
   website: optionalText(200), about: optionalText(), industries: tags.default([]), segments: tags.default([]), coverage: z.array(country).max(250).default([]),
-  partnerType: z.enum(PARTNER_TYPES).optional(), publicProfile: z.boolean().default(false), brandWords: tags.default([]),
+  partnerType: z.enum(PARTNER_TYPES).optional(), publicProfile: z.boolean().default(false),
 })
-const PayoutAccount = z.object({ method: z.enum(['bank', 'mobile_wallet']), holder: text(120), institution: text(120), country, accountNumber: z.string().trim().regex(/^[A-Za-z0-9 -]{5,40}$/, 'Enter a valid account number').transform((v) => v.replace(/[ -]/g, '')), routing: optionalText(60) })
+export const PayoutAccount = z.object({ method: z.enum(['bank', 'mobile_wallet']), holder: text(120), institution: text(120), country, accountNumber: z.string().trim().regex(/^[A-Za-z0-9 -]{5,40}$/, 'Enter a valid account number').transform((v) => v.replace(/[ -]/g, '')), routing: optionalText(60) })
 export const priority = z.enum(['low', 'normal', 'high']).default('normal')
 export const Task = z.object({ title: text(200), notes: optionalText(), priority, dueAt: when, assigneeId: uuid.optional(), dealId: uuid.optional(), prospectId: uuid.optional() })
 export const Done = z.object({ evidence: optionalText() })
 const Ticket = z.object({ kind: z.enum(TICKET_KINDS), subject: text(200), body: text(5000), priority, dealId: uuid.optional(), orderId: uuid.optional(), leadId: uuid.optional(), payableId: uuid.optional(), appealsId: uuid.optional() })
 
-/** The same for partners and companies. Reads use the caller's own views. */
-@Audience('partner', 'supplier') @Controller('account')
+/** What a partner manages about itself. Reads use the partner's own views. */
+@Audience('partner') @Controller('account')
 export class AccountController {
   constructor(@Inject(Db) private db: Db, @Inject(AccountService) private accounts: AccountService, @Inject(IdentityService) private identity: IdentityService, @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService) {}
-  private read<T>(me: Actor, work: (tx: Tx, api: string) => Promise<T>) { return this.db.run({ as: me.kind as 'partner' | 'supplier', orgId: me.orgId, userId: me.userId }, (tx) => work(tx, `${me.kind}_api`)) }
+  private read<T>(me: Actor, work: (tx: Tx, api: string) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, (tx) => work(tx, 'partner_api')) }
 
   @Get() account(@Me() me: Actor) {
     return this.read(me, async (tx, api) => ({
@@ -41,7 +41,7 @@ export class AccountController {
     return this.read(me, async (tx, api) => ({
       members: await tx.rows(`SELECT * FROM ${api}.team ORDER BY joined_at`), invites: await tx.rows(`SELECT * FROM ${api}.invites WHERE expires_at > now() ORDER BY created_at DESC`),
       roles: Object.entries(ORG_ROLES[me.kind]).map(([key, r]) => ({ key, label: r.label, can: r.can })),
-      ...(me.kind === 'partner' && { subPartners: await tx.rows(`SELECT * FROM partner_api.sub_partners ORDER BY name`) }),
+      subPartners: await tx.rows(`SELECT * FROM partner_api.sub_partners ORDER BY name`),
     }))
   }
   @Post('team/invites') @Can('team') invite(@Me() me: Actor, @Input(z.object({ email, role: text(40) })) b: { email: string; role: string }) { return this.identity.invite(me, b) }

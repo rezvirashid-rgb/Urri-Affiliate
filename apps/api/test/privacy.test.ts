@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { CHECKLIST, type Client, Harness, HIDDEN, type Json, type Reply } from './harness.ts'
+import { CHECKLIST, type Client, Harness, HIDDEN, type Json, type Reply, type Supplier } from './harness.ts'
 
 const h = new Harness()
-let product: { id: string; supplier: Client; offerId: string }
+let product: { id: string; supplier: Supplier; offerId: string }
 let partner: Client & { id: string }
 let deal: string
 let token: string
@@ -14,48 +14,43 @@ beforeAll(async () => {
 })
 afterAll(() => h.stop())
 
-describe('a hidden company stays hidden', () => {
+describe('a hidden supplier stays hidden', () => {
   it('through a whole deal, in every partner and customer response', async () => {
     const replies: Array<[string, Reply]> = []
     const look = async (who: string, r: Promise<Reply>) => { replies.push([who, await r]) }
 
-    // Fill the deal with supplier activity of every kind.
-    await product.supplier.ok('POST', `/supplier/deals/${deal}/activities`, { kind: 'call', summary: 'Orbit Systems called the customer' })
-    await product.supplier.ok('POST', `/supplier/deals/${deal}/stage`, { to: 'qualified', evidence: { need: 'Wants OrbitERP' } })
-    await product.supplier.ok('POST', `/supplier/deals/${deal}/messages`, { body: 'We can show the stock module on Monday.' })
-    expect(await product.supplier.ok('POST', `/supplier/deals/${deal}/messages`, { body: 'I am from Orbit Systems, write to sam@orbitsys.io' })).toEqual({ status: 'held' })
+    // Fill the deal with activity of every kind, some of it naming the supplier for the desk alone.
+    await h.admin.ok('POST', `/desk/suppliers/${product.supplier.id}/files`, { label: 'Orbit Systems contract', mime: 'text/plain', data: Buffer.from('Orbit Systems').toString('base64') })
+    await h.admin.ok('POST', `/desk/deals/${deal}/stage`, { to: 'qualified', evidence: { need: 'Wants OrbitERP' } })
+    await h.admin.ok('POST', `/desk/deals/${deal}/messages`, { body: 'We can show the stock module on Monday.' })
+    expect(await partner.ok('POST', `/partner/deals/${deal}/messages`, { body: 'Good. Call the buyer on +1 555 010 7777.' })).toEqual({ status: 'delivered' })
     const won = await h.win(deal)
     token = won.customerToken
     await look('pay', h.call('GET', `/pay/${token}`))
     await h.pay(token)
-    await product.supplier.ok('POST', `/supplier/orders/${won.orderId}/delivered`, { note: 'Delivered by Orbit Systems' })
+    await h.admin.ok('POST', `/desk/orders/${won.orderId}/delivered`, { note: 'Delivered by Orbit Systems' })
     h.advance(31); await h.payout()
 
     const slug = (await partner.ok('GET', '/partner/products')).products[0].slug
     for (const p of ['/partner/home', '/partner/products', `/partner/products/${slug}`, '/partner/leads', '/partner/deals', `/partner/deals/${deal}`, '/partner/earnings', '/auth/me']) await look(p, partner.req('GET', p))
     await look('apply again', partner.req('POST', `/partner/products/${product.id}/apply`, { agreementVersion: 1 }))
     await look('bad stage', partner.req('POST', `/partner/deals/${deal}/stage`, { to: 'nowhere' }))
-    await look('supplier area', partner.req('GET', '/supplier/offers'))
+    await look('supplier list', partner.req('GET', '/desk/suppliers'))
+    await look('supplier record', partner.req('GET', `/desk/suppliers/${product.supplier.id}`))
     await look('pay after', h.call('GET', `/pay/${token}`))
     await look('storefront', h.call('GET', '/public/products'))
 
     const ids = await h.db.system((tx) => tx.row(`SELECT o.id, o.ref, f.ref AS offer_ref FROM core.organizations o JOIN core.supplier_offers f ON f.supplier_org_id = o.id WHERE f.id = $1`, [product.offerId]))
-    const secrets = [HIDDEN.orgName, 'Orbit Systems', 'orbitsys', 'OrbitERP', 'sam@', product.offerId, ids!.id, ids!.ref, ids!.offer_ref, '75000', 'net_price', 'margin']
+    const secrets = [HIDDEN.name, 'Orbit Systems', 'orbitsys', 'OrbitERP', product.offerId, ids!.id, ids!.ref, ids!.offer_ref, '75000', 'net_price', 'margin']
     for (const [where, r] of replies) for (const s of secrets) expect(r.text.toLowerCase().includes(s.toLowerCase()), `${where} reveals "${s}"`).toBe(false)
-    expect(replies.find(([w]) => w === `/partner/deals/${deal}`)![1].body.messages).toEqual([expect.objectContaining({ sender: 'Product Specialist', body: 'We can show the stock module on Monday.' })])
+    expect(replies.find(([w]) => w === `/partner/deals/${deal}`)![1].body.messages).toEqual([expect.objectContaining({ body: 'We can show the stock module on Monday.' }), expect.objectContaining({ body: 'Good. Call the buyer on +1 555 010 7777.' })])
   })
 
-  it('platform staff cannot name the company by accident', async () => {
+  it('platform staff cannot name the supplier by accident', async () => {
     expect(await h.admin.no('POST', `/desk/deals/${deal}/messages`, { body: 'Orbit Systems will join the call' })).toMatch(/reveal/)
-    const held = (await h.admin.ok('GET', '/desk/messages'))[0]
-    expect(held.findings.map((f: Json) => f.kind)).toEqual(expect.arrayContaining(['supplier_name', 'email']))
-    expect(await h.admin.no('POST', `/desk/messages/${held.id}/release`, {})).toMatch(/reveal/)
-    await h.admin.ok('POST', `/desk/messages/${held.id}/release`, { body: 'The specialist will join the call.' })
-    const seen = (await partner.ok('GET', `/partner/deals/${deal}`)).messages
-    expect(seen.at(-1).body).toBe('The specialist will join the call.')
   })
 
-  it('a listing that names the company, skips the checklist or lacks permission is refused', async () => {
+  it('a listing that names the supplier, skips the checklist or lacks permission is refused', async () => {
     const base = { offerId: product.offerId, name: 'Finance Suite', summary: 's', description: 'd', brandMode: 'platform', salesControl: 'shared', workflow: 'subscription', price: '1000', commission: [{ key: 'a', kind: 'percent', rateBps: 1000, triggers: ['first_sale'] }] }
     expect(await h.admin.no('POST', '/desk/products', { ...base, description: 'Powered by Orbit-Systems' })).toMatch(/reveal/)
     const { id } = await h.admin.ok('POST', '/desk/products', base)
@@ -63,31 +58,34 @@ describe('a hidden company stays hidden', () => {
     const strict = await h.offer(product.supplier, { whiteLabelAllowed: false })
     expect(await h.admin.no('POST', '/desk/products', { ...base, offerId: strict })).toMatch(/not allowed/)
     const machine = await h.offer(product.supplier, {}, 'equipment')
-    expect(await h.admin.no('POST', '/desk/products', { ...base, offerId: machine })).toMatch(/must name the company/)
+    expect(await h.admin.no('POST', '/desk/products', { ...base, offerId: machine })).toMatch(/must name/)
   })
 
-  it('on a company-branded product the name is shown', async () => {
+  it('on a product sold under its original brand the name is shown', async () => {
     const p = await h.product({ supplier: product.supplier, product: { brandMode: 'supplier' } })
     const mine = await h.partnerFor(p.id)
     const d = await h.deal(mine, p.id)
-    expect((await mine.ok('GET', `/partner/deals/${d}`)).deal.brand_name).toBe(HIDDEN.orgName)
-    expect((await p.supplier.ok('GET', `/supplier/deals/${d}`)).deal.partner_contact_email).toMatch(/@partner.test/)
-    expect(await p.supplier.ok('POST', `/supplier/deals/${d}/messages`, { body: 'Orbit Systems here, happy to help.' })).toEqual({ status: 'delivered' })
+    expect((await mine.ok('GET', `/partner/deals/${d}`)).deal.brand_name).toBe(HIDDEN.name)
+    expect(await h.admin.ok('POST', `/desk/deals/${d}/messages`, { body: 'Orbit Systems will send an engineer.' })).toEqual({ status: 'delivered' })
   })
 })
 
-describe('what the company sees', () => {
-  it('names the partner and customer, but not the partner’s contact details, price or margin', async () => {
-    const r = await product.supplier.req('GET', `/supplier/deals/${deal}`)
-    expect(r.body.deal).toMatchObject({ partner_name: expect.stringMatching(/^partner/), customer_name: expect.stringMatching(/^Client/), partner_contact_email: null })
-    const money = await product.supplier.req('GET', '/supplier/money')
-    for (const t of [r.text, money.text]) { expect(t).not.toMatch(/@partner\.test/); expect(t).not.toContain('100000'); expect(t).not.toContain('margin') }
+describe('supplier access', () => {
+  it('nobody can register, sign in or be invited as a supplier, and the old addresses are gone', async () => {
+    const r = await h.call('POST', '/auth/register', { kind: 'supplier', orgName: 'Sneaky', country: 'US', name: 'S', email: 'sneaky@x.test', password: 'long-enough-1' })
+    expect(r.status).toBe(422)
+    for (const p of ['/supplier/home', '/supplier/offers', '/supplier/money', '/public/companies/ABC']) for (const c of [partner, h.admin]) expect((await c.req('GET', p)).status, p).toBe(404)
+    expect((await h.db.system((tx) => tx.row(`SELECT count(*)::int AS n FROM core.memberships m JOIN core.organizations o ON o.id = m.org_id WHERE o.kind = 'supplier'`)))!.n).toBe(0)
   })
-  it('records every look at customer contact details', async () => {
-    const views = async () => (await h.admin.ok('GET', '/desk/audit')).filter((e: Json) => e.type === 'customer.contact_viewed').length
-    const before = await views()
-    expect((await product.supplier.ok('POST', `/supplier/deals/${deal}/contact`)).contact_email).toMatch(/^dana@/)
-    expect(await views()).toBe(before + 1)
+  it('the desk keeps contacts, terms, files and a masked bank account, and a hidden word already in use is refused', async () => {
+    const id = product.supplier.id, base = { ...HIDDEN, country: 'US', contactName: 'Sam', contactEmail: 'sam@orbitsys.io', paymentTerms: '30 days', contractUntil: '2027-01-31', notes: 'Ask for Sam' }
+    await h.admin.ok('PUT', `/desk/suppliers/${id}`, base)
+    const d = await product.supplier.detail()
+    expect(d.supplier).toMatchObject({ name: HIDDEN.name, contact_name: 'Sam', payment_terms: '30 days', contract_until: '2027-01-31', notes: 'Ask for Sam' })
+    expect(d.files).toHaveLength(1)
+    expect(d.purchases[0]).toMatchObject({ amount_minor: '75000', customer_name: expect.stringMatching(/^Client/) })
+    expect(await h.admin.no('PUT', `/desk/suppliers/${id}`, { ...base, brandWords: ['OrbitERP', 'Complete business management'] })).toMatch(/reveal/)
+    expect(await h.admin.no('POST', '/desk/suppliers', { name: HIDDEN.name.toUpperCase(), country: 'US' })).toMatch(/already have/)
   })
 })
 
@@ -104,7 +102,6 @@ describe('duplicate customers', () => {
 
     const row = (await h.admin.ok('GET', '/desk/leads')).find((l: Json) => l.id === second.body.id)
     expect(row).toMatchObject({ conflict_level: 'exact', conflicts: [expect.objectContaining({ id: first.body.id })] })
-    expect((await product.supplier.ok('GET', '/supplier/leads')).map((l: Json) => l.id)).not.toContain(second.body.id)
     expect(await h.admin.no('POST', `/desk/leads/${second.body.id}/decision`, { decision: 'accepted' })).toMatch(/duplicate/)
     await h.admin.ok('POST', `/desk/leads/${first.body.id}/decision`, { decision: 'accepted' })
     expect(await h.admin.no('POST', `/desk/leads/${second.body.id}/clear-conflict`, { reason: 'x' })).toMatch(/live deal/)
@@ -123,8 +120,6 @@ describe('duplicate customers', () => {
     const b = await rival.ok('POST', '/partner/leads', h.lead(product.id, { companyName: 'Greenfield Textile' }))
     expect((await h.admin.ok('GET', '/desk/leads')).find((l: Json) => l.id === b.id).conflict_level).toBe('similar')
     await h.admin.ok('POST', `/desk/leads/${b.id}/clear-conflict`, { reason: 'Different companies' })
-    expect((await product.supplier.ok('GET', '/supplier/leads')).map((l: Json) => l.id)).toContain(b.id)
-    await product.supplier.ok('POST', `/supplier/leads/${b.id}/response`, { canServe: true })
     expect((await h.admin.ok('POST', `/desk/leads/${b.id}/decision`, { decision: 'accepted' })).dealId).toBeTruthy()
   })
 })
@@ -134,8 +129,6 @@ describe('access', () => {
     const stranger = await h.org('partner')
     expect((await stranger.req('GET', `/partner/deals/${deal}`)).status).toBe(404)
     expect((await stranger.req('POST', `/partner/deals/${deal}/messages`, { body: 'hi' })).status).toBe(404)
-    const otherSupplier = await h.org('supplier')
-    expect((await otherSupplier.req('POST', `/supplier/deals/${deal}/contact`)).status).toBe(404)
     expect((await partner.req('GET', '/desk/money')).status).toBe(403)
     expect((await h.call('GET', '/partner/deals')).status).toBe(401)
     expect((await h.call('GET', '/pay/not-a-real-token')).status).toBe(404)
@@ -164,7 +157,7 @@ describe('access', () => {
 
 describe('rules', () => {
   it('regulated categories stay closed until a country is enabled', async () => {
-    const s = await h.org('supplier')
+    const s = await h.supplier()
     const offerId = await h.offer(s, { title: 'Clinic plan' }, 'healthcare')
     const { id } = await h.admin.ok('POST', '/desk/products', { offerId, name: 'Clinic plan', summary: 's', description: 'd', brandMode: 'supplier', salesControl: 'shared', workflow: 'referral', price: '1000', commission: [{ key: 'a', kind: 'percent', rateBps: 500, triggers: ['first_sale'] }] })
     expect(await h.admin.no('POST', `/desk/products/${id}/publish`, {})).toMatch(/regulated/)
@@ -190,9 +183,10 @@ describe('rules', () => {
     const again = await rival.ok('POST', '/partner/leads', { ...lead })
     expect((await h.admin.ok('GET', '/desk/leads')).find((l: Json) => l.id === again.id).conflict_level).toBe('none')
   })
-  it('an unanswered lead is escalated to the desk', async () => {
-    await partner.ok('POST', '/partner/leads', h.lead(product.id))
+  it('a lead that nobody decided becomes overdue on the desk', async () => {
+    const lead = await partner.ok('POST', '/partner/leads', h.lead(product.id))
     h.advance(6); await h.sweep()
-    expect((await h.admin.ok('GET', '/desk/home')).tasks.some((t: Json) => t.kind === 'overdue_task')).toBe(true)
+    const task = (await h.admin.ok('GET', '/desk/home')).tasks.find((t: Json) => t.kind === 'decide_lead' && t.lead_id === lead.id)
+    expect(new Date(task.due_at).getTime()).toBeLessThan(h.now.getTime())
   })
 })

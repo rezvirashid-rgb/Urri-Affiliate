@@ -7,7 +7,7 @@ import { QuotesService } from '../billing/quotes.service.ts'
 import { FilesService } from '../files/files.service.ts'
 import { calendarFile, DemosService } from '../pipeline/demos.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
-import { type Actor, Db, must, NotFound } from '../shared/core.ts'
+import { type Actor, Db, must } from '../shared/core.ts'
 import { amount, Audience, bps, Can, Id, Input, link, Me, optionalText, text, uuid, when } from '../shared/http.ts'
 
 const quantity = z.number().int().min(1).max(1_000_000)
@@ -20,10 +20,10 @@ const Quote = z.object({
   unitPrice: amount.optional(), taxBps: bps.optional(), overrideReason: optionalText(500),
   custom: z.array(z.object({ name: text(200), quantity, unitPrice: amount, unitNet: amount.optional(), recurring: z.boolean().default(false) })).max(20).optional(),
 })
-const DealFile = Upload.extend({ purpose: z.enum(['requirement', 'proposal', 'contract', 'purchase_order', 'nda', 'other']), visibleTo: z.array(z.enum(['partner', 'supplier', 'customer'])).max(3).default([]) })
+const DealFile = Upload.extend({ purpose: z.enum(['requirement', 'proposal', 'contract', 'purchase_order', 'nda', 'other']), visibleTo: z.array(z.enum(['partner', 'customer'])).max(2).default([]) })
 
-/** Work on a deal that partners, companies and the platform share. Each service checks what the caller's side may do. */
-@Audience('partner', 'supplier', 'platform') @Controller('work')
+/** Work on a deal that partners and the desk share. Each service checks what the caller's side may do. */
+@Audience('partner', 'platform') @Controller('work')
 export class WorkController {
   constructor(@Inject(Db) private db: Db, @Inject(PipelineService) private pipeline: PipelineService, @Inject(DemosService) private demos: DemosService, @Inject(QuotesService) private quotes: QuotesService,
     @Inject(OrdersService) private orders: OrdersService, @Inject(FilesService) private files: FilesService) {}
@@ -42,20 +42,16 @@ export class WorkController {
   @Get('demos/:id/calendar') async calendar(@Me() me: Actor, @Id() id: string, @Res() res: Response) {
     const m = me.kind === 'platform'
       ? await this.db.system((tx) => tx.row(`SELECT m.*, p.name AS product_name FROM core.demos m JOIN core.opportunities o ON o.id = m.opportunity_id JOIN core.products p ON p.id = o.product_id WHERE m.id = $1`, [id]))
-      : await this.db.run({ as: me.kind, orgId: me.orgId, userId: me.userId }, (tx) => tx.row(`SELECT * FROM ${me.kind}_api.demos WHERE id = $1`, [id]))
+      : await this.db.run({ as: me.kind, orgId: me.orgId, userId: me.userId }, (tx) => tx.row(`SELECT * FROM partner_api.demos WHERE id = $1`, [id]))
     sendCalendar(res, await must(Promise.resolve(m?.starts_at ? m : undefined), 'Scheduled demo'))
   }
-  @Post('demo-slots') @Can('deals') @HttpCode(204) slot(@Me() me: Actor, @Input(Slot) b: z.infer<typeof Slot>) { return this.demos.addSlot(me, b) }
-  @Delete('demo-slots/:id') @Can('deals') @HttpCode(204) cancelSlot(@Me() me: Actor, @Id() id: string) { return this.demos.cancelSlot(me, id) }
+  @Post('demo-slots') @Audience('platform') @HttpCode(204) slot(@Me() me: Actor, @Input(Slot) b: z.infer<typeof Slot>) { return this.demos.addSlot(me, b) }
+  @Delete('demo-slots/:id') @Audience('platform') @HttpCode(204) cancelSlot(@Id() id: string) { return this.demos.cancelSlot(id) }
 
   @Post('deals/:id/quotes') @Can('deals') quote(@Me() me: Actor, @Id() id: string, @Input(Quote) b: z.infer<typeof Quote>) { return this.quotes.create(me, id, b) }
   @Post('quotes/:id/send') @Can('deals') @HttpCode(200) send(@Me() me: Actor, @Id() id: string) { return this.quotes.send(me, id) }
 
-  @Post('steps/:id/done') @Can('delivery') @HttpCode(204) async step(@Me() me: Actor, @Id() id: string) {
-    if (me.kind === 'partner') throw new NotFound('Step')
-    if (me.kind === 'supplier') await must(this.db.run({ as: 'supplier', orgId: me.orgId }, (tx) => tx.row(`SELECT id FROM supplier_api.onboarding_steps WHERE id = $1 AND yours`, [id])), 'Step')
-    await this.orders.finishStep(me, id)
-  }
+  @Post('steps/:id/done') @Audience('platform') @HttpCode(204) step(@Me() me: Actor, @Id() id: string) { return this.orders.finishStep(me, id) }
 }
 export function sendCalendar(res: Response, m: Parameters<typeof calendarFile>[0]): void {
   res.set({ 'content-type': 'text/calendar; charset=utf-8', 'content-disposition': `attachment; filename="${m.ref}.ics"` }).send(calendarFile(m, process.env.PLATFORM_NAME ?? 'the platform'))

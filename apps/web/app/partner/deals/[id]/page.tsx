@@ -9,7 +9,7 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
   return <>
     <Head title={d.customer_name}>{`${d.product_name}, ${d.ref}`}</Head>
     <Track workflow={d.workflow} at={d.stage_key} />
-    {d.sales_control === 'supplier_led' ? <p>The product team moves this deal forward. Use the conversation to help.</p> : act && <StageForms base={base} deal={d} />}
+    {d.sales_control === 'supplier_led' ? <p>Our team moves this deal forward. Use the conversation to help.</p> : act && <StageForms base={base} deal={d} />}
     <div className="split">
       <div>
         <Demos deal={d} demos={demos} side="partner" act={act} slots={slots} />
@@ -23,7 +23,7 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
       </div>
       <div>
         <section><h2>Customer</h2><DealFacts rows={[['Contact', d.contact_name], ['Email', d.contact_email], ['Phone', d.contact_phone], ['Country', countryName(d.country)], ['Industry', d.industry], ['Needs', d.requirement], ['Expected', d.expected_value_minor && amountOf(d.expected_value_minor, d.currency)], ['Likely to close', day(d.expected_close)], ['Lead score', `${d.score} of 100`], ['Made by', d.brand_name], ['Your share', d.my_share_bps === null ? null : `${d.my_share_bps / 100}% of the partner commission`], ['Salesperson', d.partner_owner], ['Protected until', day(d.protected_until)]]} />
-          <Reach email={d.contact_email} phone={d.contact_phone} consents={consents} />{act && <People deal={d} team={team} side="partner" />}</section>
+          <Reach email={d.contact_email} phone={d.contact_phone} consents={consents} />{act && <People deal={d} team={team} />}</section>
         <DealTasks tasks={tasks} team={team} dealId={d.id} side="partner" base="/partner" />
         <section><h2>Orders</h2><Orders orders={orders}>{(o) => <p>{o.steps > 0 && `${o.steps_done} of ${o.steps} setup steps done. `}{o.renews_at && `Renews ${day(o.renews_at)}. `}<Stars v={o.stars} /></p>}</Orders></section>
         <Private comments={comments} path={`/account/deals/${d.id}/comments`} act={act} />

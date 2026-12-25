@@ -77,7 +77,7 @@ export class PayoutsService {
     return this.db.system(async (tx) => {
       const needsAccount = await setting(tx, 'payout_needs_account')
       const due = await tx.rows(
-        `SELECT y.id, y.org_id, y.entity_id, y.currency, y.amount_minor, o.withholding_bps, a.id AS account_id, coalesce(r.min_payout_minor, 0)::bigint AS min,
+        `SELECT y.id, y.org_id, y.entity_id, y.currency, y.amount_minor, o.withholding_bps, o.kind, o.name, a.id AS account_id, coalesce(r.min_payout_minor, 0)::bigint AS min,
                 o.payout_schedule = 'on_request' AND NOT EXISTS (SELECT 1 FROM core.payout_requests q WHERE q.org_id = o.id AND q.status = 'open') AS waits
          FROM core.payables y JOIN core.organizations o ON o.id = y.org_id LEFT JOIN core.payout_accounts a ON a.org_id = o.id AND a.status = 'verified' LEFT JOIN core.currency_rules r ON r.currency = y.currency
          WHERE y.status = 'payable' AND o.status = 'active' ORDER BY y.id FOR UPDATE OF y`)
@@ -86,10 +86,10 @@ export class PayoutsService {
       const paid = new Set<string>()
       for (const rows of groups.values()) {
         const total = rows.reduce((sum, y) => sum + (y.amount_minor as bigint), 0n)
-        const { org_id, entity_id, currency, withholding_bps, account_id, min, waits } = rows[0]!
+        const { org_id, entity_id, currency, withholding_bps, account_id, min, waits, kind, name } = rows[0]!
         if (total <= 0n || total < min || waits || (needsAccount && !account_id)) {
           carriedForward++
-          if (total > 0n && !waits && needsAccount && !account_id) await openTask(tx, { key: `add-account:${org_id}`, kind: 'add_payout_account', title: 'Add a payout account so we can pay you', orgId: org_id, dueAt: addDays(this.clock.now(), 14) })
+          if (total > 0n && !waits && needsAccount && !account_id) await openTask(tx, { key: `add-account:${org_id}`, kind: 'add_payout_account', ...(kind === 'supplier' ? { title: `Add the bank account of ${name}` } : { title: 'Add a payout account so we can pay you', orgId: org_id }), dueAt: addDays(this.clock.now(), 14) })
           continue
         }
         const p = await must(tx.row(`INSERT INTO core.payouts (entity_id, org_id, currency, amount_minor, tax_minor, created_by, account_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, ref`,

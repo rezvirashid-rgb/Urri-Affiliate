@@ -8,13 +8,13 @@ import { IdentityService } from './identity.service.ts'
 export const PARTNER_TYPES = ['individual', 'freelancer', 'consultant', 'agency', 'implementer', 'reseller', 'distributor', 'creator', 'specialist', 'customer'] as const
 const password = z.string().min(10, 'Use at least 10 characters').max(200)
 const Register = z.object({
-  kind: z.enum(['partner', 'supplier']), orgName: text(200), country, website: optionalText(200), partnerType: z.enum(PARTNER_TYPES).optional(),
-  brandWords: z.array(z.string().trim().min(2).max(60)).max(20).optional(), industries: tags.optional(), about: optionalText(), name: text(120), email, password,
+  kind: z.literal('partner').default('partner'), orgName: text(200), country, website: optionalText(200), partnerType: z.enum(PARTNER_TYPES).optional(),
+  industries: tags.optional(), about: optionalText(), name: text(120), email, password,
 })
 const Login = z.object({ email, password: z.string().max(200) })
 const Join = z.object({ name: text(120), password, orgName: optionalText(200), country: country.optional() })
 
-@Audience('platform', 'partner', 'supplier') @Controller('auth')
+@Audience('platform', 'partner') @Controller('auth')
 export class IdentityController {
   constructor(@Inject(IdentityService) private identity: IdentityService, @Inject(Db) private db: Db) {}
 

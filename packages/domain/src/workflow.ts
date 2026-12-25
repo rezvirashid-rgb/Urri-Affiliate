@@ -11,7 +11,7 @@ export interface Stage {
 }
 export type Workflow = Stage[]
 export type SalesControl = 'shared' | 'partner_led' | 'supplier_led'
-export type Actor = 'platform' | 'partner' | 'supplier'
+export type Actor = 'platform' | 'partner'
 
 const field = (key: string, label: string, input: 'text' | 'date' = 'text') => ({ key, label, input })
 const won: Stage = { key: 'won', label: 'Won', type: 'won', requires: [] }
@@ -88,7 +88,6 @@ export function checkStageMove(input: {
   if (from.key === to.key) return { ok: false, error: 'The deal is already at this stage' }
   if (to.type === 'won' && input.actor !== 'platform') return { ok: false, error: 'Only the platform can confirm a win, by creating the order' }
   if (input.actor === 'partner' && input.control === 'supplier_led') return { ok: false, error: 'The product team moves this deal' }
-  if (input.actor === 'supplier' && input.control === 'partner_led') return { ok: false, error: 'The partner moves this deal' }
   const missing = to.requires.filter((r) => !input.evidence[r.key]?.trim())
   if (missing.length && !(input.actor === 'platform' && input.exceptionReason)) return { ok: false, error: `Record first: ${missing.map((m) => m.label).join(', ')}` }
   return { ok: true, stage: to }

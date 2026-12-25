@@ -10,7 +10,7 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
   const extra = products.filter((p: Row) => p.status === 'published')
   const closed = d.stage_type === 'won' || d.stage_type === 'lost'
   return <>
-    <Head title={d.customer_name}>{`${d.product_name}, ${d.ref}. ${d.partner_name} sells, ${d.supplier_name} supplies.`}</Head>
+    <Head title={d.customer_name}>{`${d.product_name}, ${d.ref}. Sold by ${d.partner_name}, bought from ${d.supplier_name}.`}</Head>
     <Track workflow={d.workflow} at={d.stage_key} />
     {!closed && <div><Open label="Confirm the win"><Form to={{ path: `${base}/win`, done: 'Won. The order and first invoice are ready.' }} submit="Create order">{quantity}</Form></Open><StageForms base={base} deal={d} exception /></div>}
     <div className="split">
@@ -25,13 +25,13 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
           i.status === 'open' ? <Open key="p" label="Record payment"><Form to={{ path: `/desk/invoices/${i.id}/payment`, done: 'Payment recorded' }} submit="Record payment"><Field label={`Amount received in ${i.currency}`}><input name="amount" required /></Field><Field label="Bank reference"><input name="bankReference" required /></Field><Field label="Bank fee"><input name="fee" /></Field></Form></Open>
             : i.status === 'paid' || i.status === 'part_refunded' ? <Open key="r" label="Refund or chargeback"><Form to={{ path: `/desk/invoices/${i.id}/refund`, done: 'Refund recorded' }} submit="Refund" danger><Field label={`Amount in ${i.currency}, with tax`}><input name="amount" required /></Field><Field label="Reason"><input name="reason" required /></Field></Form>
               <Form to={{ path: `/desk/invoices/${i.id}/chargeback`, done: 'Chargeback recorded' }} submit="Record chargeback" danger><Field label="Amount the bank took back"><input name="amount" required /></Field><Field label="Bank fee"><input name="fee" /></Field><Field label="Reason"><input name="reason" required /></Field></Form></Open> : ''])} /></section>
-        <section><h2>Who gets paid</h2><Table cols={['Receiver', 'Invoice', 'Status', { label: 'Amount', num: true }, 'Action']} empty="Splits appear here when the customer pays." keys={payables.map((x: Row) => x.id)} rows={payables.map((y: Row) => [<><strong>{y.org_name}</strong><small>{y.kind === 'supplier' ? 'Company' : y.explanation}</small></>, y.invoice_ref, <><Status v={y.status} />{y.hold_reason && <small>{y.hold_reason}</small>}</>, <Money key="m" v={y.amount_minor} c={y.currency} />,
+        <section><h2>Who gets paid</h2><Table cols={['Receiver', 'Invoice', 'Status', { label: 'Amount', num: true }, 'Action']} empty="Splits appear here when the customer pays." keys={payables.map((x: Row) => x.id)} rows={payables.map((y: Row) => [<><strong>{y.org_name}</strong><small>{y.kind === 'supplier' ? 'Supplier' : y.explanation}</small></>, y.invoice_ref, <><Status v={y.status} />{y.hold_reason && <small>{y.hold_reason}</small>}</>, <Money key="m" v={y.amount_minor} c={y.currency} />,
           ['pending', 'approved', 'payable'].includes(y.status) ? <Open key="h" label="Hold"><Form to={{ path: `/desk/payables/${y.id}/hold` }} submit="Hold payment"><Field label="Type"><select name="status"><option value="on_hold">On hold</option><option value="disputed">Disputed</option></select></Field><Field label="Reason"><input name="reason" required /></Field></Form></Open>
             : ['on_hold', 'disputed'].includes(y.status) ? <Open key="h" label="Resume"><Form to={{ path: `/desk/payables/${y.id}/hold` }} submit="Resume payment"><input type="hidden" name="status" value="resume" /><Field label="Reason"><input name="reason" required /></Field></Form></Open> : ''])} /></section>
         <Demos deal={d} demos={demos} side="platform" act />
         <Quotes deal={d} quotes={quotes} side="platform" act offer={offer} options={options} />
         <Files deal={d} files={files} side="platform" act />
-        <Thread base={base} hint="Both the partner and the company see this message from you." messages={messages.map((m: Row) => ({ ...m, mine: m.sender_kind === 'platform', sender: `${m.sender}, ${m.sender_org}`, body: m.released_body && m.released_body !== m.body ? `${m.released_body}\n(edited before delivery)` : m.body }))} />
+        <Thread base={base} hint="The partner sees this message." messages={messages.map((m: Row) => ({ ...m, mine: m.sender_kind === 'platform', sender: `${m.sender}, ${m.sender_org}`, body: m.released_body && m.released_body !== m.body ? `${m.released_body}\n(edited before delivery)` : m.body }))} />
         <Activities items={activities} base={base} />
       </div>
       <div>

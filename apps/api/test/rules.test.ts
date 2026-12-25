@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { type Client, Harness, HIDDEN, type Json } from './harness.ts'
+import { type Client, Harness, HIDDEN, type Json, type Supplier } from './harness.ts'
 
 /** What each side may not do, and how money waits. */
 const h = new Harness()
-let product: { id: string; supplier: Client; offerId: string }
+let product: { id: string; supplier: Supplier; offerId: string }
 let partner: Client & { id: string }, rival: Client & { id: string }
 const later = (days: number) => new Date(h.now.getTime() + days * 86_400_000).toISOString()
 const quote = (over: Json = {}) => ({ quantity: 1, scope: 'All modules', terms: 'Paid each month', ...over })
@@ -98,30 +98,29 @@ describe('who may sell what', () => {
     expect((await rival.ok('GET', '/partner/prospects')).prospects).toHaveLength(0)
   })
 
-  it('the public directory and company page show only who agreed to be shown', async () => {
+  it('the public directory shows only who agreed to be shown, and never a supplier', async () => {
     expect((await h.call('GET', '/public/partners')).body.partners).toHaveLength(0)
     await partner.ok('PUT', '/account', { publicProfile: true, partnerType: 'agency', industries: ['Retail'], coverage: ['US'], about: 'We sell software' })
     const [listed] = (await h.call('GET', '/public/partners?industry=retail')).body.partners
     expect((await h.call('GET', `/public/partners/${listed.ref}`)).body).toMatchObject({ partner_type: 'agency' })
-    const ref = (await h.db.system((tx) => tx.row(`SELECT ref FROM core.organizations WHERE name = $1`, [HIDDEN.orgName])))!.ref
+    const ref = (await h.db.system((tx) => tx.row(`SELECT ref FROM core.organizations WHERE name = $1`, [HIDDEN.name])))!.ref
     expect((await h.call('GET', `/public/companies/${ref}`)).status).toBe(404)
   })
 })
 
 describe('teams and access', () => {
   it('each role can do only its own part', async () => {
-    const sales = await join(partner, 'sales@p.test', 'sales'), money = await join(partner, 'money@p.test', 'finance'), marketing = await join(product.supplier, 'mkt@s.test', 'marketing')
+    const sales = await join(partner, 'sales@p.test', 'sales'), money = await join(partner, 'money@p.test', 'finance')
     const status = async (c: Client, m: string, p: string, b?: unknown) => (await c.req(m, p, b)).status
     expect(await status(sales, 'GET', '/partner/earnings')).toBe(403)
     expect(await status(sales, 'GET', '/insights')).toBe(403)
     expect(await status(sales, 'POST', '/partner/leads', h.lead(product.id))).toBe(201)
     expect(await status(money, 'GET', '/partner/earnings')).toBe(200)
     expect(await status(money, 'POST', '/partner/leads', h.lead(product.id))).toBe(403)
-    expect(await status(marketing, 'GET', '/supplier/money')).toBe(403)
-    expect(await status(marketing, 'POST', `/supplier/offers/${product.offerId}/content`, { kind: 'faq', title: 'A', body: 'B' })).toBe(201)
+    for (const p of ['/desk/suppliers', `/desk/suppliers/${product.supplier.id}`, '/desk/products']) expect(await status(partner, 'GET', p)).toBe(403)
     expect(await status(sales, 'POST', '/account/team/invites', { email: 'x@y.test', role: 'admin' })).toBe(403)
     expect(await status(partner, 'GET', '/desk/admin')).toBe(403)
-    expect(await status(partner, 'POST', '/work/demo-slots', { offerId: product.offerId, startsAt: later(5), minutes: 30, mode: 'online' })).toBeGreaterThanOrEqual(400)
+    expect(await status(partner, 'POST', '/work/demo-slots', { offerId: product.offerId, startsAt: later(5), minutes: 30, mode: 'online' })).toBe(403)
   })
 
   it('a note that names a colleague tells that colleague and nobody else', async () => {
@@ -132,7 +131,7 @@ describe('teams and access', () => {
     await partner.ok('POST', `/account/deals/${deal}/comments`, { body: 'No name here, new persons' })
     expect(await told(kim)).toBe(1)
     expect(await told(partner)).toBe(0)
-    expect(await told(product.supplier)).toBe(0)
+    expect(await told(h.admin)).toBe(0)
   })
 
   it('a coordinator cannot touch money or the rules', async () => {
@@ -207,12 +206,15 @@ describe('money that waits', () => {
 
     const { customerToken, orderId } = await h.win(deal)
     await h.pay(customerToken)
-    await product.supplier.ok('POST', `/supplier/orders/${orderId}/delivered`, {})
+    await h.admin.ok('POST', `/desk/orders/${orderId}/delivered`, {})
     h.advance(31); await h.sweep(); await h.checkBooks()
 
     await h.admin.ok('PUT', '/desk/settings', { key: 'payout_needs_account', value: 1 })
     expect((await h.admin.ok('POST', '/desk/payouts', {})).created).toBe(0)
-    for (const c of [partner, product.supplier]) await c.ok('POST', '/account/payout-accounts', { method: 'bank', holder: 'Org', institution: 'Bank', country: 'US', accountNumber: '12345678901' })
+    const bank = { method: 'bank', holder: 'Org', institution: 'Bank', country: 'US', accountNumber: '12345678901' }
+    await partner.ok('POST', '/account/payout-accounts', bank)
+    await h.admin.ok('POST', `/desk/suppliers/${product.supplier.id}/accounts`, bank)
+    expect((await h.admin.req('GET', `/desk/suppliers/${product.supplier.id}`)).text).not.toContain('12345678901')
     const detail = await h.admin.req('GET', `/desk/organizations/${partner.id}`)
     expect(detail.text).not.toContain('12345678901')
     const [account] = detail.body.payoutAccounts

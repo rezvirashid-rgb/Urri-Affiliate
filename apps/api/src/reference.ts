@@ -9,7 +9,7 @@ export async function loadReference(db: Database, admin: { name: string; email: 
       ['min_margin_bps', 500, 'Minimum platform margin (basis points, 100 = 1%)'],
       ['gateway_allowance_bps', 300, 'Allowance for payment gateway fees (basis points)'],
       ['refund_hold_days', 30, 'Days to hold money after payment'],
-      ['supplier_response_days', 3, 'Working days for a supplier to answer a lead'],
+      ['lead_decision_days', 3, 'Working days to decide on a new lead'],
       ['lead_protection_days', 90, 'Days a lead stays protected without activity'],
       ['lead_protection_max_days', 180, 'Longest a lead can stay protected'],
       ['follow_up_days', 3, 'Days without activity before a partner is reminded'],
@@ -34,7 +34,6 @@ export async function loadReference(db: Database, admin: { name: string; email: 
 
     // Starting points. Each one can be changed on the desk.
     for (const [kind, name, monthly, products, team, api, standard] of [
-      ['supplier', 'Starter', 0, 5, 5, false, true], ['supplier', 'Growth', 9900, null, null, true, false],
       ['partner', 'Free', 0, null, 5, false, true], ['partner', 'Team', 2900, null, null, true, false],
     ]) await tx.rows(`INSERT INTO core.plans (kind, name, monthly_minor, currency, max_products, max_team, api_access, is_default) VALUES ($1, $2, $3, 'USD', $4, $5, $6, $7) ON CONFLICT DO NOTHING`, [kind, name, monthly, products, team, api, standard])
     for (const [currency, min] of [['USD', 1000], ['EUR', 1000], ['GBP', 1000], ['SGD', 1000], ['AED', 5000], ['INR', 50000], ['AUD', 1500], ['CAD', 1500], ['JPY', 1500], ['BDT', 100000]]) await tx.rows(`INSERT INTO core.currency_rules VALUES ($1, $2) ON CONFLICT DO NOTHING`, [currency, min])
@@ -42,7 +41,7 @@ export async function loadReference(db: Database, admin: { name: string; email: 
 
     const hello = 'Hello {name},\n\n', bye = '\n\n{platform}'
     const templates: Array<[key: string, label: string, subject: string, body: string]> = [
-      ['update', 'News for partners and companies', '{title}', `{title}\n\nOpen your account: {app}/login${bye}`],
+      ['update', 'News for partners', '{title}', `{title}\n\nOpen your account: {app}/login${bye}`],
       ['invite', 'Invitation to a team', '{inviter} invited you to {platform}', `Hello,\n\n{inviter} from {organization} invited you to work with them on {platform}.\n\nJoin here within 14 days:\n{link}${bye}`],
       ['reset', 'New password', 'Choose a new password', `${hello}Use this link within one hour to choose a new password:\n{link}\n\nIf you did not ask for this, ignore this email.${bye}`],
       ['verify', 'Confirm email address', 'Confirm your email address', `${hello}Confirm that this is your address:\n{link}${bye}`],

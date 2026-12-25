@@ -45,13 +45,13 @@ describe('isolation', () => {
   it('outside roles cannot reach any base table', async () => {
     const tables = await db.system((tx) => tx.rows<{ tablename: string }>(`SELECT tablename FROM pg_tables WHERE schemaname = 'core'`))
     expect(tables.length).toBeGreaterThan(25)
-    for (const as of ['partner', 'supplier'] as const) for (const { tablename } of tables) {
+    for (const as of ['partner', 'customer'] as const) for (const { tablename } of tables) {
       await expect(db.run({ as, orgId: ids.partnerA! }, (tx) => tx.rows(`SELECT 1 FROM core.${tablename}`)), `${as} ${tablename}`).rejects.toThrow(/permission denied/)
     }
   })
-  it('partners cannot reach supplier views, nor the other way round', async () => {
-    await expect(db.run({ as: 'partner', orgId: ids.supplier! }, (tx) => tx.rows('SELECT * FROM supplier_api.offers'))).rejects.toThrow(/permission denied/)
-    await expect(db.run({ as: 'supplier', orgId: ids.partnerA! }, (tx) => tx.rows('SELECT * FROM partner_api.leads'))).rejects.toThrow(/permission denied/)
+  it('no view shows supplier records, and customers cannot reach partner views', async () => {
+    expect(await db.system((tx) => tx.rows(`SELECT 1 FROM pg_namespace WHERE nspname = 'supplier_api'`))).toEqual([])
+    await expect(db.run({ as: 'partner', orgId: ids.partnerA! }, (tx) => tx.rows('SELECT * FROM core.supplier_records'))).rejects.toThrow(/permission denied/)
     await expect(db.run({ as: 'customer' }, (tx) => tx.rows('SELECT * FROM partner_api.leads'))).rejects.toThrow(/permission denied/)
   })
   it('a login with no role set can read nothing', async () => { await expect(db.pool.query('SELECT * FROM core.organizations')).rejects.toThrow(/permission denied/) })

@@ -11,12 +11,12 @@ const Ask = z.object({ purpose: z.enum(PURPOSES), productId: uuid.optional(), de
 const MONEY = ['earnings', 'payouts', 'invoices', 'payables', 'ledger']
 
 /** Dashboards, statements and exports. */
-@Audience('partner', 'supplier', 'platform') @Controller('insights')
+@Audience('partner', 'platform') @Controller('insights')
 export class InsightsController {
   constructor(@Inject(InsightsService) private insights: InsightsService) {}
-  @Get() @Can('insights') overview(@Me() me: Actor): Promise<unknown> { return me.kind === 'platform' ? this.insights.desk() : this.insights[me.kind](me) }
+  @Get() @Can('insights') overview(@Me() me: Actor): Promise<unknown> { return me.kind === 'platform' ? this.insights.desk() : this.insights.partner(me) }
   @Get('statements/:month') @Can('money') statement(@Me() me: Actor, @Param('month') month: string) {
-    if (me.kind === 'platform') throw new RuleError('Statements belong to partners and companies')
+    if (me.kind === 'platform') throw new RuleError('Statements belong to partners')
     if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(month)) throw new RuleError('Choose a month')
     return this.insights.statement(me, month)
   }

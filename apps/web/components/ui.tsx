@@ -9,13 +9,10 @@ import { Field, Form, Open } from './form.tsx'
 import { NavLink } from './nav.tsx'
 
 type Item = [href: string, label: string, needs?: string]
-const OFFICE = (base: string): Item[] => [[`${base}/support`, 'Support', 'support'], [`${base}/team`, 'Team'], [`${base}/account`, 'Account']]
 const NAV: Record<Me['kind'], Item[][]> = {
   partner: [[['/partner', 'Today'], ['/partner/tasks', 'Tasks']], [['/partner/products', 'Products'], ['/partner/training', 'Training']], [['/partner/customers', 'My customers', 'leads'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals']],
-    [['/partner/earnings', 'Earnings', 'money'], ['/partner/insights', 'Results', 'insights']], OFFICE('/partner')],
-  supplier: [[['/supplier', 'Today'], ['/supplier/tasks', 'Tasks']], [['/supplier/offers', 'Offers'], ['/supplier/content', 'Sales material'], ['/supplier/partners', 'Partners']], [['/supplier/leads', 'Leads'], ['/supplier/deals', 'Deals'], ['/supplier/demos', 'Demos']],
-    [['/supplier/money', 'Payments', 'money'], ['/supplier/insights', 'Results', 'insights']], OFFICE('/supplier')],
-  platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/content', 'Sales material'], ['/desk/training', 'Training']], [['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Demos'], ['/desk/quotes', 'Quotes']],
+    [['/partner/earnings', 'Earnings', 'money'], ['/partner/insights', 'Results', 'insights']], [['/partner/support', 'Support', 'support'], ['/partner/team', 'Team'], ['/partner/account', 'Account']]],
+  platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/training', 'Training']], [['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Demos'], ['/desk/quotes', 'Quotes']],
     [['/desk/messages', 'Held messages'], ['/desk/support', 'Support']], [['/desk/money', 'Money'], ['/desk/insights', 'Results']], [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
 }
 
@@ -46,9 +43,9 @@ export const day = (v: string | null | undefined) => (v ? new Date(v).toLocaleDa
 export const moment = (v: string) => new Date(v).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
 export const billing = (b: string) => ({ monthly: 'a month', annual: 'a year', one_time: 'one-time' })[b] ?? b
 
-const GOOD = new Set(['verified', 'confirmed', 'scheduled', 'sent', 'viewed', 'resolved', 'interested', 'active', 'approved', 'accepted', 'published', 'paid', 'won', 'delivered', 'completed', 'can_serve', 'payable'])
-const BAD = new Set(['rejected', 'suspended', 'lost', 'reversed', 'clawed_back', 'refunded', 'charged_back', 'declined', 'no_show', 'blocked', 'failed', 'cancelled', 'cannot_serve', 'disputed', 'expired', 'void'])
-const WORDS: Record<string, string> = { pending: 'Waiting', approved: 'Approved', payable: 'Ready to pay', processing: 'Being paid', on_hold: 'On hold', clawed_back: 'Taken back', part_refunded: 'Partly refunded', info_requested: 'Needs information', can_serve: 'Can serve', cannot_serve: 'Cannot serve', applied: 'Applied', open: 'Unpaid', waiting_approval: 'Being checked', replaced: 'Replaced', no_show: 'Did not take place', none: 'Not checked', submitted: 'Submitted', not_now: 'Not now' }
+const GOOD = new Set(['verified', 'confirmed', 'scheduled', 'sent', 'viewed', 'resolved', 'interested', 'active', 'approved', 'accepted', 'published', 'paid', 'won', 'delivered', 'completed', 'payable'])
+const BAD = new Set(['rejected', 'suspended', 'lost', 'reversed', 'clawed_back', 'refunded', 'charged_back', 'declined', 'no_show', 'blocked', 'failed', 'cancelled', 'disputed', 'expired', 'void'])
+const WORDS: Record<string, string> = { pending: 'Waiting', approved: 'Approved', payable: 'Ready to pay', processing: 'Being paid', on_hold: 'On hold', clawed_back: 'Taken back', part_refunded: 'Partly refunded', info_requested: 'Needs information', applied: 'Applied', open: 'Unpaid', waiting_approval: 'Being checked', replaced: 'Replaced', no_show: 'Did not take place', none: 'Not checked', submitted: 'Submitted', not_now: 'Not now' }
 export function Status({ v, label }: { v: string; label?: string }) {
   const word = label ?? WORDS[v] ?? v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' ')
   return <span className={`status ${GOOD.has(v) ? 'good' : BAD.has(v) ? 'bad' : 'wait'}`}>{word}</span>

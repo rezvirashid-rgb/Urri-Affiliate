@@ -28,15 +28,8 @@ export class CustomerController {
       const product = await must(tx.row(`SELECT * FROM customer_api.products WHERE slug = $1`, [slug]), 'Product')
       return {
         product, content: await tx.rows(`SELECT * FROM customer_api.content WHERE product_id = $1 ORDER BY kind, title`, [product.id]),
-        company: product.brand_name && await tx.row(`SELECT ref, name FROM customer_api.companies WHERE name = $1`, [product.brand_name]),
         similar: await tx.rows(`SELECT slug, name, summary, category, brand_name, currency, billing, price_minor, price_on_request, product_type, stars, ratings, details FROM customer_api.products WHERE category = $1 AND id <> $2 ORDER BY featured DESC, stars DESC NULLS LAST, name LIMIT 4`, [product.category, product.id]),
       }
-    })
-  }
-  @Get('public/companies/:ref') company(@Param('ref') ref: string) {
-    return this.db.run({ as: 'customer' }, async (tx) => {
-      const company = await must(tx.row(`SELECT * FROM customer_api.companies WHERE ref = $1`, [ref]), 'Company')
-      return { company, products: await tx.rows(`SELECT * FROM customer_api.products WHERE brand_name = $1 ORDER BY name`, [company.name]) }
     })
   }
   @Get('public/partners') partners(@Query(z.object({ country: z.string().max(2).optional(), industry: z.string().max(60).optional() })) q: { country?: string; industry?: string }) {

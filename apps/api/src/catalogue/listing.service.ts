@@ -1,7 +1,7 @@
 import { buildWorkflow, type StageType, validateBreaks, type VolumeBreak, WORKFLOW_TEMPLATES } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { FilesService, type Upload } from '../files/files.service.ts'
-import { type Actor, Clock, Db, must, notify, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
+import { type Actor, Clock, Db, must, notify, recordEvent, RuleError, toJson } from '../shared/core.ts'
 import { assertHidden } from './catalogue.service.ts'
 import { money } from './policy.ts'
 
@@ -46,9 +46,9 @@ export class ListingService {
     await this.db.system(async (tx) => {
       const p = await must(tx.row(`SELECT p.currency, p.billing, f.pricing_model FROM core.products p JOIN core.current_sources s ON s.product_id = p.id JOIN core.supplier_offers f ON f.id = s.offer_id WHERE p.id = $1`, [productId]), 'Product')
       if (o.recurring && p.billing === 'one_time') throw new RuleError('A one-time product cannot have repeating options')
-      if (p.pricing_model === 'net' && !o.unitNet) throw new RuleError('Enter what the company receives for this option')
+      if (p.pricing_model === 'net' && !o.unitNet) throw new RuleError('Enter what you pay the supplier for this option')
       const price = money(o.unitPrice, p.currency), net = p.pricing_model === 'net' ? money(o.unitNet!, p.currency) : null
-      if (net !== null && net > price) throw new RuleError('The price must cover what the company receives')
+      if (net !== null && net > price) throw new RuleError('The price must cover what you pay the supplier')
       await assertHidden(tx, productId, [o.name, o.description])
       await tx.rows(`INSERT INTO core.product_options (product_id, name, description, unit_price_minor, unit_net_minor, recurring) VALUES ($1, $2, $3, $4, $5, $6)`, [productId, o.name, o.description ?? '', price, net, o.recurring])
       await recordEvent(tx, me, { type: 'product.option_added', subject: ['product', productId], summary: 'Product option added', details: { name: o.name } })
@@ -78,23 +78,6 @@ export class ListingService {
       await recordEvent(tx, me, { type: 'partnership.invited', subject: ['partnership', added.id], partnerOrgId, summary: `Partner invited to sell "${p.name}"` })
     })
   }
-  /** A company says whether it wants to work with an applicant. The platform decides. */
-  async giveOpinion(me: Actor, partnershipId: string, opinion: 'yes' | 'no', note?: string): Promise<void> {
-    await must(this.db.run({ as: 'supplier', orgId: me.orgId }, (tx) => tx.row(`SELECT id FROM supplier_api.partnerships WHERE id = $1`, [partnershipId])), 'Application')
-    await this.db.system(async (tx) => {
-      await requireActive(tx, me)
-      await tx.rows(`UPDATE core.partnerships SET supplier_opinion = $2, supplier_note = $3 WHERE id = $1`, [partnershipId, opinion, note ?? null])
-      await recordEvent(tx, me, { type: 'partnership.opinion', subject: ['partnership', partnershipId], supplierOrgId: me.orgId, summary: opinion === 'yes' ? 'Company welcomes the partner' : 'Company advises against the partner', details: { note } })
-    })
-  }
-  /** Companies ask; the platform invites, so the company stays unnamed on platform-branded products. */
-  async suggestPartner(me: Actor, productId: string, partnerOrgId: string): Promise<void> {
-    const m = await must(this.db.run({ as: 'supplier', orgId: me.orgId }, (tx) => tx.row(`SELECT partner_name, product_name FROM supplier_api.matches WHERE product_id = $1 AND partner_org_id = $2`, [productId, partnerOrgId])), 'Partner')
-    await this.db.system(async (tx) => {
-      await requireActive(tx, me)
-      await tx.rows(`INSERT INTO core.tasks (dedupe_key, kind, title, notes, due_at) VALUES ($1, 'invite_partner', $2, $3, $4) ON CONFLICT DO NOTHING`, [`suggest:${productId}:${partnerOrgId}`, `Invite ${m.partner_name} to sell ${m.product_name}`, `Asked for by ${me.orgName}`, new Date(this.clock.now().getTime() + 3 * 86_400_000)])
-    })
-  }
 
   async feature(me: Actor, productId: string, until: string | null): Promise<void> {
     await this.db.system(async (tx) => {
@@ -108,7 +91,7 @@ export class ListingService {
       const slug = c.name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
       if (!slug) throw new RuleError('Give the category a name in Latin letters')
       if (c.id) {
-        // Naming the company becomes compulsory for new listings only if no hidden product would break the rule.
+        // Naming the supplier becomes compulsory for new listings only if no hidden product would break the rule.
         if (c.mustDisclose && (await tx.row(`SELECT 1 FROM core.products WHERE category_id = $1 AND brand_mode = 'platform' AND status = 'published'`, [c.id]))) throw new RuleError('Pause the platform-branded products in this category first')
         await must(tx.row(`UPDATE core.categories SET name = $2, regulated = $3, must_disclose_supplier = $4, active = $5 WHERE id = $1 RETURNING id`, [c.id, c.name, c.regulated, c.mustDisclose, c.active]), 'Category')
       } else if (!(await tx.row(`INSERT INTO core.categories (slug, name, regulated, must_disclose_supplier, active) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING id`, [slug, c.name, c.regulated, c.mustDisclose, c.active]))) throw new RuleError('This category already exists')

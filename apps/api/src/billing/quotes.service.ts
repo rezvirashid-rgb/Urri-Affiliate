@@ -40,8 +40,7 @@ export class QuotesService {
       if (d.stage_type === 'won' || d.stage_type === 'lost') throw new RuleError('This deal is already closed')
       const offer = await must(tx.row(`SELECT * FROM core.supplier_offers WHERE id = $1`, [d.offer_id]), 'Offer')
       const terms = termsOf(offer)
-      if (actor.kind === 'partner' && (d.partner_org_id !== actor.orgId || d.sales_control === 'supplier_led')) throw new RuleError('The product team prepares quotes for this deal')
-      if (actor.kind === 'supplier' && (terms.model !== 'share' || d.sales_control === 'partner_led')) throw new RuleError('The platform prepares quotes for this deal')
+      if (actor.kind === 'partner' && (d.partner_org_id !== actor.orgId || d.sales_control === 'supplier_led')) throw new RuleError('Our team prepares quotes for this deal')
 
       const lines: StoredLine[] = [{ name: d.product_name, quantity: q.quantity, unitPriceMinor: q.unitPrice ? money(q.unitPrice, d.currency) : d.price_minor, unitNetMinor: terms.model === 'net' ? terms.netPriceMinor : null, recurring: d.billing !== 'one_time' }]
       for (const o of q.options) {
@@ -138,7 +137,7 @@ export class QuotesService {
       if (next && !next.requires.length && order.indexOf(q.stage_type) < order.indexOf('proposal')) await this.pipeline.setStage(tx, actor, deal, next, { quote: q.ref })
       await this.leads.touch(tx, q.lead_id)
       await openTask(tx, { key: `quote-follow-up:${quoteId}`, kind: 'follow_up', title: `Follow up on quote ${q.ref}`, orgId: q.partner_org_id, opportunityId: q.opportunity_id, dueAt: addDays(now, 3) })
-      await recordEvent(tx, actor, { type: 'quote.sent', subject: ['quote', quoteId], opportunityId: q.opportunity_id, partnerOrgId: q.partner_org_id, supplierOrgId: q.supplier_org_id, visibleTo: ['partner', 'supplier'], summary: `Quote ${q.ref} sent to the customer` })
+      await recordEvent(tx, actor, { type: 'quote.sent', subject: ['quote', quoteId], opportunityId: q.opportunity_id, partnerOrgId: q.partner_org_id, supplierOrgId: q.supplier_org_id, visibleTo: ['partner'], summary: `Quote ${q.ref} sent to the customer` })
       return actor.kind === 'platform' ? { link } : {}
     })
   }
@@ -165,7 +164,7 @@ export class QuotesService {
       await closeTask(tx, `quote-follow-up:${quoteId}`)
       const deal = await must(tx.row(`SELECT * FROM core.opportunities WHERE id = $1 FOR UPDATE`, [q.opportunity_id]), 'Deal')
       const { orderId } = await this.orders.close(tx, 'customer', deal, { quantity: q.lines.find((l: Row) => !l.optionId && !l.custom).quantity, taxBps: q.tax_bps, quote: q })
-      await recordEvent(tx, 'customer', { type: 'quote.accepted', subject: ['quote', quoteId], opportunityId: q.opportunity_id, partnerOrgId: q.partner_org_id, supplierOrgId: q.supplier_org_id, visibleTo: ['partner', 'supplier'], summary: `Customer accepted quote ${q.ref}`, details: { by, hash } })
+      await recordEvent(tx, 'customer', { type: 'quote.accepted', subject: ['quote', quoteId], opportunityId: q.opportunity_id, partnerOrgId: q.partner_org_id, supplierOrgId: q.supplier_org_id, visibleTo: ['partner'], summary: `Customer accepted quote ${q.ref}`, details: { by, hash } })
       return { orderId }
     })
   }
@@ -176,7 +175,7 @@ export class QuotesService {
       if (q.status !== 'sent' && q.status !== 'viewed') throw new RuleError('This quote is already closed')
       await tx.rows(`UPDATE core.quotes SET status = 'declined', decline_reason = $2 WHERE id = $1`, [quoteId, reason])
       await closeTask(tx, `quote-follow-up:${quoteId}`)
-      await recordEvent(tx, 'customer', { type: 'quote.declined', subject: ['quote', quoteId], opportunityId: q.opportunity_id, partnerOrgId: q.partner_org_id, supplierOrgId: q.supplier_org_id, visibleTo: ['partner', 'supplier'], summary: `Customer declined quote ${q.ref}`, details: { reason } })
+      await recordEvent(tx, 'customer', { type: 'quote.declined', subject: ['quote', quoteId], opportunityId: q.opportunity_id, partnerOrgId: q.partner_org_id, supplierOrgId: q.supplier_org_id, visibleTo: ['partner'], summary: `Customer declined quote ${q.ref}`, details: { reason } })
     })
   }
 

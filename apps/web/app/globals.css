@@ -209,3 +209,6 @@ select[multiple] { min-height: 9rem; }
 section > p:not(.empty) + :is(.form, .scroll, .review, .todo, .shelf, table) { margin-top: 0.9rem; } section > div + div { margin-top: 1.4rem; } section > div > h3 { margin-bottom: 0.4rem; }
 .paper > .button { justify-self: start; } .form + p { margin-top: 0.7rem; } .similar { margin-top: 2.4rem; }
 @media (max-width: 640px) { td { row-gap: 0; } }
+.numbered { display: grid; gap: 0.5rem; padding-left: 1.4rem; margin-bottom: 1rem; list-style: decimal; max-width: 78ch; }
+.form h2.wide { margin: 1.2rem 0 0; }
+.profit { display: grid; gap: 0.7rem; justify-items: start; } .profit .totals .main { border-bottom: 0; border-top: 3px double var(--ink); padding-top: 0.5rem; }

@@ -20,9 +20,9 @@ flowchart LR
 | `apps/api/identity` | Registration, sessions, invitations, email confirmation, new passwords |
 | `apps/api/account` | Profile, team, tasks, private notes, payout accounts, API keys, webhooks |
 | `apps/api/admin` | Staff, plans, tax rates, categories, sales processes, email texts |
-| `apps/api/catalogue` | Offers, products, prices, commission policies, partnerships, supplier replacement, listing details, options, exclusivity, sales material, courses |
+| `apps/api/catalogue` | Suppliers, purchase prices, products, spreadsheet import, prices, commission policies, partnerships, supplier replacement, listing details, options, exclusivity, sales material, courses |
 | `apps/api/crm` | A partner's own customers, contacts, referral links, enquiries |
-| `apps/api/leads` | Registration, duplicate check, score, warnings, company answer, decision |
+| `apps/api/leads` | Registration, duplicate check, score, warnings, decision |
 | `apps/api/pipeline` | Stages, activities, messages, shares, demos |
 | `apps/api/billing` | Quotes, orders, invoices, payments, refunds, chargebacks, ledger, plan fees, payouts |
 | `apps/api/customers` | Private customer links and everything a customer can do |
@@ -34,7 +34,7 @@ flowchart LR
 
 ## Reads and writes
 
-- **Reads by partners, companies and customers** run under their own database role, which can open only their own views. The views filter rows and columns.
+- **Reads by partners and customers** run under their own database role, which can open only their own views. The views filter rows and columns.
 - **Writes** first load the record through the caller's view, which proves they may touch it. The change then runs as `app_system`.
 
 ## Work that happens with time
@@ -60,4 +60,4 @@ Implement `PaymentProvider` in `apps/api/src/billing/providers.ts`, which verifi
 
 - **API keys.** An account whose plan allows it can create a key. It works like that person's session and is limited by the same views.
 - **Webhooks.** Each delivery is signed with the secret shown once when the address is added.
-- **Assistant.** It sees only what the calling partner can already read, so it cannot reveal a hidden company. Its drafts are for a person to check, and nothing is sent automatically.
+- **Assistant.** It sees only what the calling partner can already read, so it cannot reveal a hidden supplier. Its drafts are for a person to check, and nothing is sent automatically.

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import type { Tx } from '@app/db'
 import { addDays } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { FilesService, type Upload } from '../files/files.service.ts'
@@ -6,20 +7,29 @@ import { planOf } from '../identity/identity.service.ts'
 import { type Actor, Clock, Db, must, notify, openTask, recordEvent, requireActive, RuleError } from '../shared/core.ts'
 import { seal, unseal } from '../shared/secrets.ts'
 
-export interface ProfileInput { website?: string; about?: string; industries: string[]; segments: string[]; coverage: string[]; partnerType?: string; publicProfile: boolean; brandWords: string[] }
+export interface ProfileInput { website?: string; about?: string; industries: string[]; segments: string[]; coverage: string[]; partnerType?: string; publicProfile: boolean }
 export interface PayoutAccountInput { method: 'bank' | 'mobile_wallet'; holder: string; institution: string; country: string; accountNumber: string; routing?: string }
 
-/** What partners and companies manage about themselves. */
+/** Stores where an organization is paid. It is used only after the desk has checked it. */
+export async function saveAccount(tx: Tx, clock: Clock, me: Actor, org: { id: string; name: string }, a: PayoutAccountInput): Promise<void> {
+  await tx.rows(`UPDATE core.payout_accounts SET status = 'replaced' WHERE org_id = $1 AND status = 'submitted'`, [org.id])
+  const row = await must(tx.row(`INSERT INTO core.payout_accounts (org_id, method, holder, institution, country, hint, details_encrypted, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+    [org.id, a.method, a.holder, a.institution, a.country, `…${a.accountNumber.slice(-4)}`, seal({ accountNumber: a.accountNumber, routing: a.routing ?? null }, org.id), me.userId]), 'Account')
+  await openTask(tx, { key: `payout-account:${row.id}`, kind: 'verify_payout_account', title: `Check the payout account of ${org.name}`, dueAt: addDays(clock.now(), 2) })
+  // Everyone who handles money hears about it, so a stolen login cannot redirect payouts quietly.
+  await notify(tx, { orgId: me.orgId, action: 'money', title: `New payout account for ${org.name} submitted by ${me.userName}`, place: 'account', email: true })
+  await recordEvent(tx, me, { type: 'payout_account.submitted', subject: ['organization', org.id], summary: 'Payout account submitted', details: { institution: a.institution } })
+}
+
+/** What partners manage about themselves. */
 @Injectable()
 export class AccountService {
   constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(FilesService) private files: FilesService) {}
 
   async updateProfile(me: Actor, p: ProfileInput): Promise<void> {
     await this.db.system(async (tx) => {
-      // A company's names feed the filter that hides it, so they can be added here but only removed by the platform.
-      await tx.rows(`UPDATE core.organizations SET website = $2, about = $3, industries = $4, segments = $5, coverage = $6, partner_type = CASE WHEN kind = 'partner' THEN $7 END, public_profile = $8,
-          brand_words = CASE WHEN kind = 'supplier' THEN ARRAY(SELECT DISTINCT unnest(brand_words || $9::text[] || CASE WHEN website IS DISTINCT FROM $2 AND website IS NOT NULL THEN ARRAY[website] ELSE '{}' END)) ELSE brand_words END WHERE id = $1`,
-        [me.orgId, p.website ?? null, p.about ?? '', p.industries, p.segments, p.coverage, p.partnerType ?? null, p.publicProfile, p.brandWords])
+      await tx.rows(`UPDATE core.organizations SET website = $2, about = $3, industries = $4, segments = $5, coverage = $6, partner_type = CASE WHEN kind = 'partner' THEN $7 END, public_profile = $8 WHERE id = $1`,
+        [me.orgId, p.website ?? null, p.about ?? '', p.industries, p.segments, p.coverage, p.partnerType ?? null, p.publicProfile])
       await recordEvent(tx, me, { type: 'organization.profile_changed', subject: ['organization', me.orgId], summary: 'Profile updated' })
     })
   }
@@ -52,15 +62,7 @@ export class AccountService {
 
   // Being paid ---------------------------------------------------------------------
   async addPayoutAccount(me: Actor, a: PayoutAccountInput): Promise<void> {
-    await this.db.system(async (tx) => {
-      await tx.rows(`UPDATE core.payout_accounts SET status = 'replaced' WHERE org_id = $1 AND status = 'submitted'`, [me.orgId])
-      const row = await must(tx.row(`INSERT INTO core.payout_accounts (org_id, method, holder, institution, country, hint, details_encrypted, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-        [me.orgId, a.method, a.holder, a.institution, a.country, `…${a.accountNumber.slice(-4)}`, seal({ accountNumber: a.accountNumber, routing: a.routing ?? null }, me.orgId), me.userId]), 'Account')
-      await openTask(tx, { key: `payout-account:${row.id}`, kind: 'verify_payout_account', title: `Check the payout account of ${me.orgName}`, dueAt: addDays(this.clock.now(), 2) })
-      // Everyone who handles money hears about it, so a stolen login cannot redirect payouts quietly.
-      await notify(tx, { orgId: me.orgId, action: 'money', title: `New payout account submitted by ${me.userName}`, place: 'account', email: true })
-      await recordEvent(tx, me, { type: 'payout_account.submitted', subject: ['organization', me.orgId], summary: 'Payout account submitted', details: { institution: a.institution } })
-    })
+    await this.db.system((tx) => saveAccount(tx, this.clock, me, { id: me.orgId, name: me.orgName }, a))
   }
   async decidePayoutAccount(me: Actor, id: string, status: 'verified' | 'rejected'): Promise<void> {
     await this.db.system(async (tx) => {

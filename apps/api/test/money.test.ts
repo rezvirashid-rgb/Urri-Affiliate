@@ -17,8 +17,8 @@ describe('36-month subscription at $1,000 and 10%', () => {
     const deal = await h.deal(partner, product)
     const { orderId, customerToken } = await h.win(deal)
     await h.pay(customerToken)
-    await supplier.ok('POST', `/supplier/orders/${orderId}/delivered`, {})
-    const backup = await h.org('supplier', { orgName: 'Vega Cloudworks', website: 'vegacw.example' })
+    await h.admin.ok('POST', `/desk/orders/${orderId}/delivered`, {})
+    const backup = await h.supplier({ name: 'Vega Cloudworks', website: 'vegacw.example' })
 
     const start = h.now
     for (let m = 1; m < 36; m++) {
@@ -35,8 +35,8 @@ describe('36-month subscription at $1,000 and 10%', () => {
     const mine = await partner.ok('GET', '/partner/earnings')
     expect(mine.items).toHaveLength(36)
     expect(mine.totals).toEqual([{ currency: 'USD', waiting: '0', payable: '0', paid: '360000', on_hold: '0' }])
-    expect(sum((await supplier.ok('GET', '/supplier/money')).items)).toBe(75_000n * 18n)
-    expect(sum((await backup.ok('GET', '/supplier/money')).items)).toBe(70_000n * 18n)
+    expect(sum((await supplier.detail()).purchases)).toBe(75_000n * 18n)
+    expect(sum((await backup.detail()).purchases)).toBe(70_000n * 18n)
     expect(await h.owed(partner.id)).toEqual({ held: 0n, released: 0n })
 
     // A new customer gets the new terms.
@@ -53,7 +53,7 @@ describe('division of a payment', () => {
     const deal = await h.deal(partner, id)
     const { customerToken } = await h.win(deal, { taxBps: 1500 })
     await h.pay(customerToken)
-    expect((await supplier.ok('GET', '/supplier/money')).items[0].amount_minor).toBe('75000')
+    expect((await supplier.detail()).purchases[0].amount_minor).toBe('75000')
     expect((await partner.ok('GET', '/partner/earnings')).items[0].amount_minor).toBe('10000')
     const inv = await lastInvoice(deal)
     const real = await h.db.system((tx) => tx.rows(`SELECT l.account, sum(l.amount_minor)::bigint AS amount FROM core.ledger_entries l JOIN core.ledger_transactions t ON t.id = l.transaction_id JOIN core.payments p ON p.id = t.source_id WHERE p.invoice_id = $1 GROUP BY l.account`, [inv.id]))
@@ -64,7 +64,7 @@ describe('division of a payment', () => {
     const partner = await h.partnerFor(id)
     const deal = await h.deal(partner, id)
     await h.pay((await h.win(deal)).customerToken)
-    expect((await supplier.ok('GET', '/supplier/money')).items[0].amount_minor).toBe('75000')
+    expect((await supplier.detail()).purchases[0].amount_minor).toBe('75000')
     expect((await partner.ok('GET', '/partner/earnings')).items[0].amount_minor).toBe('15000')
   })
   it('pays a percentage that grows: 10% up to 400, 12% above it', async () => {
@@ -99,20 +99,20 @@ describe('division of a payment', () => {
 
 describe('release and payout', () => {
   it('waits for delivery, then for the refund hold', async () => {
-    const { id, supplier } = await h.product(oneTime)
+    const { id } = await h.product(oneTime)
     const partner = await h.partnerFor(id)
     const { orderId, customerToken } = await h.win(await h.deal(partner, id))
     const status = async () => { await h.sweep(); return (await partner.ok('GET', '/partner/earnings')).items[0].status }
-    expect(await supplier.no('POST', `/supplier/orders/${orderId}/delivered`, {})).toMatch(/payment/)
+    expect(await h.admin.no('POST', `/desk/orders/${orderId}/delivered`, {})).toMatch(/payment/)
     await h.pay(customerToken)
     h.advance(60)
     expect(await status()).toBe('pending')
-    await supplier.ok('POST', `/supplier/orders/${orderId}/delivered`, {})
+    await h.admin.ok('POST', `/desk/orders/${orderId}/delivered`, {})
     expect(await status()).toBe('payable')
 
     const second = await h.win(await h.deal(partner, id))
     await h.pay(second.customerToken)
-    await supplier.ok('POST', `/supplier/orders/${second.orderId}/delivered`, {})
+    await h.admin.ok('POST', `/desk/orders/${second.orderId}/delivered`, {})
     h.advance(29)
     expect(await status()).toBe('approved')
     h.advance(1)
@@ -160,7 +160,7 @@ describe('refunds', () => {
     const { orderId, customerToken } = await h.win(deal)
     await h.pay(customerToken)
     await h.admin.ok('POST', `/desk/orders/${orderId}/delivered`, {})
-    return { product: id, supplier: supplier as typeof partner, partner, deal, invoice: (await lastInvoice(deal)).id as string }
+    return { product: id, supplier, partner, deal, invoice: (await lastInvoice(deal)).id as string }
   }
   const refund = (invoice: string, amount: string) => h.admin.ok('POST', `/desk/invoices/${invoice}/refund`, { amount, reason: 'Customer request' })
 
@@ -177,7 +177,7 @@ describe('refunds', () => {
     await refund(o.invoice, '333.33'); await refund(o.invoice, '166.67')
     h.advance(31); await h.payout()
     expect((await o.partner.ok('GET', '/partner/earnings')).totals[0].paid).toBe('5000')
-    expect((await o.supplier.ok('GET', '/supplier/money')).totals[0].paid).toBe('37500')
+    expect((await o.supplier.detail()).supplier.money.USD.paid).toBe('37500')
     expect(await h.admin.no('POST', `/desk/invoices/${o.invoice}/refund`, { amount: '500.01', reason: 'x' })).toMatch(/more than/)
   })
   it('after payout: the amount comes off the next payout for both sides', async () => {
@@ -191,9 +191,9 @@ describe('refunds', () => {
     await h.pay(next.customerToken)
     await h.admin.ok('POST', `/desk/orders/${next.orderId}/delivered`, {})
     h.advance(31); await h.payout()
-    const payouts = async (c: typeof o.partner, path: string) => (await c.ok('GET', path)).payouts.map((p: Json) => p.amount_minor)
-    expect(await payouts(o.partner, '/partner/earnings')).toEqual(['20000', '10000'])
-    expect(await payouts(o.supplier, '/supplier/money')).toEqual(['150000', '75000'])
+    const payouts = (x: Json) => x.payouts.map((p: Json) => p.amount_minor)
+    expect(payouts(await o.partner.ok('GET', '/partner/earnings'))).toEqual(['20000', '10000'])
+    expect(payouts(await o.supplier.detail())).toEqual(['150000', '75000'])
     expect(await h.owed(o.partner.id)).toEqual({ held: 0n, released: 0n })
   })
 })

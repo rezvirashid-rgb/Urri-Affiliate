@@ -31,7 +31,9 @@ import { DeskController } from './portals/desk.controller.ts'
 import { PartnerController } from './portals/partner.controller.ts'
 import { AssistantController, InsightsController } from './portals/insights.controller.ts'
 import { PortalController } from './portals/portal.controller.ts'
-import { SupplierController } from './portals/supplier.controller.ts'
+import { ImportService } from './catalogue/import.service.ts'
+import { SuppliersService } from './catalogue/suppliers.service.ts'
+import { SuppliersController } from './portals/suppliers.controller.ts'
 import { WorkController } from './portals/work.controller.ts'
 import { Clock, Db } from './shared/core.ts'
 import { AuthGuard, ErrorFilter } from './shared/http.ts'
@@ -39,10 +41,10 @@ import { TicketsService } from './support/tickets.service.ts'
 import { SweepService } from './sweep.service.ts'
 
 @Module({
-  controllers: [IdentityController, AccountController, CustomerController, PortalController, PartnerController, SupplierController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
+  controllers: [IdentityController, AccountController, CustomerController, PortalController, PartnerController, SuppliersController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
     { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, PayoutsService,
-    FilesService, OutboxService, AccountService, TicketsService, ListingService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, AssistantService,
+    FilesService, OutboxService, AccountService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, AssistantService,
     { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter },
   ],
 })

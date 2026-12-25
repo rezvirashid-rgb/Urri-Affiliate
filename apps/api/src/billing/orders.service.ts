@@ -7,7 +7,7 @@ import { portalLink } from '../customers/links.ts'
 import { hashToken } from '../identity/identity.service.ts'
 import { entityFor } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
-import { type Actor, Clock, closeTask, Db, must, NotFound, openTask, queueEmail, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, must, openTask, queueEmail, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
 
 const PAYMENT_DAYS = 7
 
@@ -60,7 +60,7 @@ export class OrdersService {
       const mine = /^customer:\s*(.+)$/i.exec(step)
       await tx.rows(`INSERT INTO core.onboarding_steps (order_id, position, title, owner) VALUES ($1, $2, $3, $4)`, [order.id, i, mine?.[1] ?? step, mine ? 'customer' : 'supplier'])
     }
-    await recordEvent(tx, actor, { type: 'order.created', subject: ['order', order.id], opportunityId: deal.id, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, visibleTo: ['partner', 'supplier'], summary: `Order ${order.ref} created`, details: { kind: input.kind, quantity: input.quantity } })
+    await recordEvent(tx, actor, { type: 'order.created', subject: ['order', order.id], opportunityId: deal.id, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, visibleTo: ['partner'], summary: `Order ${order.ref} created`, details: { kind: input.kind, quantity: input.quantity } })
     await this.issueInvoice(tx, order, this.clock.now())
     return { orderId: order.id, customerToken }
   }
@@ -114,7 +114,6 @@ export class OrdersService {
   }
 
   async confirmDelivery(actor: Actor, orderId: string, note?: string): Promise<void> {
-    if (actor.kind === 'supplier' && !(await this.db.run({ as: 'supplier', orgId: actor.orgId }, (tx) => tx.row(`SELECT id FROM supplier_api.orders WHERE id = $1`, [orderId])))) throw new NotFound('Order')
     await this.db.system(async (tx) => {
       await requireActive(tx, actor)
       const order = await must(tx.row(`SELECT * FROM core.orders WHERE id = $1 FOR UPDATE`, [orderId]), 'Order')
@@ -123,7 +122,7 @@ export class OrdersService {
       if (!(await tx.row(`SELECT 1 FROM core.invoices WHERE order_id = $1 AND status IN ('paid', 'part_refunded')`, [orderId]))) throw new RuleError('Wait for the customer’s payment before delivering')
       await tx.rows(`UPDATE core.orders SET delivered_at = $2, delivery_note = $3, status = CASE WHEN billing = 'one_time' THEN 'completed' ELSE status END WHERE id = $1`, [orderId, this.clock.now(), note ?? null])
       await closeTask(tx, `deliver:${orderId}`)
-      await recordEvent(tx, actor, { type: 'order.delivered', subject: ['order', orderId], opportunityId: order.opportunity_id, visibleTo: ['partner', 'supplier'], summary: `Delivery confirmed for ${order.ref}`, details: { note } })
+      await recordEvent(tx, actor, { type: 'order.delivered', subject: ['order', orderId], opportunityId: order.opportunity_id, visibleTo: ['partner'], summary: `Delivery confirmed for ${order.ref}`, details: { note } })
     })
   }
 
@@ -135,7 +134,7 @@ export class OrdersService {
       await tx.rows(`UPDATE core.invoices SET status = 'void' WHERE order_id = $1 AND status = 'open'`, [orderId])
       await closeTask(tx, `deliver:${orderId}`)
       await openTask(tx, { key: `bypass:${orderId}`, kind: 'bypass_check', title: `Contact the customer of ${order.ref}: did they move to buying directly?`, opportunityId: order.opportunity_id, dueAt: addDays(this.clock.now(), 14) })
-      await recordEvent(tx, actor, { type: 'order.cancelled', subject: ['order', orderId], opportunityId: order.opportunity_id, visibleTo: ['partner', 'supplier'], summary: `Order ${order.ref} cancelled`, details: { reason } })
+      await recordEvent(tx, actor, { type: 'order.cancelled', subject: ['order', orderId], opportunityId: order.opportunity_id, visibleTo: ['partner'], summary: `Order ${order.ref} cancelled`, details: { reason } })
     })
   }
 
@@ -153,7 +152,7 @@ export class OrdersService {
     await this.db.system(async (tx) => {
       const s = await must(tx.row(`UPDATE core.onboarding_steps SET done_at = $2 WHERE id = $1 AND done_at IS NULL RETURNING order_id, title`, [stepId, this.clock.now()]), 'Open step')
       const o = await must(tx.row(`SELECT opportunity_id, ref FROM core.orders WHERE id = $1`, [s.order_id]), 'Order')
-      await recordEvent(tx, actor, { type: 'order.step_done', subject: ['order', s.order_id], opportunityId: o.opportunity_id, visibleTo: ['partner', 'supplier'], summary: `Onboarding step finished on ${o.ref}`, details: { title: s.title } })
+      await recordEvent(tx, actor, { type: 'order.step_done', subject: ['order', s.order_id], opportunityId: o.opportunity_id, visibleTo: ['partner'], summary: `Onboarding step finished on ${o.ref}`, details: { title: s.title } })
     })
   }
 }

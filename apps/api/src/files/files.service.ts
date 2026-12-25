@@ -8,7 +8,7 @@ import { type Actor, Clock, Db, must, NotFound, openTask, recordEvent, requireAc
 export const MAX_FILE = 10 * 1024 * 1024
 export const PURPOSES = ['content', 'image', 'verification', 'requirement', 'proposal', 'contract', 'purchase_order', 'nda', 'other'] as const
 export type Purpose = (typeof PURPOSES)[number]
-type Side = 'partner' | 'supplier' | 'customer'
+type Side = 'partner' | 'customer'
 const starts = (b: Buffer, ...bytes: number[]) => bytes.every((x, i) => b[i] === x)
 const zip = (b: Buffer) => starts(b, 0x50, 0x4b, 3, 4)
 /** Accepted types, each recognised by its content rather than by what the sender claims. */
@@ -24,18 +24,18 @@ export class FilesService {
   constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock) {}
 
   /** Stores the bytes. Callers decide who may see the file. */
-  async store(tx: Tx, u: Upload, f: { orgId: string | null; userId: string | null; purpose: Purpose; dealId?: string; productId?: string; visibleTo?: Side[]; status?: 'delivered' | 'held' }): Promise<string> {
+  async store(tx: Tx, u: Upload, f: { orgId: string | null; userId: string | null; purpose: Purpose; dealId?: string; productId?: string; supplierId?: string; visibleTo?: Side[]; status?: 'delivered' | 'held' }): Promise<string> {
     const bytes = Buffer.from(u.data, 'base64')
     if (!bytes.length) throw new RuleError('The file is empty')
     if (bytes.length > MAX_FILE) throw new RuleError('Files can be up to 10 MB')
     if (!TYPES[u.mime]?.(bytes)) throw new RuleError('Use a PDF, Word, Excel, PowerPoint, text, PNG, JPEG or WebP file')
     if (f.purpose === 'image' && !u.mime.startsWith('image/')) throw new RuleError('Use a PNG, JPEG or WebP picture')
     return (await must(tx.row(
-      `INSERT INTO core.files (org_id, user_id, purpose, label, mime, size, sha256, bytes, opportunity_id, product_id, visible_to, status, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
-      [f.orgId, f.userId, f.purpose, u.label, u.mime, bytes.length, createHash('sha256').update(bytes).digest('hex'), bytes, f.dealId ?? null, f.productId ?? null, f.visibleTo ?? [], f.status ?? 'delivered', this.clock.now()]), 'File')).id
+      `INSERT INTO core.files (org_id, user_id, purpose, label, mime, size, sha256, bytes, opportunity_id, product_id, visible_to, status, created_at, supplier_org_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+      [f.orgId, f.userId, f.purpose, u.label, u.mime, bytes.length, createHash('sha256').update(bytes).digest('hex'), bytes, f.dealId ?? null, f.productId ?? null, f.visibleTo ?? [], f.status ?? 'delivered', this.clock.now(), f.supplierId ?? null]), 'File')).id
   }
 
-  /** Adds a document to a deal. On a hidden product, files between the two sides wait for a person to check them. */
+  /** Adds a document to a deal. On a hidden product, a partner's file for the customer waits for a person to check it. */
   async addToDeal(actor: Actor | { customer: true }, dealId: string, u: Upload, purpose: Purpose, visibleTo: Side[]): Promise<{ id: string; status: 'delivered' | 'held' }> {
     return this.db.system(async (tx) => {
       const me: Side | 'platform' = 'customer' in actor ? 'customer' : actor.kind
@@ -46,7 +46,7 @@ export class FilesService {
       const id = await this.store(tx, u, { orgId: 'customer' in actor ? null : actor.orgId, userId: 'customer' in actor ? null : actor.userId, purpose, dealId, visibleTo: others, status })
       if (me === 'platform') await this.assertClean(tx, id, deal.product_id)
       if (status === 'held') await openTask(tx, { key: `file:${id}`, kind: 'review_file', title: `Check a file before it is shared: ${deal.ref}`, opportunityId: dealId, dueAt: new Date(this.clock.now().getTime() + 86_400_000) })
-      const readers = status === 'held' ? [] : others.filter((o): o is 'partner' | 'supplier' => o !== 'customer')
+      const readers = status === 'held' ? [] : others.filter((o): o is 'partner' => o === 'partner')
       await recordEvent(tx, 'customer' in actor ? 'customer' : actor, { type: 'deal.file_added', subject: ['file', id], opportunityId: dealId, visibleTo: readers, summary: `Document added (${purpose.replace('_', ' ')})`, details: { label: u.label, status } })
       return { id, status }
     })
@@ -69,7 +69,7 @@ export class FilesService {
       if (decision === 'release') await this.assertClean(tx, fileId, f.deal_product)
       await tx.rows(`UPDATE core.files SET status = $2, decided_by = $3 WHERE id = $1`, [fileId, decision === 'release' ? 'delivered' : 'blocked', actor.userId])
       await tx.rows(`UPDATE core.tasks SET status = 'done' WHERE dedupe_key = $1`, [`file:${fileId}`])
-      await recordEvent(tx, actor, { type: decision === 'release' ? 'file.released' : 'file.blocked', subject: ['file', fileId], opportunityId: f.opportunity_id, visibleTo: decision === 'release' ? f.visible_to.filter((v: string) => v !== 'customer') : [], summary: decision === 'release' ? 'Document shared' : 'Document not shared' })
+      await recordEvent(tx, actor, { type: decision === 'release' ? 'file.released' : 'file.blocked', subject: ['file', fileId], opportunityId: f.opportunity_id, visibleTo: decision === 'release' ? f.visible_to.filter((v: string) => v === 'partner') : [], summary: decision === 'release' ? 'Document shared' : 'Document not shared' })
     })
   }
 

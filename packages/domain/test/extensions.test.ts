@@ -42,11 +42,11 @@ describe('milestone commission', () => {
 
 describe('people', () => {
   it('gives each role its own rights', () => {
-    expect(roleCan('supplier', 'finance', 'money')).toBe(true)
-    expect(roleCan('supplier', 'sales', 'money')).toBe(false)
+    expect(roleCan('partner', 'finance', 'money')).toBe(true)
+    expect(roleCan('partner', 'sales', 'money')).toBe(false)
     expect(roleCan('partner', 'sales', 'team')).toBe(false)
     expect(roleCan('partner', 'nonsense', 'deals')).toBe(false)
-    expect(Object.keys(ORG_ROLES.supplier)).toHaveLength(8)
+    expect(Object.keys(ORG_ROLES).sort()).toEqual(['partner', 'platform'])
   })
 })
 

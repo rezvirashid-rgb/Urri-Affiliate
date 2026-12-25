@@ -1,6 +1,6 @@
 # White-label partner sales platform
 
-The platform sells products from many companies through independent sales partners. It collects the customer's payment, pays the company and the partner, and stays in the middle of all communication. Each product is sold either under the platform's name (company hidden) or under the company's own brand.
+The owner sells their own catalogue, mostly software and services, through independent sales partners. The platform collects the customer's payment and records what the owner pays the partner and the supplier for each sale. Suppliers are private records. They cannot sign in, and a product shows their brand only when the owner chooses that.
 
 "Referral Program" is a placeholder name. Set `PLATFORM_NAME` to change it.
 
@@ -31,14 +31,12 @@ Open http://localhost:3000. `db:reset` erases the database it points at. Demo ac
 | desk@demo.test | Platform team |
 | rafi@demo.test, lumen@demo.test | Sales partners. Lumen leads a team |
 | mira@demo.test | Sales partner invited by Lumen |
-| orbit@demo.test, vega@demo.test | Companies, hidden from partners |
-| forge@demo.test | Company selling under its own brand |
 
 `pnpm db:seed` also prints two private customer pages: a full customer portal and a single order page.
 
 Demo trading is replayed in seconds, so history entries share one time although invoices and payouts are spread over four months.
 
-For a real installation use `pnpm db:migrate`, then `pnpm db:setup` with `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` set, instead of the demo data. Read [before running in production](docs/architecture.md#before-running-in-production) first.
+For a real installation use `pnpm db:migrate`, then `pnpm db:setup` with `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` set, instead of the demo data. Upgrading an older installation turns its supplier accounts into private records and ends their sign-in; take a backup first. Read [before running in production](docs/architecture.md#before-running-in-production) first.
 
 ## Settings
 
@@ -79,8 +77,8 @@ The assistant sends published product facts and the partner's question to Anthro
 | `pnpm typecheck` | All packages |
 | `pnpm test` | Money, commission, attribution and rules |
 | `pnpm test:db` | Ledger, permissions and append-only records in PostgreSQL |
-| `pnpm test:api` | Whole deals through the API, including the search for leaked company names |
-| `pnpm --filter @app/web build && pnpm test:e2e` | In a browser: one sale from offer to payout, one customer from a referral link to a rating, and every screen for each role on desktop and phone width |
+| `pnpm test:api` | Whole deals through the API, including the search for leaked supplier names |
+| `pnpm --filter @app/web build && pnpm test:e2e` | In a browser: one sale from a new product to payout, a spreadsheet import, one customer from a referral link to a rating, and every screen for each role on desktop and phone width |
 
 ## Read more
 
@@ -98,5 +96,5 @@ The assistant sends published product facts and the partner's question to Anthro
 packages/domain   Rules with no database: money, pricing, commission, screening
 packages/db       SQL migrations, role-specific views, transaction helper
 apps/api          NestJS API
-apps/web          Next.js site for visitors, customers, partners, companies and the platform desk
+apps/web          Next.js site for visitors, customers, partners and the platform desk
 ```

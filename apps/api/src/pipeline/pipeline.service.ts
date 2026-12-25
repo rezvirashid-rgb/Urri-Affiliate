@@ -4,7 +4,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { assertHidden, hiddenNames } from '../catalogue/catalogue.service.ts'
 import { readPolicy } from '../catalogue/policy.ts'
 import { LeadsService } from '../leads/leads.service.ts'
-import { type Actor, Clock, Db, must, NotFound, notify, openTask, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
+import { type Actor, Clock, Db, must, NotFound, notify, notifyDesk, openTask, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
 
 @Injectable()
 export class PipelineService {
@@ -37,7 +37,7 @@ export class PipelineService {
   async setStage(tx: Tx, actor: Actor | 'system' | 'customer', deal: Row, stage: { key: string; label: string; type: StageType }, evidence: Record<string, string>): Promise<void> {
     const closed = stage.type === 'won' || stage.type === 'lost'
     await tx.rows(`UPDATE core.opportunities SET stage_key = $2, stage_type = $3, closed_at = $4 WHERE id = $1`, [deal.id, stage.key, stage.type, closed ? this.clock.now() : null])
-    await recordEvent(tx, actor, { type: 'deal.stage_changed', subject: ['deal', deal.id], opportunityId: deal.id, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, visibleTo: ['partner', 'supplier'], summary: `Moved to ${stage.label}`, details: { from: deal.stage_key, to: stage.key, toType: stage.type, evidence } })
+    await recordEvent(tx, actor, { type: 'deal.stage_changed', subject: ['deal', deal.id], opportunityId: deal.id, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, visibleTo: ['partner'], summary: `Moved to ${stage.label}`, details: { from: deal.stage_key, to: stage.key, toType: stage.type, evidence } })
     await this.askMilestones(tx, deal, stage.type)
   }
 
@@ -61,7 +61,7 @@ export class PipelineService {
       await tx.rows(`INSERT INTO core.activities (opportunity_id, user_id, org_id, kind, summary, next_step, occurred_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [dealId, actor.userId, actor.orgId, input.kind, input.summary, input.nextStep ?? null, at])
       await this.leads.touch(tx, deal.lead_id)
       // Others see that contact happened. The wording stays with its author and the platform.
-      await recordEvent(tx, actor, { type: 'deal.activity', subject: ['deal', dealId], opportunityId: dealId, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, visibleTo: ['partner', 'supplier'], summary: `Logged: ${input.kind}` })
+      await recordEvent(tx, actor, { type: 'deal.activity', subject: ['deal', dealId], opportunityId: dealId, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, visibleTo: ['partner'], summary: `Logged: ${input.kind}` })
     })
   }
 
@@ -71,18 +71,19 @@ export class PipelineService {
       await requireActive(tx, actor)
       const deal = await this.load(tx, dealId)
       if (actor.kind === 'platform') await assertHidden(tx, deal.product_id, [body])
+      // The desk reads a partner's words itself, so nothing needs to wait. What the filter finds is kept for the desk to see.
       const findings = actor.kind === 'platform' ? [] : screenText(body, { supplierIdentifiers: await hiddenNames(tx, deal.product_id) })
-      const status = findings.length ? 'held' : 'delivered'
-      const m = await must(tx.row(`INSERT INTO core.messages (opportunity_id, user_id, org_id, sender_kind, body, status, findings) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [dealId, actor.userId, actor.orgId, actor.kind, body, status, toJson(findings)]), 'Message')
-      // A held message must not announce itself to the other side, so its event is platform-only.
-      await recordEvent(tx, actor, { type: `message.${status}`, subject: ['message', m.id], opportunityId: dealId, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, visibleTo: [], summary: status === 'held' ? 'Message held for review' : 'Message sent', details: { findings } })
-      if (status === 'delivered') await this.tellOthers(tx, deal, actor.orgId)
-      return { status }
+      const m = await must(tx.row(`INSERT INTO core.messages (opportunity_id, user_id, org_id, sender_kind, body, status, findings) VALUES ($1, $2, $3, $4, $5, 'delivered', $6) RETURNING id`, [dealId, actor.userId, actor.orgId, actor.kind, body, toJson(findings)]), 'Message')
+      await recordEvent(tx, actor, { type: 'message.delivered', subject: ['message', m.id], opportunityId: dealId, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, summary: 'Message sent', details: { findings } })
+      await this.tellOthers(tx, deal, actor.orgId)
+      return { status: 'delivered' }
     })
   }
 
   private async tellOthers(tx: Tx, deal: Row, senderOrgId: string): Promise<void> {
-    for (const orgId of [deal.partner_org_id, deal.supplier_org_id]) if (orgId !== senderOrgId) await notify(tx, { orgId, action: 'deals', title: 'New message on a deal', opportunityId: deal.id })
+    const notice = { action: 'deals', title: 'New message on a deal', opportunityId: deal.id } as const
+    if (senderOrgId === deal.partner_org_id) await notifyDesk(tx, notice)
+    else await notify(tx, { ...notice, orgId: deal.partner_org_id })
   }
 
   async reviewMessage(actor: Actor, messageId: string, decision: 'release' | 'block', editedBody?: string): Promise<void> {
@@ -112,17 +113,7 @@ export class PipelineService {
     })
   }
 
-  /** Suppliers may see customer contact details, and every look is recorded. */
-  async revealContact(actor: Actor, dealId: string): Promise<Row> {
-    const contact = await must(this.db.run({ as: 'supplier', orgId: actor.orgId }, (tx) => tx.row(`SELECT * FROM supplier_api.deal_contacts WHERE opportunity_id = $1`, [dealId])), 'Deal')
-    await this.db.system(async (tx) => {
-      await requireActive(tx, actor)
-      await recordEvent(tx, actor, { type: 'customer.contact_viewed', subject: ['deal', dealId], opportunityId: dealId, supplierOrgId: actor.orgId, summary: 'Supplier viewed customer contact details' })
-    })
-    return contact
-  }
-
-  /** Who looks after a deal inside each side. A partner picks one of its salespeople; a company its representative and technical contact. */
+  /** Who looks after a deal inside each side. A partner picks one of its salespeople; the desk a sales lead and a technical contact. */
   async assign(actor: Actor, dealId: string, who: { ownerId?: string; technicalId?: string }): Promise<void> {
     await this.authorize(actor, dealId)
     await this.db.system(async (tx) => {

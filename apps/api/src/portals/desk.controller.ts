@@ -12,14 +12,18 @@ import { CrmService } from '../crm/crm.service.ts'
 import { IdentityService } from '../identity/identity.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
-import { type Actor, Db, must } from '../shared/core.ts'
-import { amount, Audience, bps, Id, Input, Me, optionalText, Roles, text, uuid } from '../shared/http.ts'
+import { type Actor, Db, must, setting } from '../shared/core.ts'
+import { amount, Audience, bps, currency, Id, Input, Me, optionalText, Roles, text, uuid } from '../shared/http.ts'
 import { Activity, Message, Stage } from './partner.controller.ts'
 
 const Reason = z.object({ reason: text() })
+export const Supply = z.object({
+  supplierId: uuid, categoryId: uuid, billing: z.enum(['one_time', 'monthly', 'annual']), currency, pricingModel: z.enum(['net', 'share']).default('net'),
+  netPrice: amount.optional(), listPrice: amount.optional(), totalCommissionBps: bps.optional(), whiteLabelAllowed: z.boolean().default(true), deliveryTerms: optionalText(),
+})
 const Product = z.object({
-  offerId: z.uuid(), name: text(120), summary: text(300), description: text(5000), brandMode: z.enum(['platform', 'supplier']), salesControl: z.enum(['shared', 'partner_led', 'supplier_led']),
-  workflow: text(60), productType: z.enum(['saas', 'software', 'hardware', 'goods', 'service', 'training']).optional(), price: amount.optional(), commission: PolicyInput, overrideReason: optionalText(500),
+  offerId: uuid.optional(), supply: Supply.optional(), name: text(120), summary: text(300), description: text(5000), features: z.array(text(200)).max(40).default([]), brandMode: z.enum(['platform', 'supplier']), salesControl: z.enum(['shared', 'partner_led', 'supplier_led']).default('shared'),
+  workflow: text(60).optional(), productType: z.enum(['saas', 'software', 'hardware', 'goods', 'service', 'training']).optional(), price: amount.optional(), commission: PolicyInput, overrideReason: optionalText(500),
 })
 const Checklist = z.object({ filesRebranded: z.boolean(), metadataRemoved: z.boolean(), neutralDemoAddress: z.boolean(), noCompanyLinks: z.boolean() }).partial().transform((c) => ({ filesRebranded: false, metadataRemoved: false, neutralDemoAddress: false, noCompanyLinks: false, ...c }))
 const LeadDecision = z.object({ decision: z.enum(['accepted', 'rejected', 'info_requested']), partnerMessage: optionalText(), internalNote: optionalText() })
@@ -41,9 +45,12 @@ export class DeskController {
 
   @Get('home') home() {
     return this.read(async (tx) => ({
-      tasks: await tx.rows(`SELECT t.*, u.name AS assignee FROM core.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id WHERE t.status = 'open' AND t.org_id IS NULL ORDER BY t.priority = 'high' DESC, t.due_at`),
+      tasks: await tx.rows(`SELECT t.*, u.name AS assignee, o.id AS account_org_id, o.kind AS account_kind FROM core.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id
+        LEFT JOIN core.payout_accounts a ON t.kind = 'verify_payout_account' AND a.id::text = split_part(t.dedupe_key, ':', 2)
+        LEFT JOIN core.organizations o ON o.id::text = CASE t.kind WHEN 'add_payout_account' THEN split_part(t.dedupe_key, ':', 2) ELSE a.org_id::text END
+        WHERE t.status = 'open' AND t.org_id IS NULL ORDER BY t.priority = 'high' DESC, t.due_at`),
       team: await tx.rows(`SELECT u.id, u.name FROM core.memberships m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id WHERE o.kind = 'platform' ORDER BY u.name`),
-      counts: await tx.row(`SELECT (SELECT count(*)::int FROM core.organizations WHERE status = 'pending') AS pending_orgs, (SELECT count(*)::int FROM core.supplier_offers WHERE status = 'submitted') AS pending_offers,
+      counts: await tx.row(`SELECT (SELECT count(*)::int FROM core.organizations WHERE kind = 'partner' AND status = 'pending') AS pending_orgs,
         (SELECT count(*)::int FROM core.partnerships WHERE status = 'applied') AS pending_partnerships, (SELECT count(*)::int FROM core.leads WHERE status IN ('submitted', 'info_requested')) AS open_leads,
         (SELECT count(*)::int FROM core.messages WHERE status = 'held') AS held_messages, (SELECT count(*)::int FROM core.opportunities WHERE stage_type NOT IN ('won', 'lost')) AS active_deals`),
       money: await this.balances(tx),
@@ -61,23 +68,24 @@ export class DeskController {
   // Approvals
   @Get('approvals') approvals() {
     return this.read(async (tx) => ({
-      organizations: await tx.rows(`SELECT o.id, o.ref, o.kind, o.name, o.country, o.website, o.industries, o.about, o.status, o.created_at, o.partner_type, o.verification, u.name AS contact, u.email FROM core.organizations o JOIN LATERAL (SELECT u.name, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = o.id ORDER BY m.role = 'admin' DESC, m.joined_at LIMIT 1) u ON true WHERE o.kind <> 'platform' ORDER BY o.status = 'pending' DESC, o.created_at DESC`),
-      offers: await tx.rows(`SELECT f.*, o.name AS supplier_name, c.name AS category, c.must_disclose_supplier, EXISTS (SELECT 1 FROM core.current_sources s WHERE s.offer_id = f.id) AS in_use FROM core.supplier_offers f JOIN core.organizations o ON o.id = f.supplier_org_id JOIN core.categories c ON c.id = f.category_id ORDER BY f.status = 'submitted' DESC, f.created_at DESC`),
-      partnerships: await tx.rows(`SELECT ps.id, ps.status, ps.pitch, ps.applied_at, ps.agreement_version, ps.supplier_opinion, ps.supplier_note, ps.flags, o.id AS partner_org_id, o.name AS partner_name, o.country, o.industries, p.name AS product_name FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id JOIN core.products p ON p.id = ps.product_id ORDER BY ps.status = 'applied' DESC, ps.applied_at DESC`),
+      organizations: await tx.rows(`SELECT o.id, o.ref, o.kind, o.name, o.country, o.website, o.industries, o.about, o.status, o.created_at, o.partner_type, o.verification, u.name AS contact, u.email FROM core.organizations o JOIN LATERAL (SELECT u.name, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = o.id ORDER BY m.role = 'admin' DESC, m.joined_at LIMIT 1) u ON true WHERE o.kind = 'partner' ORDER BY o.status = 'pending' DESC, o.created_at DESC`),
+      partnerships: await tx.rows(`SELECT ps.id, ps.status, ps.pitch, ps.applied_at, ps.agreement_version, ps.flags, o.id AS partner_org_id, o.name AS partner_name, o.country, o.industries, p.name AS product_name FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id JOIN core.products p ON p.id = ps.product_id ORDER BY ps.status = 'applied' DESC, ps.applied_at DESC`),
     }))
   }
   @Post('organizations/:id/approve') @Roles() @HttpCode(204) approveOrg(@Me() me: Actor, @Id() id: string) { return this.identity.setOrgStatus(me, id, 'active') }
   @Post('organizations/:id/suspend') @Roles() @HttpCode(204) suspendOrg(@Me() me: Actor, @Id() id: string, @Input(Reason) b: { reason: string }) { return this.identity.setOrgStatus(me, id, 'suspended', b.reason) }
-  @Post('offers/:id/approve') @HttpCode(204) approveOffer(@Me() me: Actor, @Id() id: string) { return this.catalogue.decideOffer(me, id, 'approved') }
-  @Post('offers/:id/reject') @HttpCode(204) rejectOffer(@Me() me: Actor, @Id() id: string, @Input(Reason) b: { reason: string }) { return this.catalogue.decideOffer(me, id, 'rejected', b.reason) }
   @Post('partnerships/:id/decision') @HttpCode(204) partnership(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['approved', 'rejected', 'suspended']) })) b: { status: 'approved' | 'rejected' | 'suspended' }) { return this.catalogue.decidePartnership(me, id, b.status) }
 
   // Products
   @Get('products') products() {
     return this.read(async (tx) => ({
-      products: await tx.rows(`SELECT p.*, c.name AS category, pr.price_minor, pr.version AS price_version, pol.components, pol.version AS policy_version, f.id AS offer_id, f.ref AS offer_ref, f.pricing_model, f.net_price_minor, f.total_commission_bps, o.name AS supplier_name
+      products: await tx.rows(`SELECT p.*, c.name AS category, pr.price_minor, pr.version AS price_version, pol.components, pol.version AS policy_version, f.id AS offer_id, f.ref AS offer_ref, f.pricing_model, f.net_price_minor, f.total_commission_bps, o.id AS supplier_id, o.name AS supplier_name
         FROM core.products p JOIN core.categories c ON c.id = p.category_id JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_policies pol ON pol.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id JOIN core.supplier_offers f ON f.id = s.offer_id JOIN core.organizations o ON o.id = f.supplier_org_id ORDER BY p.created_at DESC`),
       workflows: [...Object.entries(WORKFLOW_TEMPLATES).map(([key, w]) => ({ key, name: w.name })), ...(await tx.rows<{ key: string; name: string }>(`SELECT key, name FROM core.workflow_templates ORDER BY name`))],
+      // What the one-form product page needs: whom to buy from, on which terms, and how much profit must remain.
+      suppliers: await tx.rows(`SELECT id, name FROM core.organizations WHERE kind = 'supplier' AND status = 'active' ORDER BY name`),
+      offers: await tx.rows(`SELECT f.id, f.ref, f.title, f.currency, f.billing, f.pricing_model, f.net_price_minor, f.white_label_allowed, o.name AS supplier_name FROM core.supplier_offers f JOIN core.organizations o ON o.id = f.supplier_org_id WHERE f.status = 'approved' AND o.status = 'active' ORDER BY o.name, f.title`),
+      margin: { minMarginBps: await setting(tx, 'min_margin_bps'), gatewayAllowanceBps: await setting(tx, 'gateway_allowance_bps') },
       categories: await tx.rows(`SELECT c.*, coalesce(array_agg(cc.country::text) FILTER (WHERE cc.country IS NOT NULL), '{}') AS countries FROM core.categories c LEFT JOIN core.category_countries cc ON cc.category_id = c.id GROUP BY c.id ORDER BY c.name`),
     }))
   }

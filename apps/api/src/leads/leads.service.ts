@@ -85,7 +85,7 @@ export class LeadsService {
         await tx.rows(`INSERT INTO core.consents (customer_id, partner_org_id, channel, allowed, given_by, at) SELECT $1, $2, $3, true, 'partner', $4 WHERE NOT EXISTS (SELECT 1 FROM core.consents WHERE customer_id = $1 AND partner_org_id = $2 AND channel = $3 AND given_by = 'customer')`, [customerId, actor.orgId, channel, now])
       }
       await recordEvent(tx, actor, { type: 'lead.registered', subject: ['lead', lead.id], partnerOrgId: actor.orgId, supplierOrgId: product.supplier_org_id, summary: `Lead ${lead.ref} registered`, details: { conflict: level, with: others.map((o) => o.ref) } })
-      if (level === 'none') await this.askSupplier(tx, lead, product.supplier_org_id, product.supplier_country, now)
+      if (level === 'none') await this.askDesk(tx, lead)
       else await openTask(tx, { key: `conflict:${lead.id}`, kind: 'resolve_conflict', title: `Possible duplicate: ${lead.ref}`, leadId: lead.id, dueAt: addDays(now, 2) })
       return { id: lead.id, ref: lead.ref, status: 'submitted' as const }
     })
@@ -107,31 +107,21 @@ export class LeadsService {
     return leadRisks({ contactEmail: keys.email ?? '', contactPhone: input.contactPhone ?? null, partnerEmails: r.emails ?? [], partnerDomain: domainKey(r.website), samePhoneLeads: r.same_phone, rejectedLast90: r.rejected, leadsLast24h: r.today })
   }
 
-  private async askSupplier(tx: Tx, lead: Row, supplierOrgId: string, country: string, now: Date): Promise<void> {
-    await openTask(tx, { key: `supplier-response:${lead.id}`, kind: 'supplier_response', title: `Can you serve ${lead.ref}?`, orgId: supplierOrgId, leadId: lead.id, dueAt: addBusinessDays(now, await setting(tx, 'supplier_response_days'), country) })
-  }
-
-  async supplierRespond(actor: Actor, leadId: string, canServe: boolean, note?: string): Promise<void> {
-    await must(this.db.run({ as: 'supplier', orgId: actor.orgId }, (tx) => tx.row(`SELECT id FROM supplier_api.leads WHERE id = $1`, [leadId])), 'Lead')
-    if (!canServe && !note) throw new RuleError('Tell us why you cannot serve this customer')
-    await this.db.system(async (tx) => {
-      await requireActive(tx, actor)
-      await tx.rows(`UPDATE core.leads SET supplier_response = $2, supplier_note = $3 WHERE id = $1`, [leadId, canServe ? 'can_serve' : 'cannot_serve', note ?? null])
-      await closeTask(tx, `supplier-response:${leadId}`)
-      await openTask(tx, { key: `decide:${leadId}`, kind: 'decide_lead', title: canServe ? 'Lead ready to accept' : 'Supplier cannot serve this lead', leadId, dueAt: addDays(this.clock.now(), 1) })
-      await recordEvent(tx, actor, { type: 'lead.supplier_responded', subject: ['lead', leadId], supplierOrgId: actor.orgId, visibleTo: ['supplier'], summary: canServe ? 'Supplier can serve the customer' : 'Supplier cannot serve the customer', details: { note } })
-    })
+  /** Puts a checked lead on the desk's list. */
+  private async askDesk(tx: Tx, lead: Row): Promise<void> {
+    const { country } = await must(tx.row(`SELECT country FROM core.organizations WHERE kind = 'platform'`), 'Platform')
+    await openTask(tx, { key: `decide:${lead.id}`, kind: 'decide_lead', title: `Decide on ${lead.ref}`, leadId: lead.id, dueAt: addBusinessDays(this.clock.now(), await setting(tx, 'lead_decision_days'), country) })
   }
 
   /** The two leads turned out to be different customers. */
   async clearConflict(actor: Actor, leadId: string, internalNote: string): Promise<void> {
     await this.db.system(async (tx) => {
-      const lead = await must(tx.row(`SELECT l.*, s.supplier_org_id, o.country AS supplier_country FROM core.leads l JOIN core.current_sources s ON s.product_id = l.product_id JOIN core.organizations o ON o.id = s.supplier_org_id WHERE l.id = $1 FOR UPDATE OF l`, [leadId]), 'Lead')
+      const lead = await must(tx.row(`SELECT * FROM core.leads WHERE id = $1 FOR UPDATE`, [leadId]), 'Lead')
       if (lead.conflict_level === 'none') throw new RuleError('This lead has no open conflict')
       if (await this.liveDeal(tx, lead)) throw new RuleError('This customer already has a live deal for this product. Reject this lead, or close the other deal first.')
       await tx.rows(`UPDATE core.leads SET conflict_level = 'none', internal_note = $2 WHERE id = $1`, [leadId, internalNote])
       await closeTask(tx, `conflict:${leadId}`)
-      await this.askSupplier(tx, lead, lead.supplier_org_id, lead.supplier_country, this.clock.now())
+      await this.askDesk(tx, lead)
       await recordEvent(tx, actor, { type: 'lead.conflict_cleared', subject: ['lead', leadId], partnerOrgId: lead.partner_org_id, summary: 'Duplicate check cleared', details: { internalNote, was: lead.conflict_level } })
     })
   }
@@ -148,11 +138,11 @@ export class LeadsService {
       await assertHidden(tx, lead.product_id, [partnerMessage])
       if (decision === 'accepted') {
         if (lead.conflict_level !== 'none') throw new RuleError('Resolve the possible duplicate first')
-        if (lead.supplier_response === 'cannot_serve') throw new RuleError('The supplier cannot serve this customer. Reject the lead or replace the supplier.')
         if (await this.liveDeal(tx, lead)) throw new RuleError('This customer already has a live deal for this product')
       }
       await tx.rows(`UPDATE core.leads SET status = $2, partner_message = $3, internal_note = coalesce($4, internal_note), decided_at = $5 WHERE id = $1`, [leadId, decision, partnerMessage ?? null, internalNote ?? null, this.clock.now()])
-      if (decision !== 'info_requested') for (const k of ['conflict', 'supplier-response', 'decide']) await closeTask(tx, `${k}:${leadId}`)
+      const answered = await tx.rows(`SELECT dedupe_key FROM core.tasks WHERE lead_id = $1 AND status = 'open' AND (kind = 'decide_lead' OR (kind = 'resolve_conflict' AND $2))`, [leadId, decision !== 'info_requested'])
+      for (const t of answered) await closeTask(tx, t.dedupe_key)
 
       let dealId: string | undefined
       if (decision === 'accepted') {
@@ -167,7 +157,7 @@ export class LeadsService {
         await tx.rows(`INSERT INTO core.opportunity_shares (opportunity_id, partner_org_id, role, share_bps) VALUES ($1, $2, 'Lead owner', $3)`, [deal.id, lead.partner_org_id, 10_000 - (above?.override_bps ?? 0)])
         if (above) await tx.rows(`INSERT INTO core.opportunity_shares (opportunity_id, partner_org_id, role, share_bps) VALUES ($1, $2, 'Lead partner', $3)`, [deal.id, above.lead_partner_id, above.override_bps])
         await this.touch(tx, leadId)
-        await recordEvent(tx, actor, { type: 'deal.opened', subject: ['deal', deal.id], opportunityId: deal.id, partnerOrgId: lead.partner_org_id, supplierOrgId: p.supplier_org_id, visibleTo: ['partner', 'supplier'], summary: `Lead ${lead.ref} accepted, deal ${deal.ref} opened` })
+        await recordEvent(tx, actor, { type: 'deal.opened', subject: ['deal', deal.id], opportunityId: deal.id, partnerOrgId: lead.partner_org_id, supplierOrgId: p.supplier_org_id, visibleTo: ['partner'], summary: `Lead ${lead.ref} accepted, deal ${deal.ref} opened` })
       } else {
         await recordEvent(tx, actor, { type: `lead.${decision}`, subject: ['lead', leadId], partnerOrgId: lead.partner_org_id, summary: decision === 'rejected' ? `Lead ${lead.ref} rejected` : `More information requested for ${lead.ref}`, details: { partnerMessage, internalNote } })
       }

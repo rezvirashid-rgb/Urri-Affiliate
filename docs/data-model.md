@@ -62,14 +62,14 @@ erDiagram
   tickets ||--o{ ticket_messages : contains
 ```
 
-`payables` holds both what a company is owed and what a partner is owed. `domain_events`, `tasks`, `notifications`, `outbox`, `files` and `settings` apply across the system.
+`payables` holds both what a supplier is owed and what a partner is owed. `domain_events`, `tasks`, `notifications`, `outbox`, `files` and `settings` apply across the system.
 
 ## Rules the database enforces
 
 1. The application cannot change or delete ledger entries, events, price versions, commission policies or agreements. Corrections are new rows.
 2. Every ledger transaction adds up to zero when it commits. Each belongs to one legal entity and one currency.
 3. A provider's payment reference can be stored once.
-4. Partner, company and customer roles have no access to `core` tables.
+4. Partner and customer roles have no access to `core` tables.
 5. An accepted quote always has a name, a time, a fingerprint and a tax rate.
 6. An account has at most one confirmed payout account.
 7. Money is a whole number of minor units with a currency. Nothing is converted between currencies.

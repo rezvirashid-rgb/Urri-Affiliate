@@ -5,12 +5,13 @@ import pg from 'pg'
 pg.types.setTypeParser(20, (v) => BigInt(v))
 
 const MIGRATIONS = new URL('../migrations/', import.meta.url)
+// app_supplier has no rights since migration 006. The older migrations still name it, so it must exist.
 const ROLES = ['app_system', 'app_partner', 'app_supplier', 'app_customer'] as const
 
 export type Row = Record<string, any>
 export type Audience =
   | { as: 'system' }
-  | { as: 'partner' | 'supplier'; orgId: string; userId?: string }
+  | { as: 'partner'; orgId: string; userId?: string }
   | { as: 'customer'; orderId?: string; customerId?: string; partnerId?: string }
 
 export interface Tx {
@@ -61,7 +62,7 @@ export class Database {
 }
 
 /** Creates roles if needed and applies any migration that has not run yet. */
-export async function migrate(adminUrl: string, appUrl: string): Promise<string[]> {
+export async function migrate(adminUrl: string, appUrl: string, last?: string): Promise<string[]> {
   const client = new pg.Client({ connectionString: adminUrl })
   await client.connect()
   try {
@@ -80,7 +81,7 @@ export async function migrate(adminUrl: string, appUrl: string): Promise<string[
     const done = new Set((await client.query('SELECT name FROM public.migrations')).rows.map((r) => r.name))
     const applied: string[] = []
     for (const name of (await readdir(MIGRATIONS)).filter((f) => f.endsWith('.sql')).sort()) {
-      if (done.has(name)) continue
+      if (done.has(name) || (last && name > last)) continue
       await client.query('BEGIN')
       try {
         await client.query(await readFile(new URL(name, MIGRATIONS), 'utf8'))

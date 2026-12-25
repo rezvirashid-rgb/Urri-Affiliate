@@ -21,7 +21,7 @@ async function passwordMatches(password: string, stored: string): Promise<boolea
 }
 const LINK_DAYS = { invite: 14, reset: 1 / 24, verify: 7 }
 type LinkKind = keyof typeof LINK_DAYS
-export interface Registration { kind: 'partner' | 'supplier'; orgName: string; country: string; website?: string; brandWords?: string[]; industries?: string[]; about?: string; partnerType?: string; name: string; email: string; password: string }
+export interface Registration { kind: 'partner'; orgName: string; country: string; website?: string; industries?: string[]; about?: string; partnerType?: string; name: string; email: string; password: string }
 const DUMMY = hashPassword(randomBytes(8).toString('hex'))
 
 @Injectable()
@@ -38,8 +38,8 @@ export class IdentityService {
   private async createOrg(tx: Tx, input: Omit<Registration, 'password'>, password: string, lead?: { orgId: string; overrideBps: number }): Promise<{ token: string }> {
     if (await tx.row(`SELECT 1 FROM core.users WHERE email = $1`, [input.email])) throw new RuleError('An account with this email already exists')
     const org = await must(tx.row(
-      `INSERT INTO core.organizations (kind, name, country, website, brand_words, industries, about, partner_type, lead_partner_id, override_bps) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-      [input.kind, input.orgName, input.country, input.website ?? null, input.brandWords ?? [], input.industries ?? [], input.about ?? '', input.kind === 'partner' ? (input.partnerType ?? null) : null, lead?.orgId ?? null, lead?.overrideBps ?? 0]), 'Organization')
+      `INSERT INTO core.organizations (kind, name, country, website, industries, about, partner_type, lead_partner_id, override_bps) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [input.kind, input.orgName, input.country, input.website ?? null, input.industries ?? [], input.about ?? '', input.partnerType ?? null, lead?.orgId ?? null, lead?.overrideBps ?? 0]), 'Organization')
     const user = await must(tx.row(`INSERT INTO core.users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id`, [input.email, input.name, password]), 'User')
     await tx.rows(`INSERT INTO core.memberships (user_id, org_id, role) VALUES ($1, $2, 'admin')`, [user.id, org.id])
     await recordEvent(tx, { userId: user.id, userName: input.name, orgId: org.id, orgName: input.orgName, kind: input.kind, role: 'admin' },

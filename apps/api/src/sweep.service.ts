@@ -47,13 +47,13 @@ export class SweepService {
   private async renewals(tx: Tx): Promise<void> {
     const now = this.clock.now()
     const soon = await tx.rows(
-      `SELECT o.id, o.ref, o.opportunity_id, o.customer_id, st.renews_at, p.name AS product, d.partner_org_id, d.supplier_org_id, l.company_name, l.contact_email, l.contact_name FROM core.orders o JOIN core.order_state st ON st.order_id = o.id JOIN core.products p ON p.id = o.product_id
+      `SELECT o.id, o.ref, o.opportunity_id, o.customer_id, st.renews_at, p.name AS product, d.partner_org_id, l.company_name, l.contact_email, l.contact_name FROM core.orders o JOIN core.order_state st ON st.order_id = o.id JOIN core.products p ON p.id = o.product_id
        JOIN core.opportunities d ON d.id = o.opportunity_id JOIN core.leads l ON l.id = d.lead_id WHERE o.billing = 'annual' AND st.renews_at BETWEEN $1 AND $2 AND NOT EXISTS (SELECT 1 FROM core.tasks t WHERE t.dedupe_key = 'renewal:' || o.id || ':' || o.periods_billed)`, [now, addDays(now, await setting(tx, 'renewal_notice_days'))])
     for (const o of soon) {
       const { periods_billed } = await must(tx.row(`SELECT periods_billed FROM core.orders WHERE id = $1`, [o.id]), 'Order')
       const key = `renewal:${o.id}:${periods_billed}`
       await openTask(tx, { key, kind: 'renewal', title: `${o.company_name} renews ${o.product} on ${o.renews_at.toISOString().slice(0, 10)}`, orgId: o.partner_org_id, opportunityId: o.opportunity_id, dueAt: o.renews_at })
-      await openTask(tx, { key: `${key}:supplier`, kind: 'renewal', title: `${o.company_name} renews on ${o.renews_at.toISOString().slice(0, 10)}`, orgId: o.supplier_org_id, opportunityId: o.opportunity_id, dueAt: o.renews_at })
+      await openTask(tx, { key: `${key}:desk`, kind: 'renewal', title: `${o.company_name} renews ${o.product} on ${o.renews_at.toISOString().slice(0, 10)}`, opportunityId: o.opportunity_id, dueAt: o.renews_at })
       await queueEmail(tx, { to: o.contact_email, template: 'renewal', values: { name: o.contact_name, product: o.product, date: o.renews_at.toISOString().slice(0, 10), link: await portalLink(tx, o.customer_id, o.partner_org_id, now) } })
     }
   }

@@ -4,16 +4,15 @@ import { Inject, Injectable } from '@nestjs/common'
 import { readPolicy } from '../catalogue/policy.ts'
 import { type Actor, Clock, Db, RuleError } from '../shared/core.ts'
 
-type Side = 'partner' | 'supplier'
 const REVENUE_MONTHS = 12
 const month = (d: Date) => d.toISOString().slice(0, 7)
 const SENT = `status IN ('sent', 'viewed', 'accepted', 'declined', 'expired')`
 
-/** Numbers for each side, taken from the views that side may read. Amounts are never added across currencies. */
+/** Numbers for partners, taken from their own views, and for the desk. Amounts are never added across currencies. */
 @Injectable()
 export class InsightsService {
   constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock) {}
-  private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: me.kind as Side, orgId: me.orgId, userId: me.userId }, work) }
+  private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, work) }
   private since(): Date { const n = this.clock.now(); return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() - REVENUE_MONTHS + 1, 1)) }
 
   async partner(me: Actor) {
@@ -59,28 +58,10 @@ export class InsightsService {
       .filter((d) => d.idle >= 7).sort((a, b) => b.idle - a.idle).slice(0, 8)
   }
 
-  async supplier(me: Actor) {
-    const from = this.since(), now = this.clock.now()
-    return this.read(me, async (tx) => ({
-      funnel: await tx.row(`SELECT (SELECT coalesce(sum(leads), 0)::int FROM supplier_api.partner_results) AS leads, (SELECT count(*)::int FROM supplier_api.deals) AS accepted, (SELECT count(DISTINCT opportunity_id)::int FROM supplier_api.demos WHERE status = 'completed') AS demos,
-        (SELECT count(DISTINCT opportunity_id)::int FROM supplier_api.quotes WHERE ${SENT}) AS quotes, (SELECT count(*)::int FROM supplier_api.deals WHERE stage_type = 'won') AS won, (SELECT count(*)::int FROM supplier_api.deals WHERE stage_type = 'lost') AS lost`),
-      demos: await tx.row(`SELECT count(*)::int AS requested, count(*) FILTER (WHERE status = 'completed')::int AS attended, count(*) FILTER (WHERE status = 'no_show')::int AS missed, round(avg(rating), 1)::float AS rating FROM supplier_api.demos`),
-      stages: await tx.rows(`SELECT stage_type, count(*)::int AS deals FROM supplier_api.deals WHERE stage_type NOT IN ('won', 'lost') GROUP BY 1`),
-      revenue: await tx.rows(`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, currency, sum(amount_minor)::bigint AS amount FROM supplier_api.earnings WHERE kind = 'supplier' AND created_at >= $1 GROUP BY 1, 2 ORDER BY 1`, [from]),
-      products: await tx.rows(`SELECT product_name AS name, currency, sum(amount_minor)::bigint AS revenue, count(DISTINCT order_ref)::int AS orders FROM supplier_api.earnings WHERE kind = 'supplier' GROUP BY 1, 2 ORDER BY 3 DESC`),
-      partners: await tx.rows(`SELECT name, country, partner_type, leads, deals, won, demos, revenue FROM supplier_api.partner_results ORDER BY won DESC, deals DESC LIMIT 10`),
-      growth: await tx.rows(`SELECT trigger, currency, sum(amount_minor)::bigint AS amount FROM supplier_api.earnings WHERE kind = 'supplier' AND trigger IS NOT NULL GROUP BY 1, 2 ORDER BY 3 DESC`),
-      demand: await tx.rows(`SELECT country, coalesce(industry, 'Not given') AS industry, count(*)::int AS deals, count(*) FILTER (WHERE stage_type = 'won')::int AS won FROM supplier_api.deals GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 12`),
-      retention: await tx.row(`SELECT count(*) FILTER (WHERE status = 'active')::int AS active, count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled FROM supplier_api.orders WHERE billing <> 'one_time'`),
-      renewals: await tx.rows(`SELECT opportunity_id, customer_name, offer_title AS product_name, renews_at, stars FROM supplier_api.orders WHERE status = 'active' AND billing = 'annual' AND renews_at < $1 ORDER BY renews_at`, [addDays(now, 90)]),
-      cycleDays: (await tx.row(`SELECT round(avg(extract(epoch FROM closed_at - submitted_at) / 86400))::int AS days FROM supplier_api.deals WHERE stage_type = 'won'`))?.days ?? null,
-    }))
-  }
-
   async desk() {
     const from = this.since(), now = this.clock.now()
     return this.db.system(async (tx) => ({
-      counts: await tx.row(`SELECT (SELECT count(*)::int FROM core.organizations WHERE kind = 'supplier' AND status = 'active') AS companies, (SELECT count(*)::int FROM core.products WHERE status = 'published') AS products, (SELECT count(*)::int FROM core.organizations WHERE kind = 'partner' AND status = 'active') AS partners,
+      counts: await tx.row(`SELECT (SELECT count(*)::int FROM core.organizations WHERE kind = 'supplier' AND status = 'active') AS suppliers, (SELECT count(*)::int FROM core.products WHERE status = 'published') AS products, (SELECT count(*)::int FROM core.organizations WHERE kind = 'partner' AND status = 'active') AS partners,
         (SELECT count(DISTINCT partner_org_id)::int FROM core.leads WHERE submitted_at > $1) AS active_partners, (SELECT count(*)::int FROM core.opportunities WHERE stage_type NOT IN ('open', 'won', 'lost')) AS qualified, (SELECT count(*)::int FROM core.tickets WHERE status <> 'resolved') AS tickets`, [addDays(now, -90)]),
       funnel: await tx.row(`SELECT (SELECT count(*)::int FROM core.leads) AS leads, (SELECT count(*)::int FROM core.leads WHERE status = 'accepted') AS accepted, (SELECT count(DISTINCT opportunity_id)::int FROM core.demos WHERE status = 'completed') AS demos, (SELECT count(DISTINCT opportunity_id)::int FROM core.quotes WHERE ${SENT}) AS quotes,
         (SELECT count(*)::int FROM core.opportunities WHERE stage_type = 'won') AS won, (SELECT count(*)::int FROM core.opportunities WHERE stage_type = 'lost') AS lost`),
@@ -93,7 +74,7 @@ export class InsightsService {
       // Which kind of partner sells what, to whom, and where.
       patterns: await tx.rows(`SELECT c.name AS category, coalesce(o.partner_type, 'not given') AS partner_type, coalesce(l.industry, 'Not given') AS industry, l.country, count(*)::int AS deals, count(*) FILTER (WHERE d.stage_type = 'won')::int AS won FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id JOIN core.products p ON p.id = d.product_id JOIN core.categories c ON c.id = p.category_id JOIN core.organizations o ON o.id = d.partner_org_id GROUP BY 1, 2, 3, 4 ORDER BY won DESC, deals DESC LIMIT 12`),
       demand: await tx.rows(`SELECT country, count(*)::int AS requests, count(*) FILTER (WHERE enquiry)::int AS enquiries FROM (SELECT country, false AS enquiry FROM core.leads WHERE enquiry_id IS NULL UNION ALL SELECT country, true FROM core.enquiries) x GROUP BY 1 ORDER BY 2 DESC LIMIT 12`),
-      companies: await tx.rows(`SELECT o.id, o.name, count(l.id)::int AS leads, count(l.id) FILTER (WHERE l.supplier_response <> 'pending')::int AS answered, (SELECT count(*)::int FROM core.opportunities d WHERE d.supplier_org_id = o.id AND d.stage_type = 'won') AS won, (SELECT round(avg(r.stars), 1)::float FROM core.ratings r JOIN core.orders x ON x.id = r.order_id JOIN core.supplier_offers f ON f.id = x.offer_id WHERE f.supplier_org_id = o.id) AS stars,
+      suppliers: await tx.rows(`SELECT o.id, o.name, count(l.id)::int AS leads, (SELECT count(*)::int FROM core.opportunities d WHERE d.supplier_org_id = o.id AND d.stage_type = 'won') AS won, (SELECT round(avg(r.stars), 1)::float FROM core.ratings r JOIN core.orders x ON x.id = r.order_id JOIN core.supplier_offers f ON f.id = x.offer_id WHERE f.supplier_org_id = o.id) AS stars,
         (SELECT count(*)::int FROM core.orders x JOIN core.supplier_offers f ON f.id = x.offer_id WHERE f.supplier_org_id = o.id AND x.delivered_at IS NULL AND x.status = 'active' AND x.created_at < $1) AS late FROM core.organizations o LEFT JOIN core.current_sources s ON s.supplier_org_id = o.id LEFT JOIN core.leads l ON l.product_id = s.product_id WHERE o.kind = 'supplier' AND o.status = 'active' GROUP BY o.id ORDER BY won DESC, leads DESC LIMIT 20`, [addDays(now, -14)]),
       partners: await tx.rows(`SELECT o.id, o.name, o.country, st.*, (SELECT max(d.last_activity_at) FROM core.opportunities d WHERE d.partner_org_id = o.id) AS last_active FROM core.partner_stats st JOIN core.organizations o ON o.id = st.partner_org_id WHERE o.status = 'active' ORDER BY st.won DESC, st.leads DESC LIMIT 20`),
       best: await tx.rows(`SELECT c.name, i.currency, sum(i.base_minor - i.refunded_minor * i.base_minor / i.total_minor)::bigint AS paid, min(i.paid_at) AS since, count(DISTINCT o.product_id)::int AS products, min(o.opportunity_id::text) AS deal_id
@@ -116,7 +97,7 @@ export class InsightsService {
     const [y, n] = m.split('-').map(Number) as [number, number]
     const from = new Date(Date.UTC(y, n - 1, 1)), to = addMonths(from, 1)
     if (from > this.clock.now()) throw new RuleError('This month has not started yet')
-    const api = `${me.kind}_api`
+    const api = 'partner_api'
     return this.read(me, async (tx) => ({
       month: m, account: await tx.row(`SELECT ref, name, country FROM ${api}.account`),
       totals: await tx.rows(`SELECT currency, sum(amount) FILTER (WHERE at < $1)::bigint AS opening, coalesce(sum(amount) FILTER (WHERE at >= $1 AND NOT payout AND amount > 0), 0)::bigint AS earned, coalesce(sum(amount) FILTER (WHERE at >= $1 AND NOT payout AND amount < 0), 0)::bigint AS returned, coalesce(-sum(amount) FILTER (WHERE at >= $1 AND payout), 0)::bigint AS paid, sum(amount)::bigint AS closing
@@ -143,11 +124,6 @@ const EXPORTS: Record<Actor['kind'], Record<string, string>> = {
     leads: `SELECT ref, submitted_at AS date, product_name AS product, company_name AS company, country, contact_name AS contact, contact_email AS email, status, score FROM partner_api.leads ORDER BY submitted_at`,
     deals: `SELECT ref, created_at AS date, product_name AS product, customer_name AS customer, country, stage_key AS stage, currency, expected_value_minor AS expected_value FROM partner_api.deals ORDER BY created_at`,
     customers: `SELECT name, country, website, industry, size, city, status, product_name AS product, owner, created_at AS added FROM partner_api.prospects ORDER BY name`,
-  },
-  supplier: {
-    earnings: `${EARNINGS} FROM supplier_api.earnings ORDER BY created_at`, payouts: `${PAYOUTS} FROM supplier_api.payouts ORDER BY created_at`,
-    deals: `SELECT ref, created_at AS date, product_name AS product, customer_name AS customer, country, partner_name AS partner, stage_key AS stage FROM supplier_api.deals ORDER BY created_at`,
-    orders: `SELECT ref, created_at AS date, offer_title AS product, customer_name AS customer, quantity, billing, status, delivered_at AS delivered, renews_at AS renews FROM supplier_api.orders ORDER BY created_at`,
   },
   platform: {
     invoices: `SELECT i.ref, i.created_at AS date, c.name AS customer, p.name AS product, i.currency, i.base_minor AS amount, i.tax_minor AS tax, i.total_minor AS total, i.refunded_minor AS refunded, i.status, i.paid_at AS paid FROM core.invoices i JOIN core.orders o ON o.id = i.order_id JOIN core.customers c ON c.id = o.customer_id JOIN core.products p ON p.id = o.product_id ORDER BY i.created_at`,

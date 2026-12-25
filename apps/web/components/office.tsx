@@ -1,10 +1,11 @@
 import Link from 'next/link'
 import { load, me, type Row } from '@/lib/api.ts'
 import { Field, Form, Open, Print } from './form.tsx'
+import { AccountFields } from './supplier.tsx'
 import { AddTask, amountOf, Choices, Countries, countryName, CountrySelect, day, DealFacts, Empty, Head, label, moment, Money, Status, Table, Todo } from './ui.tsx'
 
-/** Screens that partners and companies share. `base` is /partner or /supplier. */
-type P = { base: '/partner' | '/supplier' }
+/** The office side of an account. `base` is where its pages live. */
+type P = { base: '/partner' }
 
 export function Talk({ messages, path, children }: { messages: Row[]; path: string; children?: React.ReactNode }) {
   return <section><h2>Conversation</h2><ul className="thread">{messages.map((m) => <li key={m.id} className={m.mine ? 'mine' : ''}><small>{m.sender ?? (m.mine ? 'You' : 'Us')}, {moment(m.created_at)}</small><p className="pre">{m.body}</p>{m.internal && <Status v="internal" label="Only our team sees this" />}{m.status && m.status !== 'delivered' && <Status v={m.status} label={m.status === 'held' ? 'Held for a check' : 'Not delivered'} />}</li>)}</ul>
@@ -13,9 +14,8 @@ export function Talk({ messages, path, children }: { messages: Row[]; path: stri
 
 export async function Tasks({ base }: P) {
   const { tasks, team } = await load('/account/tasks')
-  const extra = base === '/partner' ? '/partner/leads' : '/supplier/leads'
   return <><Head title="Tasks">Your own tasks and the ones that come from leads, demos and quotes.</Head>
-    <Todo tasks={tasks} base="/account/tasks" hrefOf={(t) => (t.opportunity_id ? `${base}/deals/${t.opportunity_id}` : t.prospect_id ? `${base}/customers/${t.prospect_id}` : t.lead_id ? extra : `${base}/tasks`)} /><AddTask path="/account/tasks" team={team} /></>
+    <Todo tasks={tasks} base="/account/tasks" hrefOf={(t) => (t.opportunity_id ? `${base}/deals/${t.opportunity_id}` : t.prospect_id ? `${base}/customers/${t.prospect_id}` : t.lead_id ? `${base}/leads` : `${base}/tasks`)} /><AddTask path="/account/tasks" team={team} /></>
 }
 
 const KINDS: Record<string, string> = { support: 'Help with the platform or a customer', expansion: 'Customer wants more', renewal: 'Renewal', lead_dispute: 'I disagree with a lead decision', attribution_dispute: 'I disagree about who brought the customer', commission_dispute: 'I disagree with an amount', violation: 'Someone broke the rules', appeal: 'Appeal a decision', co_marketing: 'Joint marketing idea', privacy: 'Personal data', other: 'Something else' }
@@ -55,25 +55,24 @@ export async function Team({ base }: P) {
 const TYPES = ['individual', 'freelancer', 'consultant', 'agency', 'implementer', 'reseller', 'distributor', 'creator', 'specialist', 'customer']
 export async function Account({ base }: P) {
   const [{ account: a, documents, payoutAccounts }, { keys, webhooks, allowed }, user] = await Promise.all([load('/account'), load('/account/integrations'), me()])
-  const partner = base === '/partner', may = user!.can.includes('account'), money = user!.can.includes('money')
+  const may = user!.can.includes('account'), money = user!.can.includes('money')
   return <><Head title="Account">{a.ref}</Head>
     <div className="split"><div>
       <section><h2>Profile</h2><Form to={{ method: 'PUT', path: '/account', done: 'Profile saved' }} submit="Save profile">
         <Field label="Website"><input name="website" type="url" placeholder="https://" defaultValue={a.website ?? ''} /></Field>
-        {partner && <Field label="Type of partner"><select name="partnerType" defaultValue={a.partner_type ?? ''}><option value="">Not given</option><Choices from={TYPES} /></select></Field>}
+        <Field label="Type of partner"><select name="partnerType" defaultValue={a.partner_type ?? ''}><option value="">Not given</option><Choices from={TYPES} /></select></Field>
         <Field label="Industries" hint="Separated by commas"><input name="industries:list" defaultValue={a.industries.join(', ')} /></Field>
         <Field label="Kinds of customers" hint="For example small business, hospitals"><input name="segments:list" defaultValue={a.segments.join(', ')} /></Field>
         <Field label="Countries you cover" hint="Hold Ctrl or Command to choose several" wide><Countries name="coverage" value={a.coverage} /></Field>
-        {!partner && <Field label="Brand and product names" hint="We use these to keep your name private where you sell under ours" wide><input name="brandWords:list" defaultValue={a.brand_words.join(', ')} /></Field>}
         <Field label="About you" wide><textarea name="about" rows={4} defaultValue={a.about ?? ''} /></Field>
-        {partner && <label className="check wide"><input type="checkbox" name="publicProfile:bool" defaultChecked={a.public_profile} /><span>Show my profile in the public list of sales partners.</span></label>}</Form>
-        {partner && a.public_profile && <p><Link href={`/partners/${a.ref}`}>See your public profile</Link></p>}</section>
+        <label className="check wide"><input type="checkbox" name="publicProfile:bool" defaultChecked={a.public_profile} /><span>Show my profile in the public list of sales partners.</span></label></Form>
+        {a.public_profile && <p><Link href={`/partners/${a.ref}`}>See your public profile</Link></p>}</section>
       <section><h2>Where we send your money</h2><Table cols={['Account', 'Country', 'Status']} empty="No account yet. We pay out only to an account we have checked." rows={payoutAccounts.map((x: Row) => [<><strong>{x.institution} {x.hint}</strong><small>{x.holder}</small></>, countryName(x.country), <Status key="s" v={x.status} label={x.status === 'submitted' ? 'Being checked' : undefined} />])} />
-        {money && <><Open label={payoutAccounts.length ? 'Use another account' : 'Add an account'}><Form to={{ path: '/account/payout-accounts', done: 'Saved. We check it before the next payout.' }} submit="Save account"><Field label="Type"><select name="method"><Choices from={[['bank', 'Bank account'], ['mobile_wallet', 'Mobile wallet']]} /></select></Field><Field label="Account holder"><input name="holder" required /></Field><Field label="Bank or wallet"><input name="institution" required /></Field><Field label="Country"><CountrySelect value={a.country} /></Field><Field label="Account number or IBAN"><input name="accountNumber" autoComplete="off" required /></Field><Field label="Routing or SWIFT code"><input name="routing" /></Field></Form></Open>
+        {money && <><Open label={payoutAccounts.length ? 'Use another account' : 'Add an account'}><Form to={{ path: '/account/payout-accounts', done: 'Saved. We check it before the next payout.' }} submit="Save account"><AccountFields country={a.country} /></Form></Open>
           <Form to={{ method: 'PUT', path: '/account/payout-schedule', done: 'Saved' }} submit="Save" quiet><Field label="When to pay"><select name="schedule" defaultValue={a.payout_schedule}><Choices from={[['automatic', 'With every payout run'], ['on_request', 'Only when I ask']]} /></select></Field></Form>
           {a.payout_schedule === 'on_request' && <Form to={{ path: '/account/payout-requests', done: 'Asked. It joins the next payout run.' }} submit="Ask for a payout" quiet />}</>}</section>
     </div><div>
-      <section><h2>Identity check</h2><p><Status v={a.verification === 'none' ? 'waiting' : a.verification} label={{ none: 'Not checked yet', pending: 'We are checking your documents' }[a.verification as string]} /></p>{a.verification_note && <p>{a.verification_note}</p>}
+      <section><h2>Identity check</h2><p><Status v={a.verification === 'none' ? 'waiting' : a.verification} label={{ none: 'Not checked yet', submitted: 'We are checking your documents' }[a.verification as string]} /></p>{a.verification_note && <p>{a.verification_note}</p>}
         {documents.length > 0 && <ul className="bullets">{documents.map((d: Row) => <li key={d.id}>{d.label}, {day(d.created_at)}</li>)}</ul>}
         {may && a.verification !== 'verified' && <Open label="Send a document"><Form to={{ path: '/account/verification', done: 'Received. We will check it.' }} submit="Send document"><Field label="Company registration or identity document" hint="PDF or picture, up to 10 MB" wide><input type="file" name="_:file" required /></Field></Form></Open>}</section>
       <section><h2>Plan</h2><DealFacts rows={[['Plan', a.plan_name], ['Price', a.plan_minor === '0' ? 'Free' : a.plan_minor && `${amountOf(a.plan_minor, a.plan_currency)} a month`], ['Products', a.max_products ?? 'No limit'], ['People', a.max_team ?? 'No limit'], ['Connect other software', a.api_access ? 'Yes' : 'No']]} /><p><Link href={`${base}/support`}>Ask us to change your plan</Link></p></section>
@@ -94,7 +93,7 @@ export async function Profile() {
 }
 
 const PLACE: Record<string, Record<string, string>> = {
-  '/partner': { prospects: 'customers', money: 'earnings' }, '/supplier': { products: 'offers' }, '/desk': { account: 'approvals', tasks: '' },
+  '/partner': { prospects: 'customers', money: 'earnings' }, '/desk': { account: 'approvals', tasks: '' },
 }
 export async function News({ base }: { base: P['base'] | '/desk' }) {
   const list = await load<Row[]>('/auth/notifications')

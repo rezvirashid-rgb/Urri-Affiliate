@@ -7,8 +7,8 @@ import { CONTENT_KINDS, EnablementService } from '../catalogue/enablement.servic
 import { ListingService } from '../catalogue/listing.service.ts'
 import { type Actor, Db, must } from '../shared/core.ts'
 import { amount, Audience, bps, country, Id, Input, link, Me, optionalText, tags, text, uuid, when } from '../shared/http.ts'
-import { Content } from './supplier.controller.ts'
 
+const Content = z.object({ kind: z.enum(CONTENT_KINDS), title: text(200), body: optionalText(20_000), link: link.optional(), industry: optionalText(60), file: Upload.optional() })
 const Listing = z.object({
   name: optionalText(120), summary: optionalText(300), description: optionalText(5000), productType: z.enum(['saas', 'software', 'hardware', 'goods', 'service', 'training']), industries: tags.default([]), segments: tags.default([]), countries: z.array(country).max(250).default([]),
   problems: optionalText(), features: z.array(text(200)).max(40).default([]), alternatives: optionalText(), requirements: optionalText(), support: optionalText(), priceOnRequest: z.boolean().default(false), maxDiscountBps: bps.max(9000).default(0),
@@ -21,7 +21,6 @@ const Course = z.object({
   lessons: z.array(z.object({ title: text(200), body: text(20_000), link: link.optional() })).min(1, 'Add at least one lesson').max(50),
   questions: z.array(z.object({ prompt: text(500), options: z.array(text(300)).min(2).max(6), answer: z.number().int().min(0).max(5) })).max(50).default([]),
 })
-const Review = z.object({ title: optionalText(200), body: optionalText(20_000), link: link.optional(), industry: optionalText(60), file: Upload.optional(), productId: uuid.optional() })
 const Workflow = z.object({ name: text(60), steps: z.array(z.object({ label: text(60), type: z.enum(STAGE_TYPES), requires: tags.max(6).default([]) })).min(1).max(12) })
 
 /** Everything about a listing beyond its price: details, options, sales material, training, and who may sell it. */
@@ -32,7 +31,7 @@ export class DeskCatalogueController {
 
   @Get('products/:id') product(@Id() id: string) {
     return this.read(async (tx) => {
-      const product = await must(tx.row(`SELECT p.*, c.name AS category, pr.price_minor, pol.components, f.id AS offer_id, f.ref AS offer_ref, f.title AS offer_title, f.pricing_model, f.net_price_minor, f.total_commission_bps, f.details AS offer_details, o.name AS supplier_name FROM core.products p JOIN core.categories c ON c.id = p.category_id
+      const product = await must(tx.row(`SELECT p.*, c.name AS category, pr.price_minor, pol.components, f.id AS offer_id, f.ref AS offer_ref, f.title AS offer_title, f.pricing_model, f.net_price_minor, f.total_commission_bps, o.id AS supplier_id, o.name AS supplier_name FROM core.products p JOIN core.categories c ON c.id = p.category_id
         JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_policies pol ON pol.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id JOIN core.supplier_offers f ON f.id = s.offer_id JOIN core.organizations o ON o.id = f.supplier_org_id WHERE p.id = $1`, [id]), 'Product')
       const partners = await tx.rows(`SELECT o.id, o.name, o.country, o.industries, o.segments, o.coverage, ps.status, st.won, st.stars, (SELECT count(*)::int FROM core.opportunities d JOIN core.products x ON x.id = d.product_id WHERE d.partner_org_id = o.id AND d.stage_type = 'won' AND x.category_id = $2) AS won_in_category
         FROM core.organizations o JOIN core.partner_stats st ON st.partner_org_id = o.id LEFT JOIN core.partnerships ps ON ps.partner_org_id = o.id AND ps.product_id = $1 WHERE o.kind = 'partner' AND o.status = 'active' ORDER BY o.name`, [id, product.category_id])
@@ -58,16 +57,13 @@ export class DeskCatalogueController {
   // Sales material and training
   @Get('content') content() {
     return this.read(async (tx) => ({
-      waiting: await tx.rows(`SELECT c.*, o.name AS org_name, f.title AS offer_title, p.id AS sold_as, p.name AS product_name, p.brand_mode FROM core.content_items c JOIN core.organizations o ON o.id = c.org_id LEFT JOIN core.supplier_offers f ON f.id = c.offer_id LEFT JOIN core.current_sources s ON s.offer_id = c.offer_id LEFT JOIN core.products p ON p.id = s.product_id WHERE c.status = 'submitted' ORDER BY c.created_at`),
       published: await tx.rows(`SELECT c.id, c.kind, c.title, c.industry, c.link, c.file_id, c.created_at, p.name AS product_name FROM core.content_items c JOIN core.products p ON p.id = c.product_id WHERE c.status = 'published' ORDER BY p.name, c.kind, c.title LIMIT 500`),
       courses: await tx.rows(`SELECT c.id, c.title, c.summary, c.status, c.pass_bps, c.valid_months, c.product_id, jsonb_array_length(c.lessons) AS lessons, jsonb_array_length(c.questions) AS questions, p.name AS product_name, (SELECT count(DISTINCT user_id)::int FROM core.course_results r WHERE r.course_id = c.id AND r.passed) AS certified FROM core.courses c LEFT JOIN core.products p ON p.id = c.product_id WHERE c.status <> 'retired' ORDER BY p.name NULLS FIRST, c.title`),
       products: await tx.rows(`SELECT id, name FROM core.products ORDER BY name`), kinds: CONTENT_KINDS,
     }))
   }
   @Post('products/:id/content') addContent(@Me() me: Actor, @Id() id: string, @Input(Content) b: z.infer<typeof Content>) { return this.enablement.publishContent(me, id, b) }
-  @Post('content/:id/approve') @HttpCode(204) approve(@Me() me: Actor, @Id() id: string, @Input(Review) b: z.infer<typeof Review>) { return this.enablement.approveContent(me, id, Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined))) }
-  @Post('content/:id/reject') @HttpCode(204) reject(@Me() me: Actor, @Id() id: string, @Input(z.object({ reason: text() })) b: { reason: string }) { return this.enablement.rejectContent(me, id, b.reason) }
-  @Delete('content/:id') @HttpCode(204) retire(@Me() me: Actor, @Id() id: string) { return this.enablement.retireContent(me, id) }
+  @Delete('content/:id') @HttpCode(204) retire(@Id() id: string) { return this.enablement.retireContent(id) }
   @Get('courses/:id') course(@Id() id: string) { return must(this.read((tx) => tx.row(`SELECT * FROM core.courses WHERE id = $1`, [id])), 'Course') }
   @Post('courses') saveCourse(@Me() me: Actor, @Input(Course) b: z.infer<typeof Course>) { return this.enablement.saveCourse(me, b) }
   @Post('courses/:id/status') @HttpCode(204) courseStatus(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['published', 'retired']) })) b: { status: 'published' | 'retired' }) { return this.enablement.setCourseStatus(me, id, b.status) }

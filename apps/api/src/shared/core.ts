@@ -21,7 +21,8 @@ export class NotFound extends HttpException {
   constructor(what: string) { super({ message: `${what} not found` }, 404) }
 }
 
-export type OrgKind = 'platform' | 'partner' | 'supplier'
+/** Kinds that can sign in. Suppliers are organizations too, but only as private records of the desk. */
+export type OrgKind = 'platform' | 'partner'
 /** One of the roles listed for this kind of organization in the domain library. */
 export type Role = string
 export interface Actor { userId: string; userName: string; orgId: string; orgName: string; kind: OrgKind; role: Role }
@@ -32,7 +33,7 @@ export async function must<T extends Row = Row>(row: Promise<T | undefined>, wha
   return found
 }
 
-type Reader = 'platform' | 'partner' | 'supplier'
+type Reader = 'platform' | 'partner'
 export interface EventInput {
   type: string
   subject: [type: string, id: string]
@@ -56,14 +57,15 @@ export async function recordEvent(tx: Tx, actor: Actor | 'system' | 'customer', 
       ['platform', ...(e.visibleTo ?? [])], e.summary, toJson(e.details ?? {})],
   )
   if (!e.visibleTo?.length) return
-  // Whoever may see the event also hears about it, except the side that caused it.
-  const deal = e.opportunityId ? await tx.row(`SELECT o.ref, o.partner_org_id, o.supplier_org_id, l.company_name FROM core.opportunities o JOIN core.leads l ON l.id = o.lead_id WHERE o.id = $1`, [e.opportunityId]) : undefined
-  for (const side of ['partner', 'supplier'] as const) {
-    const orgId = (side === 'partner' ? e.partnerOrgId : e.supplierOrgId) ?? deal?.[`${side}_org_id`]
-    if (!orgId || !e.visibleTo.includes(side) || orgId === who.orgId) continue
-    await notify(tx, { orgId, action: /^(payment|payout|invoice)/.test(e.type) ? 'money' : 'deals', title: deal ? `${e.summary}: ${deal.company_name}` : e.summary, opportunityId: e.opportunityId, email: EMAILED.has(e.type) })
-    await queueWebhooks(tx, orgId, { type: e.type, summary: e.summary, dealId: e.opportunityId ?? null, dealRef: deal?.ref ?? null })
+  // The partner and the desk both hear about it, except the side that caused it.
+  const deal = e.opportunityId ? await tx.row(`SELECT o.ref, o.partner_org_id, l.company_name FROM core.opportunities o JOIN core.leads l ON l.id = o.lead_id WHERE o.id = $1`, [e.opportunityId]) : undefined
+  const notice = { action: /^(payment|payout|invoice)/.test(e.type) ? 'money' : 'deals', title: deal ? `${e.summary}: ${deal.company_name}` : e.summary, opportunityId: e.opportunityId, email: EMAILED.has(e.type) } as const
+  const partner: string | undefined = e.partnerOrgId ?? deal?.partner_org_id
+  if (partner && e.visibleTo.includes('partner') && partner !== who.orgId) {
+    await notify(tx, { ...notice, orgId: partner })
+    await queueWebhooks(tx, partner, { type: e.type, summary: e.summary, dealId: e.opportunityId ?? null, dealRef: deal?.ref ?? null })
   }
+  if (deal && who.kind !== 'platform') await notifyDesk(tx, notice)
 }
 
 /** Events worth an email. Everything else is only shown in the app. */
@@ -74,10 +76,16 @@ export interface Notice { orgId: string; action?: Action; userId?: string; title
 export async function notify(tx: Tx, n: Notice): Promise<void> {
   const people = await tx.rows(`SELECT u.id, u.email, u.notify_email, m.role, o.kind FROM core.memberships m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id WHERE m.org_id = $1 AND ($2::uuid IS NULL OR u.id = $2)`, [n.orgId, n.userId ?? null])
   for (const p of people) {
-    if (n.action && !ORG_ROLES[p.kind as OrgKind][p.role]?.can.includes(n.action)) continue
+    if (n.action && !ORG_ROLES[p.kind as OrgKind]?.[p.role]?.can.includes(n.action)) continue
     await tx.rows(`INSERT INTO core.notifications (user_id, org_id, title, opportunity_id, place) VALUES ($1, $2, $3, $4, $5)`, [p.id, n.orgId, n.title, n.opportunityId ?? null, n.place ?? ''])
     if (n.email && p.notify_email) await queueEmail(tx, { to: p.email, orgId: n.orgId, template: 'update', values: { title: n.title } })
   }
+}
+
+/** Tells the platform's own team. */
+export async function notifyDesk(tx: Tx, n: Omit<Notice, 'orgId'>): Promise<void> {
+  const desk = await must(tx.row(`SELECT id FROM core.organizations WHERE kind = 'platform'`), 'Platform')
+  await notify(tx, { ...n, orgId: desk.id })
 }
 
 /** Address of the web app, used in links that leave the platform. */

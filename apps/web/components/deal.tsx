@@ -5,15 +5,15 @@ import type { Row } from '@/lib/api.ts'
 import { Field, Form, Open, Repeat } from './form.tsx'
 import { AddTask, amountOf, billing, Choices, day, Empty, label, moment, Money, Stars, Status, Table, Todo } from './ui.tsx'
 
-type Side = 'partner' | 'supplier' | 'platform'
+type Side = 'partner' | 'platform'
 export const when = (d: Row) => (d.starts_at ? `${moment(d.starts_at)} UTC, ${d.minutes} minutes` : d.preferred_times ? `Suggested: ${d.preferred_times}` : 'No time yet')
 export const MODES: Array<[string, string]> = [['online', 'Online'], ['in_person', 'In person']]
 const lines = (rows: Array<[string, ReactNode]>) => rows.filter(([, v]) => v).map(([k, v]) => <p key={k}><strong>{k}:</strong> {v}</p>)
 
 /** One demo with everything its viewer may do next. */
-export function Demo({ d, side, act, team = [], hidden, children }: { d: Row; side: Side; act: boolean; team?: Row[]; hidden?: boolean; children?: ReactNode }) {
+export function Demo({ d, side, act, team = [], children }: { d: Row; side: Side; act: boolean; team?: Row[]; children?: ReactNode }) {
   const base = `/work/demos/${d.id}`, open = ['requested', 'scheduled', 'confirmed'].includes(d.status), set = d.status === 'scheduled' || d.status === 'confirmed'
-  const past = d.starts_at && new Date(d.starts_at) < new Date(), noLink = hidden && side === 'supplier'
+  const past = d.starts_at && new Date(d.starts_at) < new Date()
   return <li><div className="title"><h3>{d.ref}</h3><Status v={d.status} label={d.status === 'confirmed' ? 'Confirmed with the customer' : undefined} /><small>{d.mode === 'online' ? 'Online' : 'In person'}, {when(d)}</small></div>
     {children}
     {lines([['Who attends', d.attendees], ['Show', d.focus], ['Presenter', d.presenter], ['Place', d.place], ['Meeting link', d.meeting_link && <a href={d.meeting_link} rel="noreferrer">{d.meeting_link}</a>], ['Result', d.outcome], ['Attended', d.attended], ['Open questions', d.questions], ['Next step', d.next_step], ['Recording', d.recording_link && <a href={d.recording_link} rel="noreferrer">Watch</a>], ['Customer rating', d.rating && <Stars v={d.rating} />], ['Customer comment', d.feedback]])}
@@ -22,7 +22,7 @@ export function Demo({ d, side, act, team = [], hidden, children }: { d: Row; si
       {side !== 'partner' && <Open label={set ? 'Move or edit' : 'Set the time'}><Form to={{ path: `${base}/schedule`, done: 'Time saved' }} submit="Save time">
         <Field label="Start (UTC)"><input name="startsAt:utc" type="datetime-local" defaultValue={d.starts_at?.slice(0, 16)} required /></Field>
         <Field label="Minutes"><input name="minutes:int" type="number" min={10} max={480} defaultValue={d.minutes ?? 45} required /></Field>
-        {noLink ? <p className="wide"><small>The platform adds the link or place, so your company stays private.</small></p> : d.mode === 'online' ? <Field label="Meeting link" wide><input name="meetingLink" type="url" placeholder="https://" defaultValue={d.meeting_link ?? ''} /></Field> : <Field label="Place" wide><input name="place" defaultValue={d.place ?? ''} /></Field>}
+        {d.mode === 'online' ? <Field label="Meeting link" wide><input name="meetingLink" type="url" placeholder="https://" defaultValue={d.meeting_link ?? ''} /></Field> : <Field label="Place" wide><input name="place" defaultValue={d.place ?? ''} /></Field>}
         {team.length > 0 && <Field label="Presenter"><select name="presenterId" defaultValue={d.presenter_id ?? ''}><option value="">Not chosen</option>{team.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>}</Form></Open>}
       {d.status === 'scheduled' && <Form to={{ path: `${base}/confirm`, done: 'Confirmed. The customer receives the details by email.' }} submit="Confirm with the customer" quiet />}
       {set && past && <Open label="Record the result"><Form to={{ path: `${base}/complete`, done: 'Result saved' }} submit="Save result">
@@ -32,7 +32,7 @@ export function Demo({ d, side, act, team = [], hidden, children }: { d: Row; si
 }
 export function Demos({ deal, demos, side, act, slots = [], team }: { deal: Row; demos: Row[]; side: Side; act: boolean; slots?: Row[]; team?: Row[] }) {
   const closed = deal.stage_type === 'won' || deal.stage_type === 'lost'
-  return <section><h2>Demos</h2>{demos.length === 0 ? <Empty>No demo yet.</Empty> : <ul className="review">{demos.map((d) => <Demo key={d.id} d={d} side={side} act={act} team={team} hidden={deal.brand_mode === 'platform'} />)}</ul>}
+  return <section><h2>Demos</h2>{demos.length === 0 ? <Empty>No demo yet.</Empty> : <ul className="review">{demos.map((d) => <Demo key={d.id} d={d} side={side} act={act} team={team} />)}</ul>}
     {act && !closed && <Open label="Request a demo"><Form to={{ path: `/work/deals/${deal.id}/demos`, done: 'Demo requested' }} submit="Request demo">
       {slots.length > 0 && <Field label="Free time" wide><select name="slotId"><option value="">None of these, I suggest a time</option>{slots.map((s) => <option key={s.id} value={s.id}>{when(s)}, {s.mode === 'online' ? 'online' : 'in person'}</option>)}</select></Field>}
       <Field label="How"><select name="mode"><Choices from={MODES} /></select></Field>
@@ -44,7 +44,7 @@ export function Demos({ deal, demos, side, act, slots = [], team }: { deal: Row;
 const REASON = 'Being checked by the platform'
 export function Quotes({ deal, quotes, side, act, offer, options = [] }: { deal: Row; quotes: Row[]; side: Side; act: boolean; offer?: Row | null; options?: Row[] }) {
   const closed = deal.stage_type === 'won' || deal.stage_type === 'lost', desk = side === 'platform'
-  const may = act && !closed && offer && (desk || (side === 'partner' ? deal.sales_control !== 'supplier_led' : offer.pricing_model === 'share' && deal.sales_control !== 'partner_led'))
+  const may = act && !closed && offer && (desk || deal.sales_control !== 'supplier_led')
   return <section><h2>Quotes</h2>{quotes.length === 0 ? <Empty>No quote yet.</Empty> : <ul className="review">{quotes.map((q) => <li key={q.id}>
     <div className="title"><h3>{q.ref}</h3><Status v={q.status} label={{ approved: 'Ready to send', viewed: 'Opened by the customer', waiting_approval: desk ? 'Needs your decision' : REASON }[q.status as string]} /><small>Version {q.version}, valid until {day(q.valid_until)}</small></div>
     <p>{q.lines.map((l: Row) => `${l.quantity} × ${l.name}`).join(', ')}</p>
@@ -61,9 +61,9 @@ export function Quotes({ deal, quotes, side, act, offer, options = [] }: { deal:
       <Field label="What is included" wide><textarea name="scope" rows={3} required /></Field><Field label="Terms" hint="For example start date and payment time" wide><textarea name="terms" rows={2} required /></Field>
       <Field label="Valid for days"><input name="validDays:int" type="number" min={1} max={180} defaultValue={30} required /></Field>
       {desk && <><Field label={`Special price in ${offer.currency}`} hint="Leave empty to use the list price"><input name="unitPrice" inputMode="decimal" /></Field><Field label="Tax rate, %" hint="Leave empty to use the rate for the country"><input name="taxBps:percent" inputMode="decimal" /></Field>
-        <Repeat add="Add another line" start={0} rows={[0, 1, 2, 3, 4].map((n) => <fieldset key={n} className="field wide"><legend>Extra line {n + 1}</legend><div className="form"><Field label="Name"><input name={`custom.${n}.name`} /></Field><Field label="How many"><input name={`custom.${n}.quantity:if`} type="number" min={1} defaultValue={1} /></Field><Field label="Price each"><input name={`custom.${n}.unitPrice`} inputMode="decimal" /></Field>{offer.pricing_model === 'net' && <Field label="Company receives"><input name={`custom.${n}.unitNet`} inputMode="decimal" /></Field>}{offer.billing !== 'one_time' && <label className="check"><input type="checkbox" name={`custom.${n}.recurring:bool`} />Repeats</label>}</div></fieldset>)} />
-        <Field label="Reason to go below the minimum margin" wide><input name="overrideReason" /></Field></>}</Form></Open>}
-    {!may && act && !closed && <p><small>{side === 'partner' ? 'The product team prepares quotes for this deal.' : 'The platform or the partner prepares quotes for this deal.'}</small></p>}</section>
+        <Repeat add="Add another line" start={0} rows={[0, 1, 2, 3, 4].map((n) => <fieldset key={n} className="field wide"><legend>Extra line {n + 1}</legend><div className="form"><Field label="Name"><input name={`custom.${n}.name`} /></Field><Field label="How many"><input name={`custom.${n}.quantity:if`} type="number" min={1} defaultValue={1} /></Field><Field label="Price each"><input name={`custom.${n}.unitPrice`} inputMode="decimal" /></Field>{offer.pricing_model === 'net' && <Field label="You pay the supplier"><input name={`custom.${n}.unitNet`} inputMode="decimal" /></Field>}{offer.billing !== 'one_time' && <label className="check"><input type="checkbox" name={`custom.${n}.recurring:bool`} />Repeats</label>}</div></fieldset>)} />
+        <Field label="Reason to go below the minimum profit" wide><input name="overrideReason" /></Field></>}</Form></Open>}
+    {!may && act && !closed && <p><small>Our team prepares quotes for this deal.</small></p>}</section>
 }
 export function QuoteDecision({ q }: { q: Row }) {
   const tax = q.tax_bps ?? q.usual_tax_bps, low = q.approval_reasons.some((r: string) => r.includes('margin'))
@@ -73,12 +73,12 @@ export function QuoteDecision({ q }: { q: Row }) {
 }
 
 export const PURPOSES: Array<[string, string]> = [['requirement', 'Requirement'], ['proposal', 'Proposal'], ['contract', 'Contract'], ['purchase_order', 'Purchase order'], ['nda', 'Confidentiality agreement'], ['other', 'Other']]
-const SEEN: Record<string, string> = { partner: 'Partner', supplier: 'Company', customer: 'Customer' }
+const SEEN: Record<string, string> = { partner: 'Partner', customer: 'Customer' }
 export function Files({ deal, files, side, act }: { deal: Row; files: Row[]; side: Side; act: boolean }) {
   const from = side === 'platform' ? 'desk' : 'account'
   return <section><h2>Documents</h2><Table cols={['Document', 'Type', 'Status']} empty="No documents yet." rows={files.map((f) => [<><a href={`/download/${from}/files/${f.id}`}>{f.label}</a><small>{day(f.created_at)}{f.org_name ? `, ${f.org_name}` : f.mine ? ', from your team' : ''}</small></>, PURPOSES.find(([v]) => v === f.purpose)?.[1] ?? label(f.purpose), <Status key="s" v={f.status} label={f.status === 'delivered' ? 'Shared' : f.status === 'held' ? REASON : undefined} />])} />
     {act && <Open label="Add a document"><Form to={{ path: `/work/deals/${deal.id}/files`, done: 'Document added' }} submit="Add document"><Field label="File" hint="PDF, Office, text or picture, up to 10 MB" wide><input type="file" name="_:file" required /></Field><Field label="Type"><select name="purpose"><Choices from={PURPOSES} /></select></Field>
-      <fieldset className="field wide"><legend>Who may see it</legend>{Object.entries(SEEN).filter(([k]) => k !== side).map(([k, l]) => <label className="check" key={k}><input type="checkbox" name="visibleTo:many" value={k} />{side === 'partner' && k === 'supplier' ? 'Product team' : l}</label>)}</fieldset>{deal.brand_mode === 'platform' && side !== 'platform' && <p className="wide"><small>We check shared files before they are delivered.</small></p>}</Form></Open>}</section>
+      <fieldset className="field wide"><legend>Who may see it</legend>{Object.entries(SEEN).filter(([k]) => k !== side).map(([k, l]) => <label className="check" key={k}><input type="checkbox" name="visibleTo:many" value={k} />{l}</label>)}</fieldset>{deal.brand_mode === 'platform' && side !== 'platform' && <p className="wide"><small>We check shared files before they are delivered.</small></p>}</Form></Open>}</section>
 }
 
 export function Private({ comments, path, act }: { comments: Row[]; path: string; act: boolean }) {
@@ -89,10 +89,9 @@ export function DealTasks({ tasks, team, dealId, side, base }: { tasks: Row[]; t
   const path = side === 'platform' ? '/desk/tasks' : '/account/tasks'
   return <section><h2>To do on this deal</h2><Todo tasks={tasks} base={path} hrefOf={() => `${base}/deals/${dealId}`} /><AddTask path={path} team={team}><input type="hidden" name="dealId" value={dealId} /></AddTask></section>
 }
-export function People({ deal, team, side }: { deal: Row; team: Row[]; side: 'partner' | 'supplier' }) {
+export function People({ deal, team }: { deal: Row; team: Row[] }) {
   if (team.length < 2) return null
-  const pick = (name: string, now?: string | null) => <select name={name} defaultValue={now ?? ''}><option value="">Not chosen</option>{team.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-  return <Open label="Change who works on this"><Form to={{ method: 'PUT', path: `/work/deals/${deal.id}/people`, done: 'Saved' }} submit="Save people"><Field label={side === 'partner' ? 'Salesperson' : 'Sales person'}>{pick('ownerId', side === 'partner' ? deal.partner_user_id : deal.supplier_rep_id)}</Field>{side === 'supplier' && <Field label="Technical person">{pick('technicalId', deal.supplier_tech_id)}</Field>}</Form></Open>
+  return <Open label="Change who works on this"><Form to={{ method: 'PUT', path: `/work/deals/${deal.id}/people`, done: 'Saved' }} submit="Save person"><Field label="Salesperson"><select name="ownerId" defaultValue={deal.partner_user_id ?? ''}><option value="">Not chosen</option>{team.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field></Form></Open>
 }
 
 /** Email, phone and WhatsApp open in the person's own app, and only where the customer allowed it. */

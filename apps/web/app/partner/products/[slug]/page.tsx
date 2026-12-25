@@ -5,7 +5,7 @@ import { About, Material, placesOf, Price } from '@/components/front.tsx'
 import { amountOf, billing, CountrySelect, DealFacts, Head, Stars, Status, Terms } from '@/components/ui.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
-const LEAD: Record<string, string> = { shared: 'You and the product team share the work', partner_led: 'You lead the sale', supplier_led: 'The product team leads the sale after your introduction' }
+const LEAD: Record<string, string> = { shared: 'You and our team share the work', partner_led: 'You lead the sale', supplier_led: 'Our team leads the sale after your introduction' }
 export default async function Product({ params }: { params: Promise<{ slug: string }> }) {
   const [{ product: p, agreement, options, content, courses }, assistant] = await Promise.all([load(`/partner/products/${encodeURIComponent((await params).slug)}`), load('/partner/assistant')])
   const sells = p.partnership_status === 'approved', apply = !p.partnership_status || p.partnership_status === 'invited' || p.partnership_status === 'rejected'

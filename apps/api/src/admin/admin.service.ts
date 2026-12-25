@@ -27,14 +27,14 @@ export class AdminService {
     })
   }
 
-  async savePlan(me: Actor, p: { id?: string; kind: 'partner' | 'supplier'; name: string; monthly: string; currency: string; maxProducts: number | null; maxTeam: number | null; apiAccess: boolean; active: boolean }): Promise<void> {
+  async savePlan(me: Actor, p: { id?: string; name: string; monthly: string; currency: string; maxProducts: number | null; maxTeam: number | null; apiAccess: boolean; active: boolean }): Promise<void> {
     await this.db.system(async (tx) => {
       const v = [p.name, money(p.monthly, p.currency), p.currency, p.maxProducts, p.maxTeam, p.apiAccess, p.active]
       if (p.id) {
         const old = await must(tx.row(`SELECT is_default FROM core.plans WHERE id = $1`, [p.id]), 'Plan')
         if (old.is_default && !p.active) throw new RuleError('The standard plan must stay active')
         await tx.rows(`UPDATE core.plans SET name = $1, monthly_minor = $2, currency = $3, max_products = $4, max_team = $5, api_access = $6, active = $7 WHERE id = $8`, [...v, p.id])
-      } else if (!(await tx.row(`INSERT INTO core.plans (name, monthly_minor, currency, max_products, max_team, api_access, active, kind) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING RETURNING id`, [...v, p.kind]))) throw new RuleError('A plan with this name already exists')
+      } else if (!(await tx.row(`INSERT INTO core.plans (name, monthly_minor, currency, max_products, max_team, api_access, active, kind) VALUES ($1, $2, $3, $4, $5, $6, $7, 'partner') ON CONFLICT DO NOTHING RETURNING id`, v))) throw new RuleError('A plan with this name already exists')
       await recordEvent(tx, me, { type: 'plan.saved', subject: ['organization', me.orgId], summary: `Plan "${p.name}" saved`, details: { ...p } })
     })
   }

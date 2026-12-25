@@ -51,7 +51,7 @@ describe('workflow', () => {
   })
   it('respects who controls the sale', () => {
     expect(move({ control: 'supplier_led' }).ok).toBe(false)
-    expect(move({ control: 'partner_led', actor: 'supplier' }).ok).toBe(false)
+    expect(move({ control: 'supplier_led', actor: 'platform' }).ok).toBe(true)
   })
   it('keeps closed deals closed', () => expect(move({ fromKey: 'lost' }).ok).toBe(false))
 })

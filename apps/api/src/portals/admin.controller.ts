@@ -15,9 +15,9 @@ import { amount, Audience, bps, country, currency, email, Id, Input, Me, optiona
 import { SweepService } from '../sweep.service.ts'
 import { TicketsService } from '../support/tickets.service.ts'
 
-const Plan = z.object({ id: uuid.optional(), kind: z.enum(['partner', 'supplier']), name: text(60), monthly: amount, currency, maxProducts: z.number().int().min(1).nullable().default(null), maxTeam: z.number().int().min(1).nullable().default(null), apiAccess: z.boolean().default(false), active: z.boolean().default(true) })
+const Plan = z.object({ id: uuid.optional(), name: text(60), monthly: amount, currency, maxProducts: z.number().int().min(1).nullable().default(null), maxTeam: z.number().int().min(1).nullable().default(null), apiAccess: z.boolean().default(false), active: z.boolean().default(true) })
 const Category = z.object({ id: uuid.optional(), name: text(80), regulated: z.boolean().default(false), mustDisclose: z.boolean().default(false), active: z.boolean().default(true) })
-const TicketUpdate = z.object({ priority: z.enum(['low', 'normal', 'high']).optional(), assigneeId: uuid.optional(), shareWithPartner: z.boolean().optional(), shareWithSupplier: z.boolean().optional() })
+const TicketUpdate = z.object({ priority: z.enum(['low', 'normal', 'high']).optional(), assigneeId: uuid.optional(), shareWithPartner: z.boolean().optional() })
 
 /** Support, checks and the rules of the marketplace. */
 @Audience('platform') @Controller('desk')
@@ -29,12 +29,12 @@ export class AdminController {
   // Organizations
   @Get('organizations/:id') organization(@Id() id: string) {
     return this.read(async (tx) => ({
-      organization: await must(tx.row(`SELECT o.*, l.name AS lead_partner, coalesce(o.plan_id, (SELECT d.id FROM core.plans d WHERE d.kind = o.kind AND d.is_default)) AS plan FROM core.organizations o LEFT JOIN core.organizations l ON l.id = o.lead_partner_id WHERE o.id = $1`, [id]), 'Organization'),
+      organization: await must(tx.row(`SELECT o.*, l.name AS lead_partner, coalesce(o.plan_id, (SELECT d.id FROM core.plans d WHERE d.kind = o.kind AND d.is_default)) AS plan FROM core.organizations o LEFT JOIN core.organizations l ON l.id = o.lead_partner_id WHERE o.id = $1 AND o.kind <> 'supplier'`, [id]), 'Organization'),
       members: await tx.rows(`SELECT u.id, u.name, u.email, u.phone, u.email_verified_at IS NOT NULL AS email_verified, m.role, m.joined_at FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY m.joined_at`, [id]),
       documents: await tx.rows(`SELECT id, label, mime, size, created_at FROM core.files WHERE org_id = $1 AND purpose = 'verification' ORDER BY created_at DESC`, [id]),
       payoutAccounts: await tx.rows(`SELECT id, method, holder, institution, country, hint, status, created_at FROM core.payout_accounts WHERE org_id = $1 AND status <> 'replaced' ORDER BY created_at DESC`, [id]),
       plans: await tx.rows(`SELECT p.* FROM core.plans p JOIN core.organizations o ON o.kind = p.kind WHERE o.id = $1 AND p.active ORDER BY monthly_minor`, [id]), stats: await tx.row(`SELECT * FROM core.partner_stats WHERE partner_org_id = $1`, [id]),
-      products: await tx.rows(`SELECT p.id, p.name, ps.status FROM core.partnerships ps JOIN core.products p ON p.id = ps.product_id WHERE ps.partner_org_id = $1 UNION ALL SELECT p.id, p.name, p.status FROM core.products p JOIN core.current_sources s ON s.product_id = p.id WHERE s.supplier_org_id = $1 ORDER BY name`, [id]),
+      products: await tx.rows(`SELECT p.id, p.name, ps.status FROM core.partnerships ps JOIN core.products p ON p.id = ps.product_id WHERE ps.partner_org_id = $1 ORDER BY p.name`, [id]),
       results: await tx.rows(`SELECT r.ref, c.title, u.name AS person, r.score_bps, r.passed, r.taken_at FROM core.course_results r JOIN core.courses c ON c.id = r.course_id JOIN core.users u ON u.id = r.user_id WHERE r.org_id = $1 ORDER BY r.taken_at DESC LIMIT 20`, [id]),
       subPartners: await tx.rows(`SELECT id, name, override_bps FROM core.organizations WHERE lead_partner_id = $1 ORDER BY name`, [id]),
       tickets: await tx.rows(`SELECT id, ref, kind, subject, status, created_at FROM core.tickets WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20`, [id]),

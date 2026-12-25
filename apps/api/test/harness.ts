@@ -7,7 +7,7 @@ import { loadReference } from '../src/reference.ts'
 import { Clock, Db } from '../src/shared/core.ts'
 import { SweepService } from '../src/sweep.service.ts'
 
-export const HIDDEN = { orgName: 'Orbit Systems Ltd.', website: 'https://orbitsys.io', brandWords: ['OrbitERP'] }
+export const HIDDEN = { name: 'Orbit Systems Ltd.', website: 'https://orbitsys.io', brandWords: ['OrbitERP'] }
 const PASSWORD = 'test-password-1'
 export type Json = any
 export interface Reply { status: number; body: Json; text: string }
@@ -20,6 +20,7 @@ export class Harness {
   admin!: Client
   private url = ''
   private n = 0
+  private used = false
 
   async start(database: string): Promise<this> {
     const { admin, app } = databaseUrls(database)
@@ -50,7 +51,7 @@ export class Harness {
     return { status: res.status, text, body: text && res.headers.get('content-type')?.includes('json') ? JSON.parse(text) : undefined }
   }
   async login(email: string) { return new Client(this, (await this.call('POST', '/auth/login', { email, password: PASSWORD })).body.token) }
-  async org(kind: 'partner' | 'supplier', over: Record<string, unknown> = {}): Promise<Client & { id: string }> {
+  async org(kind: 'partner', over: Record<string, unknown> = {}): Promise<Client & { id: string }> {
     const n = ++this.n
     const r = await this.call('POST', '/auth/register', { kind, orgName: `${kind} ${n}`, country: 'US', name: `Person ${n}`, email: `u${n}@${kind}.test`, password: PASSWORD, ...over })
     if (r.status !== 201) throw new Error(r.text)
@@ -59,9 +60,16 @@ export class Harness {
     return Object.assign(new Client(this, r.body.token), { id })
   }
 
+  /** A private supplier record. Nobody signs in with it, so everything about it is read through the desk. */
+  async supplier(over: Json = {}): Promise<Supplier> {
+    const { id } = await this.admin.ok('POST', '/desk/suppliers', { name: `supplier ${++this.n}`, country: 'US', ...over })
+    return { id, detail: () => this.admin.ok('GET', `/desk/suppliers/${id}`) }
+  }
+
   /** A supplier with one published product. Defaults to the brief's example: $1,000 a month, $750 net, 10% for life. */
-  async product(o: { supplier?: Client; offer?: Json; product?: Json; category?: string } = {}) {
-    const supplier = o.supplier ?? await this.org('supplier', HIDDEN)
+  async product(o: { supplier?: Supplier; offer?: Json; product?: Json; category?: string } = {}) {
+    const supplier = o.supplier ?? await this.supplier(this.used ? { ...HIDDEN, name: `${HIDDEN.name} ${this.n}` } : HIDDEN)
+    this.used = true
     const offerId = await this.offer(supplier, o.offer, o.category)
     const r = await this.admin.ok('POST', '/desk/products', {
       offerId, name: `Business Suite ${++this.n}`, summary: 'Run finance, stock and sales in one place', description: 'Complete business management for growing companies.', brandMode: 'platform', salesControl: 'shared', workflow: 'subscription', price: '1000',
@@ -70,10 +78,9 @@ export class Harness {
     await this.admin.ok('POST', `/desk/products/${r.id}/publish`, CHECKLIST)
     return { id: r.id as string, supplier, offerId }
   }
-  async offer(supplier: Client, over: Json = {}, category = 'software'): Promise<string> {
+  async offer(supplier: Supplier, over: Json = {}, category = 'software'): Promise<string> {
     const categoryId = (await this.db.system((tx) => tx.row(`SELECT id FROM core.categories WHERE slug = $1`, [category])))!.id
-    const { id } = await supplier.ok('POST', '/supplier/offers', { title: 'OrbitERP Cloud', description: 'Orbit Systems flagship ERP', categoryId, billing: 'monthly', currency: 'USD', pricingModel: 'net', netPrice: '750', whiteLabelAllowed: true, ...over })
-    await this.admin.ok('POST', `/desk/offers/${id}/approve`)
+    const { id } = await this.admin.ok('POST', `/desk/suppliers/${supplier.id}/offers`, { title: 'OrbitERP Cloud', description: 'Orbit Systems flagship ERP', categoryId, billing: 'monthly', currency: 'USD', pricingModel: 'net', netPrice: '750', whiteLabelAllowed: true, ...over })
     return id
   }
   async partnerFor(...productIds: string[]) {
@@ -124,6 +131,8 @@ export class Harness {
   }
 }
 export const CHECKLIST = { filesRebranded: true, metadataRemoved: true, neutralDemoAddress: true, noCompanyLinks: true }
+
+export interface Supplier { id: string; detail(): Promise<Json> }
 
 export class Client {
   constructor(private h: Harness, readonly token: string) {}

@@ -2,7 +2,7 @@ import type { Row, Tx } from '@app/db'
 import { addDays, addMonths } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { FilesService, type Upload } from '../files/files.service.ts'
-import { type Actor, Clock, closeTask, Db, must, notify, openTask, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
+import { type Actor, Clock, Db, must, notify, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
 import { assertHidden } from './catalogue.service.ts'
 
 export const CONTENT_KINDS = ['overview', 'deck', 'video', 'use_case', 'success_story', 'comparison', 'pricing_guide', 'objection', 'faq', 'script', 'email', 'social', 'brochure', 'technical'] as const
@@ -13,24 +13,12 @@ export interface CourseInput {
 }
 const DAILY_ATTEMPTS = 3
 
-/** Sales material and training. Nothing reaches a partner before the platform has checked it for a hidden company's name. */
+/** Sales material and training. Nothing reaches a partner before it is checked for a hidden supplier's name. */
 @Injectable()
 export class EnablementService {
   constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(FilesService) private files: FilesService) {}
 
   // Sales material ----------------------------------------------------------------
-  /** A company sends its own material as it is. The platform rebrands it where needed. */
-  async submitContent(me: Actor, offerId: string, c: ContentInput): Promise<{ id: string }> {
-    this.assertFilled(c)
-    return this.db.system(async (tx) => {
-      await requireActive(tx, me)
-      const offer = await must(tx.row(`SELECT ref FROM core.supplier_offers WHERE id = $1 AND supplier_org_id = $2`, [offerId, me.orgId]), 'Product')
-      const row = await this.insert(tx, me, { ...c, offerId, status: 'submitted' })
-      await openTask(tx, { key: `content:${row.id}`, kind: 'review_content', title: `Check sales material for ${offer.ref}: ${c.title}`, dueAt: addDays(this.clock.now(), 3) })
-      await recordEvent(tx, me, { type: 'content.submitted', subject: ['content', row.id], supplierOrgId: me.orgId, summary: 'Sales material sent for review' })
-      return row
-    })
-  }
   async publishContent(me: Actor, productId: string, c: ContentInput): Promise<{ id: string }> {
     this.assertFilled(c)
     return this.db.system(async (tx) => {
@@ -42,34 +30,8 @@ export class EnablementService {
       return { id: row.id }
     })
   }
-  /** Approves company material, with corrected wording or a rebranded file if the original names the company. */
-  async approveContent(me: Actor, id: string, edit: Partial<ContentInput> & { productId?: string }): Promise<void> {
-    await this.db.system(async (tx) => {
-      const c = await must(tx.row(`SELECT c.*, s.product_id AS sold_as FROM core.content_items c LEFT JOIN core.current_sources s ON s.offer_id = c.offer_id WHERE c.id = $1 ORDER BY s.product_id = $2 DESC NULLS LAST LIMIT 1 FOR UPDATE OF c`, [id, edit.productId ?? null]), 'Material')
-      if (c.status !== 'submitted') throw new RuleError('This material has already been reviewed')
-      const productId = edit.productId ?? c.sold_as
-      if (!productId) throw new RuleError('List the product first, then publish its material')
-      const next = { title: edit.title ?? c.title, body: edit.body ?? c.body, link: edit.link ?? c.link, industry: edit.industry ?? c.industry }
-      await assertHidden(tx, productId, Object.values(next))
-      const fileId = edit.file ? await this.files.store(tx, edit.file, { orgId: me.orgId, userId: me.userId, purpose: 'content', productId }) : c.file_id
-      if (fileId) await this.files.assertClean(tx, fileId, productId)
-      await tx.rows(`UPDATE core.content_items SET product_id = $2, title = $3, body = $4, link = $5, industry = $6, file_id = $7, status = 'published' WHERE id = $1`, [id, productId, next.title, next.body, next.link, next.industry, fileId])
-      await closeTask(tx, `content:${id}`)
-      await notify(tx, { orgId: c.org_id, action: 'catalogue', title: `Your material "${c.title}" is published`, place: 'content' })
-      await this.tellPartners(tx, productId, next.title)
-      await recordEvent(tx, me, { type: 'content.published', subject: ['content', id], summary: 'Sales material published', details: { edited: Object.keys(edit).length > 0 } })
-    })
-  }
-  async rejectContent(me: Actor, id: string, note: string): Promise<void> {
-    await this.db.system(async (tx) => {
-      const c = await must(tx.row(`UPDATE core.content_items SET status = 'rejected', decision_note = $2 WHERE id = $1 AND status = 'submitted' RETURNING org_id, title`, [id, note]), 'Material waiting for review')
-      await closeTask(tx, `content:${id}`)
-      await notify(tx, { orgId: c.org_id, action: 'catalogue', title: `Your material "${c.title}" needs changes`, place: 'content', email: true })
-      await recordEvent(tx, me, { type: 'content.rejected', subject: ['content', id], summary: 'Sales material rejected', details: { note } })
-    })
-  }
-  async retireContent(me: Actor, id: string): Promise<void> {
-    await must(this.db.system((tx) => tx.row(`UPDATE core.content_items SET status = 'retired' WHERE id = $1 AND (org_id = $2 OR $3) AND status <> 'retired' RETURNING id`, [id, me.orgId, me.kind === 'platform'])), 'Material')
+  async retireContent(id: string): Promise<void> {
+    await must(this.db.system((tx) => tx.row(`UPDATE core.content_items SET status = 'retired' WHERE id = $1 AND status <> 'retired' RETURNING id`, [id])), 'Material')
   }
 
   private assertFilled(c: ContentInput): void { if (!c.body && !c.link && !c.file) throw new RuleError('Add some text, a link or a file') }

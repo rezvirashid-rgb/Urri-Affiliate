@@ -2,7 +2,7 @@ import type { Row, Tx } from '@app/db'
 import { addBusinessDays, screenText } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { assertHidden, hiddenNames } from '../catalogue/catalogue.service.ts'
-import { type Actor, Clock, Db, must, NotFound, notify, openTask, queueEmail, recordEvent, RuleError } from '../shared/core.ts'
+import { type Actor, Clock, Db, must, NotFound, notify, notifyDesk, openTask, queueEmail, recordEvent, RuleError } from '../shared/core.ts'
 
 export const TICKET_KINDS = ['support', 'expansion', 'renewal', 'lead_dispute', 'attribution_dispute', 'commission_dispute', 'violation', 'appeal', 'co_marketing', 'privacy', 'other'] as const
 export type TicketKind = (typeof TICKET_KINDS)[number]
@@ -34,10 +34,10 @@ export class TicketsService {
         if (await tx.row(`SELECT 1 FROM core.tickets WHERE appeals_id = $1`, [t.appealsId])) throw new RuleError('This decision has already been appealed')
       }
       const ticket = await must(tx.row(
-        `INSERT INTO core.tickets (kind, opened_by, org_id, user_id, customer_id, opportunity_id, order_id, payable_id, lead_id, appeals_id, subject, priority, shared_with_supplier, shared_with_partner, due_at, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14, $15) RETURNING id, ref`,
+        `INSERT INTO core.tickets (kind, opened_by, org_id, user_id, customer_id, opportunity_id, order_id, payable_id, lead_id, appeals_id, subject, priority, shared_with_partner, due_at, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id, ref`,
         [t.kind, who.kind, customer ? null : who.orgId, customer ? null : who.userId, customer ? who.customerId : null, dealId, t.orderId ?? null, t.payableId ?? null, t.leadId ?? null, t.appealsId ?? null, t.subject, t.priority,
-          // A customer's product question goes to both sides. Privacy requests stay with the platform.
+          // The partner also hears a customer's question. Privacy requests stay with the desk.
           customer && t.kind !== 'privacy', addBusinessDays(now, ANSWER_IN[t.priority], 'BD'), now]), 'Ticket')
       await tx.rows(`INSERT INTO core.ticket_messages (ticket_id, sender_kind, org_id, user_id, body, created_at) VALUES ($1, $2, $3, $4, $5, $6)`, [ticket.id, who.kind, customer ? null : who.orgId, customer ? null : who.userId, t.body, now])
       if (t.kind === 'commission_dispute' && payable && ['pending', 'approved', 'payable'].includes(payable.status) && !payable.reverses_id) {
@@ -82,8 +82,8 @@ export class TicketsService {
       const t = await must(tx.row(`SELECT t.*, o.product_id, o.partner_org_id, o.supplier_org_id FROM core.tickets t LEFT JOIN core.opportunities o ON o.id = t.opportunity_id WHERE t.id = $1 FOR UPDATE OF t`, [ticketId]), 'Ticket')
       if (t.status === 'resolved') throw new RuleError('This request is closed. Open a new one if you still need help.')
       if (who.kind === 'platform' && !internal && t.product_id) await assertHidden(tx, t.product_id, [body])
-      // Only words that will reach another side need the filter.
-      const crosses = who.kind === 'supplier' ? t.org_id !== who.orgId || t.shared_with_partner : who.kind === 'partner' ? t.org_id !== who.orgId || t.shared_with_supplier : false
+      // Only a partner's words to a customer need the filter.
+      const crosses = who.kind === 'partner' && t.org_id !== who.orgId
       const names = t.product_id ? await hiddenNames(tx, t.product_id) : []
       const status = crosses && names.length && screenText(body, { supplierIdentifiers: names }).length ? 'held' as const : 'delivered' as const
       const m = await must(tx.row(`INSERT INTO core.ticket_messages (ticket_id, sender_kind, org_id, user_id, body, internal, status, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
@@ -108,7 +108,7 @@ export class TicketsService {
     })
   }
 
-  async update(me: Actor, id: string, u: { priority?: Priority; assigneeId?: string; shareWithPartner?: boolean; shareWithSupplier?: boolean }): Promise<void> {
+  async update(me: Actor, id: string, u: { priority?: Priority; assigneeId?: string; shareWithPartner?: boolean }): Promise<void> {
     await this.db.system(async (tx) => {
       const t = await must(tx.row(`SELECT t.*, o.product_id FROM core.tickets t LEFT JOIN core.opportunities o ON o.id = t.opportunity_id WHERE t.id = $1 FOR UPDATE OF t`, [id]), 'Ticket')
       if (u.shareWithPartner && !t.shared_with_partner && t.product_id) {
@@ -117,8 +117,8 @@ export class TicketsService {
         await assertHidden(tx, t.product_id, [t.subject, ...all.map((m) => m.released_body ?? m.body)])
       }
       if (u.assigneeId) await must(tx.row(`SELECT 1 FROM core.memberships WHERE org_id = $1 AND user_id = $2`, [me.orgId, u.assigneeId]), 'Team member')
-      await tx.rows(`UPDATE core.tickets SET priority = coalesce($2, priority), assignee_id = coalesce($3, assignee_id), shared_with_partner = coalesce($4, shared_with_partner), shared_with_supplier = coalesce($5, shared_with_supplier), due_at = CASE WHEN $2::text IS NULL OR $2 = priority THEN due_at ELSE $6 END WHERE id = $1`,
-        [id, u.priority ?? null, u.assigneeId ?? null, u.shareWithPartner ?? null, u.shareWithSupplier ?? null, addBusinessDays(t.created_at, ANSWER_IN[u.priority ?? t.priority as Priority], 'BD')])
+      await tx.rows(`UPDATE core.tickets SET priority = coalesce($2, priority), assignee_id = coalesce($3, assignee_id), shared_with_partner = coalesce($4, shared_with_partner), due_at = CASE WHEN $2::text IS NULL OR $2 = priority THEN due_at ELSE $5 END WHERE id = $1`,
+        [id, u.priority ?? null, u.assigneeId ?? null, u.shareWithPartner ?? null, addBusinessDays(t.created_at, ANSWER_IN[u.priority ?? t.priority as Priority], 'BD')])
       if (u.assigneeId && u.assigneeId !== me.userId) await notify(tx, { orgId: me.orgId, userId: u.assigneeId, title: `${t.ref} was assigned to you`, place: 'support' })
       await recordEvent(tx, me, { type: 'ticket.updated', subject: ['ticket', id], opportunityId: t.opportunity_id, summary: `${t.ref} updated`, details: { ...u } })
     })
@@ -157,7 +157,9 @@ export class TicketsService {
     if (l) await queueEmail(tx, { to: l.contact_email, template: 'customer_update', values: { title } })
   }
   private async tellSides(tx: Tx, dealId: string, title: string): Promise<void> {
-    const d = await must(tx.row(`SELECT partner_org_id, supplier_org_id FROM core.opportunities WHERE id = $1`, [dealId]), 'Deal')
-    for (const orgId of [d.partner_org_id, d.supplier_org_id]) await notify(tx, { orgId, action: 'support', title, opportunityId: dealId, place: 'support', email: true })
+    const d = await must(tx.row(`SELECT partner_org_id FROM core.opportunities WHERE id = $1`, [dealId]), 'Deal')
+    const notice = { action: 'support', title, opportunityId: dealId, place: 'support', email: true } as const
+    await notify(tx, { ...notice, orgId: d.partner_org_id })
+    await notifyDesk(tx, notice)
   }
 }

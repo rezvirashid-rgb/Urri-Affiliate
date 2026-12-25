@@ -4,28 +4,28 @@
 
 A customer pays $1,000 before tax:
 
-| | Company | Partner | Platform, before gateway fees |
+| | Supplier | Partner | Platform, before gateway fees |
 |---|---|---|---|
-| Net price $750, partner earns 10% | $750 | $100 | $150 |
-| Company sets the price and gives 25%, partner earns 15% | $750 | $150 | $100 |
+| Purchase cost $750, partner earns 10% | $750 | $100 | $150 |
+| Supplier gives 25% of the price, partner earns 15% (existing products only) | $750 | $150 | $100 |
 
 Tax is set aside first. Commission is calculated on money received, without tax. The platform's margin is what remains, so the parts always add up. Gateway fees are recorded as a separate cost.
 
 ## Margin guard
 
-`price − company − highest possible commission − gateway allowance ≥ minimum margin`
+`price − purchase cost − highest possible commission − gateway allowance ≥ minimum margin`
 
-The check runs when a product, price, commission or supplier changes. Only finance or an admin can go below it, with a recorded reason.
+The check runs when a product, price, purchase cost, commission or supplier changes. The product form shows the same calculation while someone types. Only finance or an admin can go below it, with a recorded reason.
 
 ## Commission terms
 
 - Percentage, fixed amount or tiers, and combinations of them. The desk screen offers percentage and fixed; tiers are set through the API.
 - Paid on: first sale, later payments, yearly renewals, upsells, cross-sells, or a fixed amount when a deal reaches a step.
-- A partner's team leader can receive an agreed part of the same commission, for one level only. The customer and the company pay nothing extra.
+- A partner's team leader can receive an agreed part of the same commission, for one level only. The customer and the supplier pay nothing extra.
 - Optional limit on the number of payments, and optional maximum amount.
 - No limit means the partner earns for as long as the customer pays.
 
-**Terms are fixed when the lead is registered**, so a change between introduction and sale cannot reduce what the partner expected. At the win, the terms and the split between partners are copied to an entitlement that cannot change. Replacing the supplier does not affect it. The company's amount is fixed on each invoice.
+**Terms are fixed when the lead is registered**, so a change between introduction and sale cannot reduce what the partner expected. At the win, the terms and the split between partners are copied to an entitlement that cannot change. Replacing the supplier does not affect it. The supplier's amount is fixed on each invoice.
 
 ## Status of an amount owed
 
@@ -63,11 +63,11 @@ A quote waits for the desk when the discount is above the product's limit, the m
 
 ## Refunds
 
-A refund takes back each share in proportion. Before payout, it reduces the amount owed. After payout, it becomes a debt that comes off the next payout to the company and the partner. A chargeback works the same way, and its bank fee is recorded as a cost.
+A refund takes back each share in proportion. Before payout, it reduces the amount owed. After payout, it becomes a debt that comes off the next payout to the supplier and the partner. A chargeback works the same way, and its bank fee is recorded as a cost.
 
 ## Legal entities
 
-The customer's country and the product's currency choose the entity. Bangladesh customers buy in BDT from the Bangladesh entity. All others buy from the foreign entity. Each entity pays its own companies and partners, so no money moves between entities.
+The customer's country and the product's currency choose the entity. Bangladesh customers buy in BDT from the Bangladesh entity. All others buy from the foreign entity. Each entity pays its own suppliers and partners, so no money moves between entities.
 
 ## Ledger accounts
 

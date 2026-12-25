@@ -8,16 +8,15 @@ export default async function Leads() {
   return <><Head title="Leads" />{leads.length === 0 ? <Empty>No leads yet.</Empty> : <ul className="review">{leads.map((l) => {
     const open = l.status === 'submitted' || l.status === 'info_requested'
     return <li key={l.id}>
-      <div className="title"><h2>{l.company_name}</h2><Status v={l.status} label={l.status === 'submitted' ? 'To decide' : undefined} />{open && <Status v={l.supplier_response} label={{ pending: 'Company has not answered', can_serve: 'Company can serve', cannot_serve: 'Company cannot serve' }[l.supplier_response as string]} />}<small>{l.ref}, {l.product_name}, {countryName(l.country)}, {day(l.submitted_at)}</small></div>
+      <div className="title"><h2>{l.company_name}</h2><Status v={l.status} label={l.status === 'submitted' ? 'To decide' : undefined} /><small>{l.ref}, {l.product_name}, {countryName(l.country)}, {day(l.submitted_at)}</small></div>
       <p>{l.requirement}</p>
       <p>Introduced by {l.partner_name}, supplied by {l.supplier_name}</p>
       <p>{[l.contact_name, l.contact_email, l.contact_phone, l.website].filter(Boolean).join(', ')}{l.expected_value_minor && <>, expected value <Money v={l.expected_value_minor} c={l.currency} /></>}</p>
       {l.score !== null && <p>Lead score {l.score} of 100{l.score_reasons.length > 0 && <small>. {l.score_reasons.join(', ')}</small>}</p>}
       {l.risks.length > 0 && <p className="notice"><strong>Check:</strong> {l.risks.join(', ')}</p>}
-      {l.supplier_note && <p><strong>Company note:</strong> {l.supplier_note}</p>}
       {l.deal_id && <p><Link href={`/desk/deals/${l.deal_id}`}>Open the deal</Link></p>}
       {open && l.conflict_level !== 'none' && <div className="notice"><p><strong>Possible duplicate.</strong> {l.conflicts.map((c: Row) => `${c.partner} registered ${c.company} on ${day(c.submitted_at)} (${c.ref}, ${c.status})`).join('; ')}. The partner sees only "Under review".</p>
-        <Form to={{ path: `/desk/leads/${l.id}/clear-conflict`, done: 'Cleared and sent to the company' }} submit="Not a duplicate"><Field label="Reason" wide><input name="reason" required /></Field></Form></div>}
+        <Form to={{ path: `/desk/leads/${l.id}/clear-conflict`, done: 'Cleared. You can decide on it now.' }} submit="Not a duplicate"><Field label="Reason" wide><input name="reason" required /></Field></Form></div>}
       {open && <Form to={{ path: `/desk/leads/${l.id}/decision`, done: 'Decision saved' }} submit="Save decision">
         <Field label="Decision"><select name="decision"><option value="accepted">Accept</option><option value="info_requested">Ask for more information</option><option value="rejected">Reject</option></select></Field>
         <Field label="Message to the partner"><input name="partnerMessage" /></Field><Field label="Internal note"><input name="internalNote" /></Field></Form>}

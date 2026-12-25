@@ -50,17 +50,17 @@ export class PaymentsService {
         `INSERT INTO core.payables (kind, org_id, entity_id, currency, order_id, invoice_id, payment_id, entitlement_id, component_key, base_minor, amount_minor, explanation, release_after, status, hold_reason, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
         [kind, orgId, inv.entity_id, inv.currency, inv.order_id, inv.id, payment.id, entitlementId, key, inv.base_minor, amount, explanation, releaseAfter, active ? status : 'on_hold', active ? null : 'Account suspended', now])
-      if (split.supplierMinor > 0n) await owe('supplier', inv.supplier_org_id, inv.supplier_status === 'active', 'supplier', split.supplierMinor, 'Supplier price', null)
+      if (split.supplierMinor > 0n) await owe('supplier', inv.supplier_org_id, inv.supplier_status === 'active', 'supplier', split.supplierMinor, 'Purchase price', null)
       for (const e of earnings) await owe('commission', e.orgId, e.active, e.key, e.amountMinor, e.explanation, e.entitlementId)
 
       await post(tx, { ...book, kind: 'payment' }, [
         debit('cash', split.totalMinor), credit('tax_payable', split.taxMinor), credit('supplier_held', split.supplierMinor, inv.supplier_org_id),
         ...earnings.map((e) => credit('partner_held', e.amountMinor, e.orgId)), credit('platform_margin', split.marginMinor), ...fees,
       ])
-      if (!inv.delivered_at) await openTask(tx, { key: `deliver:${inv.order_id}`, kind: 'confirm_delivery', title: `Deliver ${inv.order_ref} and confirm`, orgId: inv.supplier_org_id, opportunityId: inv.opportunity_id, dueAt: addDays(now, 14) })
+      if (!inv.delivered_at) await openTask(tx, { key: `deliver:${inv.order_id}`, kind: 'confirm_delivery', title: `Deliver ${inv.order_ref} and confirm`, opportunityId: inv.opportunity_id, dueAt: addDays(now, 14) })
       const to = await must(tx.row(`SELECT l.contact_email, l.contact_name FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id WHERE d.id = $1`, [inv.opportunity_id]), 'Deal')
       await queueEmail(tx, { to: to.contact_email, template: 'receipt', values: { name: to.contact_name, invoice: inv.ref, amount: formatMoney(p.amountMinor, inv.currency) } })
-      await recordEvent(tx, actor, { type: 'payment.received', subject: ['invoice', inv.id], opportunityId: inv.opportunity_id, visibleTo: ['partner', 'supplier'], summary: `Customer paid ${inv.ref}`, details: { provider: p.provider, reference: p.providerRef, ...split } })
+      await recordEvent(tx, actor, { type: 'payment.received', subject: ['invoice', inv.id], opportunityId: inv.opportunity_id, visibleTo: ['partner'], summary: `Customer paid ${inv.ref}`, details: { provider: p.provider, reference: p.providerRef, ...split } })
       return 'applied'
     })
   }
@@ -123,7 +123,7 @@ export class PaymentsService {
       }
       await post(tx, { entityId: inv.entity_id, currency: inv.currency, kind: 'refund', sourceId: refund.id, at: now }, entries)
       await tx.rows(`UPDATE core.invoices SET refunded_minor = refunded_minor + $2, status = $3 WHERE id = $1`, [invoiceId, amountMinor, full ? 'refunded' : 'part_refunded'])
-      await recordEvent(tx, actor, { type: 'payment.refunded', subject: ['invoice', invoiceId], opportunityId: inv.opportunity_id, visibleTo: ['partner', 'supplier'], summary: chargeback ? `Payment for ${inv.ref} was reversed by the bank` : `${full ? 'Full' : 'Partial'} refund on ${inv.ref}`, details: { amountMinor, chargebackFee: chargeback?.feeMinor, reason, ...back } })
+      await recordEvent(tx, actor, { type: 'payment.refunded', subject: ['invoice', invoiceId], opportunityId: inv.opportunity_id, visibleTo: ['partner'], summary: chargeback ? `Payment for ${inv.ref} was reversed by the bank` : `${full ? 'Full' : 'Partial'} refund on ${inv.ref}`, details: { amountMinor, chargebackFee: chargeback?.feeMinor, reason, ...back } })
     })
   }
 }
