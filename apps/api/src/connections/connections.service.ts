@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { createTransport } from 'nodemailer'
+import { international, sendSms, smsReady } from '../identity/sms.ts'
 import { getObject, pingScanner, putObject, removeObject, scanner, storageReady } from '../files/storage.ts'
 import { Clock, Db, NotFound, RuleError } from '../shared/core.ts'
 
@@ -11,7 +12,7 @@ interface Connection {
   keys: string[]
   steps: string
   on: () => boolean
-  test: (to: string) => Promise<string>
+  test: (me: { email: string; phone: string | null }) => Promise<string>
 }
 const set = (...keys: string[]) => keys.every((k) => !!process.env[k])
 
@@ -20,13 +21,20 @@ export const CONNECTIONS: Record<string, Connection> = {
     name: 'Sending email', does: 'Invitations, notices and customer emails leave the platform.', provider: 'Any mail server. Recommended: Amazon SES, Brevo or Postmark',
     keys: ['SMTP_URL', 'MAIL_FROM'], steps: 'Open an account, verify your domain (SPF, DKIM and DMARC records), then set the SMTP address and the sender.',
     on: () => set('SMTP_URL'),
-    test: async (to) => { await createTransport(process.env.SMTP_URL!).sendMail({ from: process.env.MAIL_FROM ?? 'no-reply@localhost', to, subject: 'Test from your platform', text: 'Email sending works. Check that this did not land in spam.' }); return `Sent to ${to}` },
+    test: async ({ email: to }) => { await createTransport(process.env.SMTP_URL!).sendMail({ from: process.env.MAIL_FROM ?? 'no-reply@localhost', to, subject: 'Test from your platform', text: 'Email sending works. Check that this did not land in spam.' }); return `Sent to ${to}` },
   },
   inbound: {
     name: 'Receiving email', does: 'A customer’s reply appears in Messages.', provider: 'Postmark, or Amazon SES with a small forwarder',
     keys: ['INBOUND_ADDRESS', 'INBOUND_SECRET'], steps: 'Choose the address people reply to, and have the service post each message to /webhooks/email with the signature.',
     on: () => set('INBOUND_ADDRESS', 'INBOUND_SECRET'),
     test: async () => 'Settings are present. Reply to a test conversation to confirm messages arrive.',
+  },
+  sms: {
+    name: 'Text messages', does: 'People verify their mobile number with a code.', provider: 'Bangladesh: SSL Wireless, or BulkSMSBD. Elsewhere: Twilio',
+    keys: ['SMS_PROVIDER (sslwireless, bulksmsbd or twilio)', 'SSL_SMS_TOKEN and SSL_SMS_SID', 'BULKSMS_API_KEY and BULKSMS_SENDER', 'TWILIO_SID, TWILIO_TOKEN and TWILIO_FROM'],
+    steps: 'Open the account and register your sender name (in Bangladesh it needs the regulator’s approval). Set the provider and its two or three settings. The two Bangladeshi request formats must be confirmed with a real account.',
+    on: smsReady,
+    test: async ({ phone }) => { const to = international(phone ?? ''); if (!to) throw new Error('Save your own mobile number on your profile first'); await sendSms(to, 'Test from your platform: text messages work.'); return `Sent to ${to}` },
   },
   storage: {
     name: 'File storage', does: 'Uploaded files are kept outside the database.', provider: 'Any S3-compatible storage: AWS S3, Cloudflare R2 or one in Bangladesh',
@@ -55,7 +63,7 @@ export class ConnectionsService {
     })
   }
 
-  async test(id: string, to: string): Promise<{ text: string }> {
+  async test(id: string, to: { email: string; phone: string | null }): Promise<{ text: string }> {
     const c = CONNECTIONS[id]
     if (!c) throw new NotFound('Connection')
     if (!c.on()) throw new RuleError(`Set ${c.keys.join(', ')} on the server first`)

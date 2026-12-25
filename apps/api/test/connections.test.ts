@@ -68,3 +68,35 @@ describe('outside services', () => {
     expect((await states()).scanner).toBe('failing')
   })
 })
+
+describe('mobile verification', () => {
+  const h = new Harness()
+  const texts: Array<{ To: string; Body: string; auth: string }> = []
+  const sms = createHttp((req, res) => {
+    let body = ''
+    req.on('data', (d) => (body += d))
+    req.on('end', () => { const p = new URLSearchParams(body); texts.push({ To: p.get('To')!, Body: p.get('Body')!, auth: String(req.headers.authorization) }); res.end(JSON.stringify({ sid: 'SM1' })) })
+  })
+  beforeAll(async () => {
+    await new Promise<void>((done) => sms.listen(0, done))
+    await h.start('partner_platform_test_connections')
+    Object.assign(process.env, { SMS_PROVIDER: 'twilio', TWILIO_SID: 'AC1', TWILIO_TOKEN: 't', TWILIO_FROM: '+15550000000', SMS_BASE_URL: `http://127.0.0.1:${(sms.address() as AddressInfo).port}` })
+  })
+  afterAll(async () => { for (const k of ['SMS_PROVIDER', 'TWILIO_SID', 'TWILIO_TOKEN', 'TWILIO_FROM', 'SMS_BASE_URL']) delete process.env[k]; sms.close(); await h.stop() })
+
+  it('accepts the right code once, and refuses a wrong or old one', async () => {
+    const partner = await h.org('partner')
+    await h.db.system((tx) => tx.rows(`UPDATE core.users SET phone = '01712 345678' WHERE id IN (SELECT user_id FROM core.memberships WHERE org_id = $1)`, [partner.id]))
+    await partner.ok('POST', '/auth/phone/send', {})
+    expect(texts[0]!.To).toBe('+8801712345678')
+    expect(texts[0]!.auth).toBe(`Basic ${Buffer.from('AC1:t').toString('base64')}`)
+    const code = /\d{6}/.exec(texts[0]!.Body)![0]
+    expect(await partner.no('POST', '/auth/phone/send', {})).toMatch(/just sent/)
+    expect(await partner.no('POST', '/auth/phone/verify', { code: code === '000000' ? '000001' : '000000' })).toMatch(/wrong or has run out/)
+    h.advance(1)
+    expect(await partner.no('POST', '/auth/phone/verify', { code })).toMatch(/wrong or has run out/)
+    await partner.ok('POST', '/auth/phone/send', {})
+    await partner.ok('POST', '/auth/phone/verify', { code: /\d{6}/.exec(texts[1]!.Body)![0] })
+    expect((await partner.ok('GET', '/auth/me')).phoneVerified).toBe(true)
+  })
+})

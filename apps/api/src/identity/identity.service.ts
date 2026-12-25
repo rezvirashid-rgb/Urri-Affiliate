@@ -1,8 +1,9 @@
+import { international, sendSms, smsReady } from './sms.ts'
 import { ACTIONS, type Action, addDays, parseTable } from '@app/domain'
 import { count, counted, forget } from '../shared/limits.ts'
 import { seal, unseal } from '../shared/secrets.ts'
 import { matchStep, newSecret } from './totp.ts'
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, scrypt, timingSafeEqual, randomInt } from 'node:crypto'
 import { promisify } from 'node:util'
 import { HttpException, Inject, Injectable, UnauthorizedException } from '@nestjs/common'
 import type { Row, Tx } from '@app/db'
@@ -505,6 +506,34 @@ export class IdentityService {
   }
   async revokeKey(me: Actor, id: string): Promise<void> {
     await must(this.db.system((tx) => tx.row(`UPDATE core.api_keys SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL RETURNING id`, [id, me.orgId])), 'API key')
+  }
+
+  /** Sends a six-figure code. Only one a minute, so the button cannot be used to run up a bill or to bother someone. */
+  async sendPhoneCode(userId: string): Promise<void> {
+    if (!smsReady()) throw new RuleError('Text messages are not set up yet')
+    const code = String(randomInt(1_000_000)).padStart(6, '0'), now = this.clock.now()
+    const to = await this.db.system(async (tx) => {
+      const u = await must(tx.row(`SELECT phone FROM core.users WHERE id = $1 FOR UPDATE`, [userId]), 'Account')
+      const phone = international(u.phone ?? '')
+      if (!phone) throw new RuleError('Save your mobile number first, with the country code, for example +880 1712 345678')
+      if (await tx.row(`SELECT 1 FROM core.phone_codes WHERE user_id = $1 AND sent_at > $2::timestamptz - interval '1 minute'`, [userId, now])) throw new RuleError('A code was just sent. Wait a minute before asking again.')
+      await tx.rows(`INSERT INTO core.phone_codes (user_id, phone, code_hash, sent_at, expires_at) VALUES ($1, $2, $3, $4, $4::timestamptz + interval '10 minutes')
+        ON CONFLICT (user_id) DO UPDATE SET phone = excluded.phone, code_hash = excluded.code_hash, sent_at = excluded.sent_at, expires_at = excluded.expires_at, tries = 0`, [userId, u.phone, hashToken(`${userId}:${code}`), now])
+      return phone
+    })
+    await sendSms(to, `${code} is your verification code. It works for 10 minutes. Do not share it.`).catch((e) => { console.error(e); throw new RuleError('The text message could not be sent. Try again in a few minutes.') })
+  }
+
+  /** Five guesses for one code. The count is saved even when the guess is wrong. */
+  async verifyPhone(userId: string, code: string): Promise<void> {
+    const ok = await this.db.system(async (tx) => {
+      const row = await tx.row(`UPDATE core.phone_codes p SET tries = tries + 1 FROM core.users u WHERE p.user_id = $1 AND u.id = p.user_id AND u.phone = p.phone AND p.expires_at > $2 AND p.tries < 5 RETURNING p.code_hash`, [userId, this.clock.now()])
+      if (!row || !(row.code_hash as Buffer).equals(hashToken(`${userId}:${code}`))) return false
+      await tx.rows(`UPDATE core.users SET phone_verified_at = $2 WHERE id = $1`, [userId, this.clock.now()])
+      await tx.rows(`DELETE FROM core.phone_codes WHERE user_id = $1`, [userId])
+      return true
+    })
+    if (!ok) throw new RuleError('This code is wrong or has run out. Check it, or ask for a new one.')
   }
 
   /** Keeps only a scrambled form of the mark, only for partners, and only while the setting is on. */

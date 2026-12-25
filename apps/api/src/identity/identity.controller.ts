@@ -1,3 +1,4 @@
+import { smsReady } from './sms.ts'
 import { Controller, Get, Headers, HttpCode, Inject, Ip, Param, Post, Put, Delete, Header } from '@nestjs/common'
 import { z } from 'zod'
 import { type Actor, Db, type OrgKind, CATEGORIES } from '../shared/core.ts'
@@ -55,14 +56,16 @@ export class IdentityController {
   @Audience('partner') @Post('personal') @HttpCode(204) personal(@Me() me: Actor, @Input(z.object({ country, acceptTerms: z.literal(true, 'Accept the terms to continue') })) b: { country: string }) { return this.identity.openPersonal(me, b.country) }
   @Post('verify') @HttpCode(204) async resend(@Me() me: Actor<OrgKind>) { await limit(`verify:${me.userId}`, 3, 60); return this.identity.resendVerification(me) }
   @Get('me') async me(@Me() me: Actor<OrgKind>) {
-    const r = (await this.db.system((tx) => tx.row(`SELECT o.status, o.account_type, u.address, o.status_reason, o.reactivation_asked_at, o.close_asked_at, to_char(u.date_of_birth, 'YYYY-MM-DD') AS date_of_birth, u.email, u.phone, u.notify_email, u.email_verified_at IS NOT NULL AS verified, (SELECT count(*)::int FROM core.notifications n WHERE n.user_id = u.id AND n.read_at IS NULL) AS unread FROM core.organizations o, core.users u WHERE o.id = $1 AND u.id = $2`, [me.orgId, me.userId])))!
-    return { id: me.userId, name: me.userName, email: r.email, phone: r.phone, notifyEmail: r.notify_email, emailVerified: r.verified, setUpTwoStep: !!me.setUpTwoStep, unread: r.unread, orgName: me.orgName, orgId: me.orgId, accountType: r.account_type, statusReason: r.status_reason, reactivationAskedAt: r.reactivation_asked_at, closeAskedAt: r.close_asked_at, address: r.address, dateOfBirth: r.date_of_birth, accounts: await this.identity.accounts(me.userId), kind: me.kind, role: me.role, can: me.can ?? [], orgStatus: r.status }
+    const r = (await this.db.system((tx) => tx.row(`SELECT o.status, o.account_type, u.address, o.status_reason, o.reactivation_asked_at, o.close_asked_at, to_char(u.date_of_birth, 'YYYY-MM-DD') AS date_of_birth, u.email, u.phone, u.notify_email, u.email_verified_at IS NOT NULL AS verified, u.phone_verified_at IS NOT NULL AS phone_verified, (SELECT count(*)::int FROM core.notifications n WHERE n.user_id = u.id AND n.read_at IS NULL) AS unread FROM core.organizations o, core.users u WHERE o.id = $1 AND u.id = $2`, [me.orgId, me.userId])))!
+    return { id: me.userId, name: me.userName, email: r.email, phone: r.phone, notifyEmail: r.notify_email, emailVerified: r.verified, phoneVerified: r.phone_verified, smsReady: smsReady(), setUpTwoStep: !!me.setUpTwoStep, unread: r.unread, orgName: me.orgName, orgId: me.orgId, accountType: r.account_type, statusReason: r.status_reason, reactivationAskedAt: r.reactivation_asked_at, closeAskedAt: r.close_asked_at, address: r.address, dateOfBirth: r.date_of_birth, accounts: await this.identity.accounts(me.userId), kind: me.kind, role: me.role, can: me.can ?? [], orgStatus: r.status }
   }
+  @Post('phone/send') @HttpCode(204) sendCode(@Me() me: Actor<OrgKind>) { return this.identity.sendPhoneCode(me.userId) }
+  @Post('phone/verify') @HttpCode(204) verifyPhone(@Me() me: Actor<OrgKind>, @Input(z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Enter the six figures from the message') })) b: { code: string }) { return this.identity.verifyPhone(me.userId, b.code) }
   @Put('me/language') @HttpCode(204) async language(@Me() me: Actor<OrgKind>, @Input(z.object({ language: z.enum(['en', 'bn']) })) b: { language: string }) {
     await this.db.system((tx) => tx.rows(`UPDATE core.users SET language = $2 WHERE id = $1`, [me.userId, b.language]))
   }
   @Put('me') @HttpCode(204) async profile(@Me() me: Actor<OrgKind>, @Input(Person) b: z.infer<typeof Person>) {
-    await this.db.system((tx) => tx.rows(`UPDATE core.users SET name = $2, phone = $3, notify_email = $4, address = $5, date_of_birth = $6 WHERE id = $1`, [me.userId, b.name, b.phone ?? null, b.notifyEmail, b.address ?? null, b.dateOfBirth ?? null]))
+    await this.db.system((tx) => tx.rows(`UPDATE core.users SET phone_verified_at = CASE WHEN phone IS DISTINCT FROM $3 THEN NULL ELSE phone_verified_at END, name = $2, phone = $3, notify_email = $4, address = $5, date_of_birth = $6 WHERE id = $1`, [me.userId, b.name, b.phone ?? null, b.notifyEmail, b.address ?? null, b.dateOfBirth ?? null]))
   }
   @Put('password') @HttpCode(204) password(@Me() me: Actor<OrgKind>, @Headers('authorization') header: string, @Input(z.object({ current: z.string().max(200), password })) b: { current: string; password: string }) { return this.identity.changePassword(me, b.current, b.password, header.slice(7)) }
 

@@ -10,7 +10,7 @@ export class ConnectionsController {
   @Get() @Roles() list() { return this.connections.list() }
   @Post(':id/test') @Roles() @HttpCode(200) async test(@Me() me: Actor, @Param('id') id: string) {
     // A test message goes to the person pressing the button, never to an address typed here.
-    const user = await this.db.system((tx) => tx.row(`SELECT email FROM core.users WHERE id = $1`, [me.userId]))
-    return this.connections.test(id, user!.email)
+    const user = await this.db.system((tx) => tx.row(`SELECT email, phone FROM core.users WHERE id = $1`, [me.userId]))
+    return this.connections.test(id, user as { email: string; phone: string | null })
   }
 }

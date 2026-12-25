@@ -1021,6 +1021,11 @@ No meeting planned.|কোনো সভা পরিকল্পিত নেই
 No commission in these dates.|এই সময়ে কোনো কমিশন নেই।
 Nothing was sent in these dates.|এই সময়ে কিছু পাঠানো হয়নি।
 I have read this|আমি এটি পড়েছি
+Mobile number check|মোবাইল নম্বর যাচাই
+We send a six-figure code to {}.|আমরা {} নম্বরে ছয় অঙ্কের কোড পাঠাই।
+Send a code|কোড পাঠান
+Code from the message|বার্তার কোড
+Verify|যাচাই করুন
 Table: {}|সারণি: {}
 Confirm: {}|নিশ্চিত করুন: {}
 Move to {}|{} ধাপে নিন
