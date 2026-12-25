@@ -1,3 +1,4 @@
+import { googleReady } from '../identity/google.ts'
 import { Inject, Injectable } from '@nestjs/common'
 import { createTransport } from 'nodemailer'
 import { international, sendSms, smsReady } from '../identity/sms.ts'
@@ -35,6 +36,12 @@ export const CONNECTIONS: Record<string, Connection> = {
     steps: 'Open the account and register your sender name (in Bangladesh it needs the regulator’s approval). Set the provider and its two or three settings. The two Bangladeshi request formats must be confirmed with a real account.',
     on: smsReady,
     test: async ({ phone }) => { const to = international(phone ?? ''); if (!to) throw new Error('Save your own mobile number on your profile first'); await sendSms(to, 'Test from your platform: text messages work.'); return `Sent to ${to}` },
+  },
+  google: {
+    name: 'Google sign-in', does: 'People sign in with their Google account.', provider: 'Google',
+    keys: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'], steps: 'In Google Cloud, create an OAuth web client and add your address followed by /auth/google/callback as a redirect address.',
+    on: googleReady,
+    test: async () => 'Settings are present. Press “Sign in with Google” in a private window to confirm.',
   },
   storage: {
     name: 'File storage', does: 'Uploaded files are kept outside the database.', provider: 'Any S3-compatible storage: AWS S3, Cloudflare R2 or one in Bangladesh',

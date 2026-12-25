@@ -1,3 +1,5 @@
+import { Query as NestQuery } from '@nestjs/common'
+import { googleReady, googleUrl } from './google.ts'
 import { smsReady } from './sms.ts'
 import { Controller, Get, Headers, HttpCode, Inject, Ip, Param, Post, Put, Delete, Header } from '@nestjs/common'
 import { z } from 'zod'
@@ -29,6 +31,11 @@ export class IdentityController {
   @Public() @Post('register/drafts') @HttpCode(204) async saveDraft(@Ip() ip: string, @Input(z.object({ email, data: z.record(z.string().max(60), z.string().max(2000)).refine((d) => Object.keys(d).length <= 30, 'Too much') })) b: { email: string; data: Record<string, string> }) { await limit(`draft:${ip}`, 5, 60); await this.identity.saveDraft(b.email, b.data) }
   @Public() @Get('register/drafts/:token') async draft(@Ip() ip: string, @Param('token') token: string) { await limit(`draft-read:${ip}`, 30, 10); return this.identity.readDraft(token.slice(0, 100)) }
   @Public() @Post('register') async register(@Ip() ip: string, @Input(Register) body: z.infer<typeof Register>) { await limit(`register:${ip}`, 20, 60); return this.identity.register({ ...body, orgName: body.accountType === 'individual' && body.kind === 'partner' ? body.name : body.orgName ?? body.name }) }
+  @Public() @Get('google') google(@NestQuery('redirect') redirect = '', @NestQuery('state') state = '') { return { ready: googleReady(), url: googleReady() && redirect ? googleUrl(redirect, state) : null } }
+  @Public() @Post('google') @HttpCode(200) async googleSignIn(@Ip() ip: string, @Input(z.object({ code: z.string().min(1).max(2000), redirectUri: z.url().max(500) })) b: { code: string; redirectUri: string }, @Headers('x-device') device?: string) {
+    await limit(`google:${ip}`, 30, 15)
+    return this.identity.googleLogin(b.code, b.redirectUri, device)
+  }
   @Public() @Post('login') @HttpCode(200) async login(@Ip() ip: string, @Input(Login) body: z.infer<typeof Login>, @Headers('x-device') device?: string, @Headers('x-device-mark') mark?: string) { const session = await this.identity.login(body.email, body.password, body.code, device, ip); await this.identity.markDevice(body.email, mark); return session }
   @Public() @Post('forgot') @HttpCode(204) async forgot(@Ip() ip: string, @Input(z.object({ email })) b: { email: string }) { await limit(`forgot:${ip}`, 20, 60); await limit(`forgot:${b.email}`, 3, 60); return this.identity.forgotPassword(b.email) }
   @Public() @Post('reset/:token') @HttpCode(204) reset(@Param('token') token: string, @Input(z.object({ password })) b: { password: string }) { return this.identity.resetPassword(token, b.password) }

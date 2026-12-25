@@ -100,3 +100,32 @@ describe('mobile verification', () => {
     expect((await partner.ok('GET', '/auth/me')).phoneVerified).toBe(true)
   })
 })
+
+describe('Google sign-in', () => {
+  const h = new Harness()
+  const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params))
+  let claims: Record<string, unknown> = {}
+  const google = createHttp((req, res) => { req.resume(); req.on('end', () => res.end(JSON.stringify({ id_token: `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.y` }))) })
+  const good = (email: string) => ({ iss: 'https://accounts.google.com', aud: 'client-1', exp: Math.floor(Date.now() / 1000) + 300, email, email_verified: true, name: 'Person' })
+  const sign = () => h.call('POST', '/auth/google', { code: 'c', redirectUri: 'http://localhost/auth/google/callback' })
+  beforeAll(async () => {
+    await new Promise<void>((done) => google.listen(0, done))
+    await h.start('partner_platform_test_connections')
+    Object.assign(process.env, { GOOGLE_CLIENT_ID: 'client-1', GOOGLE_CLIENT_SECRET: 's', GOOGLE_TOKEN_URL: `http://127.0.0.1:${(google.address() as AddressInfo).port}/token` })
+  })
+  afterAll(async () => { for (const k of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_TOKEN_URL']) delete process.env[k]; google.close(); await h.stop() })
+
+  it('joins an account only when its email is confirmed, and refuses a token meant for someone else', async () => {
+    const partner = await h.org('partner')
+    const [{ email }] = await sql(`SELECT u.email FROM core.users u JOIN core.memberships m ON m.user_id = u.id WHERE m.org_id = $1`, [partner.id]) as any
+    await sql(`UPDATE core.users SET email_verified_at = NULL WHERE email = $1`, [email])
+    claims = good(email)
+    expect((await sign()).body.message).toMatch(/Confirm your email/)
+    await sql(`UPDATE core.users SET email_verified_at = now() WHERE email = $1`, [email])
+    expect((await sign()).body.token).toBeTruthy()
+    claims = { ...good(email), aud: 'another-app' }
+    expect((await sign()).body.message).toMatch(/did not work/)
+    claims = good('new@person.example')
+    expect((await sign()).body.register).toEqual({ email: 'new@person.example', name: 'Person' })
+  })
+})

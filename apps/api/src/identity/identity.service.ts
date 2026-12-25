@@ -1,3 +1,4 @@
+import { googlePerson, googleReady } from './google.ts'
 import { international, sendSms, smsReady } from './sms.ts'
 import { ACTIONS, type Action, addDays, parseTable } from '@app/domain'
 import { count, counted, forget } from '../shared/limits.ts'
@@ -506,6 +507,25 @@ export class IdentityService {
   }
   async revokeKey(me: Actor, id: string): Promise<void> {
     await must(this.db.system((tx) => tx.row(`UPDATE core.api_keys SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL RETURNING id`, [id, me.orgId])), 'API key')
+  }
+
+  /**
+   * Signs in the account with the same email as the Google account. It joins only where that address was confirmed here too,
+   * so nobody can wait inside an account made with someone else's address. Two-step accounts keep using their code.
+   */
+  async googleLogin(code: string, redirectUri: string, device?: string): Promise<{ token: string } | { register: { email: string; name: string } }> {
+    if (!googleReady()) throw new RuleError('Google sign-in is not set up')
+    const person = await googlePerson(code, redirectUri, new Date()).catch((e: Error) => { console.error(e); throw new RuleError('Google sign-in did not work. Try again, or use your password.') })
+    return this.db.system(async (tx) => {
+      const user = await tx.row(`SELECT u.id, u.totp_on, u.email_verified_at, m.org_id FROM core.users u LEFT JOIN core.memberships m ON m.user_id = u.id AND m.status = 'active' WHERE u.email = $1
+        ORDER BY (SELECT o.account_type FROM core.organizations o WHERE o.id = m.org_id) = 'individual' LIMIT 1`, [person.email])
+      if (!user) return { register: person }
+      if (!user.email_verified_at) throw new RuleError('Confirm your email address first: sign in with your password and use the link we sent')
+      if (user.totp_on) throw new RuleError('Your account uses two-step sign-in. Sign in with your password and code.')
+      if (!user.org_id) throw new RuleError('This account is not active')
+      await tx.rows(`INSERT INTO core.sign_ins (user_id, device, ok) VALUES ($1, $2, true)`, [user.id, device ?? null])
+      return { token: await this.startSession(tx, user.id as string, user.org_id as string, device) }
+    })
   }
 
   /** Sends a six-figure code. Only one a minute, so the button cannot be used to run up a bill or to bother someone. */
