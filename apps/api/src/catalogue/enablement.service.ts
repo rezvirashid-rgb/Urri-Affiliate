@@ -63,7 +63,7 @@ export class EnablementService {
     for (const q of c.questions) if (q.answer >= q.options.length) throw new RuleError(`Choose the right answer for "${q.prompt}"`)
     return this.db.system(async (tx) => {
       if (c.productId) await assertHidden(tx, c.productId, [c.title, c.summary, ...c.lessons.flatMap((l) => [l.title, l.body, l.link]), ...c.questions.flatMap((q) => [q.prompt, ...q.options])])
-      const values = [c.productId ?? null, c.title, c.summary, c.passBps, c.validMonths ?? null, toJson(c.lessons), toJson(c.questions)]
+      const values = [c.productId ?? null, c.title, c.summary, c.passBps, c.validMonths ?? 12, toJson(c.lessons), toJson(c.questions)]
       const row = c.id
         ? await must(tx.row<{ id: string }>(`UPDATE core.courses SET product_id = $1, title = $2, summary = $3, pass_bps = $4, valid_months = $5, lessons = $6, questions = $7 WHERE id = $8 AND status <> 'retired' RETURNING id`, [...values, c.id]), 'Course')
         : await must(tx.row<{ id: string }>(`INSERT INTO core.courses (product_id, title, summary, pass_bps, valid_months, lessons, questions, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, [...values, this.clock.now()]), 'Course')
@@ -73,9 +73,7 @@ export class EnablementService {
   }
   async setCourseStatus(me: Actor, id: string, status: 'published' | 'retired'): Promise<void> {
     await this.db.system(async (tx) => {
-      const c = await must(tx.row(`UPDATE core.courses SET status = $2 WHERE id = $1 RETURNING title, product_id`, [id, status]), 'Course')
-      // Compulsory training with no course left would lock every partner out.
-      if (status === 'retired' && c.product_id) await tx.rows(`UPDATE core.products p SET training_required = false WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM core.courses x WHERE x.product_id = p.id AND x.status = 'published')`, [c.product_id])
+      const c = await must(tx.row(`UPDATE core.courses SET status = $2, published_at = CASE WHEN $2 = 'published' THEN coalesce(published_at, $3) ELSE published_at END WHERE id = $1 RETURNING title, product_id`, [id, status, this.clock.now()]), 'Course')
       if (status === 'published' && c.product_id) await this.tellPartners(tx, c.product_id, c.title)
       await recordEvent(tx, me, { type: `course.${status}`, subject: ['course', id], summary: `Course "${c.title}" ${status}` })
     })

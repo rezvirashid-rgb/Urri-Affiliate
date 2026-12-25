@@ -1,3 +1,4 @@
+import { assertQualified, hasQualifiedSeller } from '../shared/qualify.ts'
 import { randomBytes } from 'node:crypto'
 import type { Row, Tx } from '@app/db'
 import { addDays, screenText } from '@app/domain'
@@ -5,7 +6,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { hiddenNames } from '../catalogue/catalogue.service.ts'
 import { ConversationsService } from '../conversations/conversations.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
-import { type Actor, Clock, closeTask, Db, must, notify, openTask, queueEmail, recordEvent, requireActive, RuleError } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, must, notify, openTask, queueEmail, recordEvent, requireActive, RuleError, notifyDesk } from '../shared/core.ts'
 import { badCode } from '../support/fraud.service.ts'
 
 export interface ProspectInput {
@@ -78,6 +79,7 @@ export class CrmService {
     if (!(await tx.row(`SELECT 1 FROM core.partnerships ps JOIN core.products p ON p.id = ps.product_id WHERE ps.product_id = $1 AND ps.partner_org_id = $2 AND ps.status = 'approved' AND p.status = 'published'`, [productId, me.orgId]))) throw new RuleError('You need approval to sell this product first')
     if (!(await tx.row(`SELECT 1 FROM core.products WHERE id = $1 AND availability = 'active'`, [productId]))) throw new RuleError('This product is not available for new referrals right now')
     if (!(await tx.row(`SELECT 1 WHERE core.team_allows($1, $2, $3)`, [me.orgId, me.userId, productId]))) throw new RuleError('Your team does not promote this product')
+    await assertQualified(tx, me.userId, me.orgId, productId, this.clock.now())
   }
 
   // Enquiries ---------------------------------------------------------------------------
@@ -132,6 +134,7 @@ export class CrmService {
       const e = await must(tx.row(`SELECT e.*, p.name AS product_name FROM core.enquiries e JOIN core.products p ON p.id = e.product_id WHERE e.id = $1 FOR UPDATE OF e`, [id]), 'Enquiry')
       if (e.partner_org_id) throw new RuleError('This enquiry already has a partner')
       if (!(await tx.row(`SELECT 1 FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id WHERE ps.product_id = $1 AND ps.partner_org_id = $2 AND ps.status = 'approved' AND o.status = 'active'`, [e.product_id, partnerOrgId]))) throw new RuleError('Choose a partner who may sell this product')
+      if (!(await hasQualifiedSeller(tx, partnerOrgId, e.product_id, this.clock.now()))) throw new RuleError('Nobody at this partner has finished the training for this product')
       await this.give(tx, e, partnerOrgId, e.product_name)
       await closeTask(tx, `enquiry:${id}`)
       await recordEvent(tx, me, { type: 'enquiry.assigned', subject: ['enquiry', id], partnerOrgId, summary: `Enquiry ${e.ref} given to a partner` })
@@ -159,6 +162,7 @@ export class CrmService {
       await tx.rows(`UPDATE core.prospect_contacts SET phone = coalesce(phone, $2), consent = true, consent_at = CASE WHEN consent THEN consent_at ELSE $3 END WHERE id = $1`, [known.contact_id, e.contact_phone, now])
     } else await tx.rows(`INSERT INTO core.prospect_contacts (prospect_id, name, email, phone, consent, consent_at) VALUES ($1, $2, $3, $4, true, $5)`, [p.id, e.contact_name, e.contact_email, e.contact_phone, now])
     await tx.rows(`UPDATE core.enquiries SET partner_org_id = $2, prospect_id = $3 WHERE id = $1`, [e.id, partnerOrgId, p.id])
+    if (!(await hasQualifiedSeller(tx, partnerOrgId, e.product_id, now))) await notifyDesk(tx, { title: `Enquiry ${e.ref} about ${product}: the partner has not finished the training yet. You can answer meanwhile.`, place: 'enquiries' })
     for (const t of ['conversations', 'demos']) await tx.rows(`UPDATE core.${t} SET partner_org_id = $2 WHERE enquiry_id = $1`, [e.id, partnerOrgId])
     await notify(tx, { orgId: partnerOrgId, action: 'leads', title: `New enquiry about ${product} from ${e.company_name}${e.wants_demo ? ', asking for a demo' : e.wants_quote ? ', asking for a quote' : ''}`, place: 'prospects', email: true })
   }

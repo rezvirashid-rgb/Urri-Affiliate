@@ -12,7 +12,7 @@ const Content = z.object({ kind: z.enum(CONTENT_KINDS), title: text(200), body: 
 const Listing = z.object({
   name: optionalText(120), summary: optionalText(300), description: optionalText(5000), productType: z.enum(['saas', 'software', 'hardware', 'goods', 'service', 'training']), industries: tags.default([]), segments: tags.default([]), countries: z.array(country).max(250).default([]),
   problems: optionalText(), features: z.array(text(200)).max(40).default([]), alternatives: optionalText(), requirements: optionalText(), support: optionalText(), priceOnRequest: z.boolean().default(false), maxDiscountBps: bps.max(9000).default(0),
-  volumeBreaks: z.array(z.object({ fromQuantity: z.number().int().min(2), discountBps: bps })).max(10).default([]), recruitment: z.enum(['open', 'approval', 'invite']).default('approval'), trainingRequired: z.boolean().default(false), allowCompeting: z.boolean().default(true),
+  volumeBreaks: z.array(z.object({ fromQuantity: z.number().int().min(2), discountBps: bps })).max(10).default([]), recruitment: z.enum(['open', 'approval', 'invite']).default('approval'), trainingRequired: z.boolean().default(true), trainingException: optionalText(300), allowCompeting: z.boolean().default(true),
   allowSubPartners: z.boolean().default(true), attribution: z.enum(['lead_owner', 'first_touch', 'last_touch']).default('lead_owner'), onboarding: z.array(text(200)).max(30).default([]), salesControl: z.enum(['shared', 'partner_led', 'supplier_led']).optional(),
 })
 const Option = z.object({ name: text(200), description: optionalText(500), unitPrice: amount, unitNet: amount.optional(), recurring: z.boolean().default(false) })

@@ -18,6 +18,7 @@ export async function loadReference(db: Database, admin: { name: string; email: 
       ['payout_two_people', 0, 'A second person must confirm each payout (1 = yes, 0 = no)'],
       ['second_person', 1, 'Commission changes, large refunds and payout accounts need a second person (1 = yes, 0 = no)'],
       ['large_refund', 500, 'A refund from this amount needs a second person (whole currency units)'],
+      ['training_needs_course', 1, 'A product needs a course, or a recorded reason, before partners can sell it (1 = yes, 0 = no)'],
       ['require_two_step', 1, 'Your team and people who handle money must use two-step sign-in (1 = yes, 0 = no)'],
       ['retention_years', 0, 'Remove contact details of unsuccessful referrals after (years, 0 = keep)'],
     ]

@@ -1,3 +1,4 @@
+import { assertQualified } from '../shared/qualify.ts'
 import type { Row, Tx } from '@app/db'
 import { effective, addBusinessDays, addDays, canMoveLead, type CustomerKeys, customerKeys, domainKey, leadRisks, type LeadStatus, matchCustomer, protectionUntil, scoreLead, type Workflow } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
@@ -70,7 +71,7 @@ export class LeadsService {
       if (product.regulated && !(await tx.row(`SELECT 1 FROM core.category_countries WHERE category_id = $1 AND country = $2`, [product.category_id, input.country]))) throw new RuleError(`This product cannot be sold in ${input.country} yet`)
 
       if (product.countries.length && !product.countries.includes(input.country)) throw new RuleError(`This product is not sold in ${input.country}`)
-      if (!direct && product.training_required && (await tx.row(`SELECT 1 FROM core.courses c WHERE c.product_id = $1 AND c.status = 'published' AND NOT EXISTS (SELECT 1 FROM core.certified x WHERE x.course_id = c.id AND x.org_id = $2 AND (x.expires_at IS NULL OR x.expires_at > $3))`, [product.id, actor.orgId, now]))) throw new RuleError('Finish the training for this product first')
+      if (!direct) await assertQualified(tx, actor.userId, actor.orgId, product.id, this.clock.now())
       const prospect = input.prospectId ? await must(tx.row(`SELECT p.id, e.id AS enquiry_id FROM core.prospects p LEFT JOIN core.enquiries e ON e.prospect_id = p.id WHERE p.id = $1 AND p.partner_org_id = $2
         ORDER BY e.product_id = $3 DESC NULLS LAST, e.link_id IS NULL, e.created_at LIMIT 1`, [input.prospectId, actor.orgId, input.productId]), 'Customer') : undefined
 

@@ -1,3 +1,4 @@
+import { assertQualified } from '../shared/qualify.ts'
 import { formatMoney } from '@app/domain'
 import type { Row, Tx } from '@app/db'
 import { checkMargin, type CommissionPolicy, type SupplyTerms, screenText, supplierIdentifiers, withCampaignRate } from '@app/domain'
@@ -115,6 +116,7 @@ export class CatalogueService {
         await assertHidden(tx, productId, [p.name, p.summary, p.description])
       }
       if (p.regulated && !(await tx.row(`SELECT 1 FROM core.category_countries WHERE category_id = $1`, [p.category_id]))) throw new RuleError('This category is regulated. Enable at least one country after legal review.')
+      if (p.training_required && await setting(tx, 'training_needs_course') && !(await tx.row(`SELECT 1 FROM core.courses WHERE product_id = $1 AND status = 'published'`, [productId]))) throw new RuleError('Publish a course for this product first, or record why it needs no training')
       await tx.rows(`UPDATE core.products SET status = 'published' WHERE id = $1`, [productId])
       await recordEvent(tx, actor, { type: 'product.published', subject: ['product', productId], summary: `Product "${p.name}" published`, details: { checklist } })
     })
@@ -259,6 +261,7 @@ export class CatalogueService {
       if (!c.needs_approval) throw new RuleError('This campaign is open to everyone who sells the product. There is nothing to join.')
       if (!(await tx.row(`SELECT 1 FROM core.partnerships WHERE product_id = $1 AND partner_org_id = $2 AND status = 'approved'`, [c.product_id, actor.orgId]))) throw new RuleError('You need approval to sell this product first')
       if (await tx.row(`SELECT 1 FROM core.campaigns WHERE id = $1 AND ends_on < $2::date`, [id, this.clock.now()])) throw new RuleError('This campaign has ended')
+      await assertQualified(tx, actor.userId, actor.orgId, c.product_id, this.clock.now())
       await this.assertPlace(tx, c)
       const done = await tx.row(`INSERT INTO core.campaign_joins (campaign_id, org_id, requested_by, requested_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING org_id`, [id, actor.orgId, actor.userId, this.clock.now()])
       if (!done) throw new RuleError('You have already asked to join this campaign')
