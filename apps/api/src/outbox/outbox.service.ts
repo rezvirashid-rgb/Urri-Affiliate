@@ -1,3 +1,4 @@
+import { sendPush } from './push.ts'
 import { sendWhatsApp, whatsappReady } from './whatsapp.ts'
 import { createHmac } from 'node:crypto'
 import { lookup } from 'node:dns'
@@ -29,12 +30,13 @@ export class OutboxService {
     // Pushing next_try_at forward is the claim: if this process stops, the message is tried again later.
     const due = await this.db.system((tx) => tx.rows(
       `UPDATE core.outbox SET attempts = attempts + 1, next_try_at = now() + interval '5 minutes' * power(3, attempts)
-       WHERE id IN (SELECT id FROM core.outbox WHERE status = 'queued' AND next_try_at <= now() AND (channel = 'webhook' OR (channel = 'email' AND $1) OR (channel = 'whatsapp' AND $2)) ORDER BY created_at LIMIT 50 FOR UPDATE SKIP LOCKED) RETURNING *`, [this.emailReady, whatsappReady()]))
+       WHERE id IN (SELECT id FROM core.outbox WHERE status = 'queued' AND next_try_at <= now() AND (channel IN ('webhook', 'push') OR (channel = 'email' AND $1) OR (channel = 'whatsapp' AND $2)) ORDER BY created_at LIMIT 50 FOR UPDATE SKIP LOCKED) RETURNING *`, [this.emailReady, whatsappReady()]))
     const secrets = new Map((await this.db.system((tx) => tx.rows(`SELECT id, secret, active FROM core.webhooks WHERE id = ANY ($1)`, [due.map((m) => m.webhook_id).filter(Boolean)]))).map((w) => [w.id, w]))
     const results = await Promise.all(due.map(async (m) => {
       try {
         if (m.channel === 'email') await this.mail!.sendMail({ from: process.env.MAIL_FROM ?? 'no-reply@localhost', to: m.recipient, replyTo: m.reply_to ?? process.env.INBOUND_ADDRESS, subject: m.subject, text: m.body, ...(m.calendar && { attachments: [{ filename: 'meeting.ics', content: m.calendar, contentType: 'text/calendar; charset=utf-8' }] }) })
         else if (m.channel === 'whatsapp') await sendWhatsApp(m.recipient, m.body)
+        else if (m.channel === 'push') { if (await sendPush(m.recipient) === 'gone') await this.db.system((tx) => tx.rows(`DELETE FROM core.push_subscriptions WHERE endpoint = $1`, [m.recipient])) }
         else {
           const hook = secrets.get(m.webhook_id)
           if (!hook?.active) throw new Error('This webhook was turned off')
@@ -47,7 +49,7 @@ export class OutboxService {
         await this.db.system(async (tx) => {
           await tx.rows(`UPDATE core.outbox SET status = $2, error = $3 WHERE id = $1`, [m.id, last ? 'failed' : 'queued', String((e as Error).message).slice(0, 300)])
           // A task only. A notice by email about email that cannot be sent would go round in circles.
-          if (last) await openTask(tx, { key: `outbox:${m.id}:${Date.now()}`, kind: 'system', title: m.channel === 'email' ? `An email to ${m.recipient} could not be sent` : `A webhook to ${m.recipient} could not be delivered`, dueAt: new Date() })
+          if (last && m.channel !== 'push') await openTask(tx, { key: `outbox:${m.id}:${Date.now()}`, kind: 'system', title: m.channel === 'email' ? `An email to ${m.recipient} could not be sent` : `A webhook to ${m.recipient} could not be delivered`, dueAt: new Date() })
         })
         return false
       }

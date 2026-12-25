@@ -495,13 +495,13 @@ export class IdentityService {
   }
 
   // API keys ----------------------------------------------------------------------
-  async createKey(me: Actor, name: string): Promise<{ key: string }> {
-    const key = `key_${randomBytes(32).toString('base64url')}`
+  async createKey(me: Actor, name: string, test = false): Promise<{ key: string }> {
+    const key = `${test ? 'key_test_' : 'key_'}${randomBytes(32).toString('base64url')}`
     await this.db.system(async (tx) => {
       await requireActive(tx, me)
       if (!(await planOf(tx, me.orgId))?.api_access) throw new RuleError('API access is not part of your plan')
-      await tx.rows(`INSERT INTO core.api_keys (key_hash, org_id, user_id, name, hint, role) VALUES ($1, $2, $3, $4, $5, $6)`, [hashToken(key), me.orgId, me.userId, name, `…${key.slice(-4)}`, me.role])
-      await recordEvent(tx, me, { type: 'api_key.created', subject: ['organization', me.orgId], summary: 'API key created', details: { name } })
+      await tx.rows(`INSERT INTO core.api_keys (key_hash, org_id, user_id, name, hint, role) VALUES ($1, $2, $3, $4, $5, $6)`, [hashToken(key), me.orgId, me.userId, name, `${test ? 'test ' : ''}…${key.slice(-4)}`, me.role])
+      await recordEvent(tx, me, { type: 'api_key.created', subject: ['organization', me.orgId], summary: test ? 'Test key created' : 'API key created', details: { name } })
     })
     return { key }
   }

@@ -90,6 +90,11 @@ export async function notify(tx: Tx, n: Notice): Promise<void> {
     const category = n.category ?? CATEGORY_OF[n.place ?? ''] ?? 'referrals'
     const chosen = category === 'security' ? undefined : await tx.row(`SELECT in_app, email FROM core.notification_prefs WHERE user_id = $1 AND category = $2`, [p.id, category])
     if (chosen?.in_app !== false) await tx.rows(`INSERT INTO core.notifications (user_id, org_id, title, opportunity_id, place) VALUES ($1, $2, $3, $4, $5)`, [p.id, n.orgId, n.title, n.opportunityId ?? null, n.place ?? ''])
+    // Phones that asked for alerts get the same notices as the bell.
+    if (chosen?.in_app !== false) await tx.rows(
+      `WITH s AS (UPDATE core.push_subscriptions SET latest_title = $3, latest_path = $4 WHERE user_id = $1 AND org_id = $2 RETURNING endpoint)
+       INSERT INTO core.outbox (channel, recipient, org_id, subject, body) SELECT 'push', endpoint, $2, 'alert', '' FROM s`,
+      [p.id, n.orgId, n.title, pathOf(p.kind as OrgKind, n.opportunityId, n.place)])
     // Referral and money notices also go by WhatsApp to partners who agreed to it.
     if (p.whatsapp && p.phone && p.kind === 'partner' && ['referrals', 'payments', 'earnings'].includes(category) && whatsappReady()) {
       const to = international(p.phone)
@@ -112,6 +117,13 @@ export async function notify(tx: Tx, n: Notice): Promise<void> {
 export async function notifyDesk(tx: Tx, n: Omit<Notice, 'orgId'>): Promise<void> {
   const desk = await must(tx.row(`SELECT id FROM core.organizations WHERE kind = 'platform'`), 'Platform')
   await notify(tx, { ...n, orgId: desk.id })
+}
+
+/** The page a notice opens, the same one the bell opens. */
+const PLACES: Record<string, Record<string, string>> = { partner: { prospects: 'customers', money: 'earnings' }, platform: { account: 'approvals', tasks: '' } }
+function pathOf(kind: OrgKind, deal: string | null | undefined, place: string | null | undefined): string {
+  const base = kind === 'platform' ? '/desk' : kind === 'partner' ? '/partner' : '/my'
+  return deal && kind !== 'customer' ? `${base}/deals/${deal}` : place ? `${base}/${PLACES[kind]?.[place] ?? place}` : base
 }
 
 /** Address of the web app, used in links that leave the platform. */

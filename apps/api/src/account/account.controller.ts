@@ -129,7 +129,7 @@ export class AccountController {
   @Delete('team/:id') @Can('team') @HttpCode(204) remove(@Me() me: Actor, @Id() id: string) { return this.identity.setRole(me, id, null) }
 
   @Get('integrations') @Can('account') integrations(@Me() me: Actor) { return this.read(me, async (tx, api) => ({ keys: await tx.rows(`SELECT * FROM ${api}.api_keys ORDER BY created_at DESC`), webhooks: await tx.rows(`SELECT * FROM ${api}.webhooks ORDER BY created_at DESC`), allowed: (await tx.row(`SELECT api_access FROM ${api}.account`))?.api_access ?? false })) }
-  @Post('api-keys') @Can('account') key(@Me() me: Actor, @Input(z.object({ name: text(80) })) b: { name: string }) { return this.identity.createKey(me, b.name) }
+  @Post('api-keys') @Can('account') key(@Me() me: Actor, @Input(z.object({ name: text(80), test: z.boolean().optional() })) b: { name: string; test?: boolean }) { return this.identity.createKey(me, b.name, b.test) }
   @Delete('api-keys/:id') @Can('account') @HttpCode(204) revoke(@Me() me: Actor, @Id() id: string) { return this.identity.revokeKey(me, id) }
   @Post('webhooks') @Can('account') webhook(@Me() me: Actor, @Input(z.object({ url: link })) b: { url: string }) { return this.accounts.addWebhook(me, b.url) }
   @Put('webhooks/:id') @Can('account') @HttpCode(204) setWebhook(@Me() me: Actor, @Id() id: string, @Input(z.object({ active: z.boolean() })) b: { active: boolean }) { return this.accounts.setWebhook(me, id, b.active) }

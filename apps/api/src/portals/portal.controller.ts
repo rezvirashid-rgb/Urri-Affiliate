@@ -103,6 +103,7 @@ export class PortalController {
   @Post('demos/:id/cancel') @HttpCode(204) async cancelDemo(@Key() key: PortalKey, @Id() id: string) { await this.own(key, 'demos', id, 'Meeting'); await this.booking.cancel(id) }
   @Post('deals/:id/bookings') async book(@Key() key: PortalKey, @Id() id: string, @Input(Booking) b: z.infer<typeof Booking>) { await this.own(key, 'deals', id, 'Order'); await limit(`booking:${id}`, 20, 60); return this.booking.forDeal('customer', id, b) }
   @Post('demos/:id/rating') @HttpCode(204) async rateDemo(@Key() key: PortalKey, @Id() id: string, @Input(Rating) b: z.infer<typeof Rating>) { await this.own(key, 'demos', id, 'Demo'); await this.demos.rate(id, b.stars, b.comment) }
+  @Post('orders/:id/recommend') @HttpCode(204) async recommend(@Key() key: PortalKey, @Id() id: string, @Input(z.object({ score: z.coerce.number().int().min(0).max(10), comment: optionalText(1000) })) b: { score: number; comment?: string }) { await this.own(key, 'account_orders', id, 'Order'); await this.portal.recommend(id, b.score, b.comment) }
   @Post('orders/:id/rating') @HttpCode(204) async rateOrder(@Key() key: PortalKey, @Id() id: string, @Input(Rating) b: z.infer<typeof Rating>) { await this.own(key, 'account_orders', id, 'Order'); await this.portal.rateOrder(id, b.stars, b.comment) }
   /** Where each cancellation and refund stands, with the date of each step. */
   @Get('progress') async progress(@Key() key: PortalKey) {

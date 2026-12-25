@@ -1,3 +1,4 @@
+import { EarningsController, LevelsController, PushController, SandboxController } from './portals/extras.controller.ts'
 import { ReportEmailsController, ReportStopController } from './portals/reports.controller.ts'
 import { FinanceController, TaxController } from './portals/finance.controller.ts'
 import { HelpController, HelpDeskController, PublicHelpController } from './portals/help.controller.ts'
@@ -71,7 +72,7 @@ import { SweepService } from './sweep.service.ts'
 
 @Module({
   imports: [DiscoveryModule],
-  controllers: [ClosedController, ConnectionsController, IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, OfficeController, ReportEmailsController, ReportStopController, FinanceController, TaxController, HelpController, PublicHelpController, HelpDeskController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
+  controllers: [ClosedController, ConnectionsController, IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, OfficeController, ReportEmailsController, ReportStopController, EarningsController, LevelsController, PushController, SandboxController, FinanceController, TaxController, HelpController, PublicHelpController, HelpDeskController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
     { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, CheckoutService, CalendarService, SigningService, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, ApprovalsService, PayoutsService,
     ConnectionsService, FilesService, OutboxService, AccountService, SharesService, OrganizationService, FraudService, GrowthService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, QualificationService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, PostmarkMail, AssistantService,

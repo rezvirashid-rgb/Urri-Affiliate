@@ -48,6 +48,8 @@ export class AuthGuard implements CanActivate {
       const who = await this.identity.admins(actor.orgId)
       throw new ForbiddenException(`Your role (${ORG_ROLES[actor.kind][actor.role]?.label ?? actor.role}) does not include "${PERMISSIONS[action]}". Ask ${who.join(' or ') || 'the owner of your organization'}.`)
     }
+    // A test key reaches the practice records and nothing else.
+    if (token!.startsWith('key_test_') && !req.path.startsWith('/test/')) throw new ForbiddenException('A test key works only on the /test addresses')
     // A key works with business data. Changing the team or the account itself needs a person.
     if (token!.startsWith('key_') && (action === 'team' || action === 'account' || action === 'approve')) throw new ForbiddenException('API keys cannot change the team or account')
     // A team member changes only what they can see, so a colleague's referral cannot be reached by its number.

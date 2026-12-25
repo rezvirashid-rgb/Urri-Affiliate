@@ -1,4 +1,5 @@
 import type { Row, Tx } from '@app/db'
+import { levelOf } from '../portals/levels.ts'
 import { addBusinessDays, screenText } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { FilesService, type Upload } from '../files/files.service.ts'
@@ -42,7 +43,9 @@ export class TicketsService {
         if (await tx.row(`SELECT 1 FROM core.tickets WHERE appeals_id = $1`, [t.appealsId])) throw new RuleError('This decision has already been appealed')
       }
       // Someone who wants to leave is answered first, by whoever looks after them.
-      const priority = customer && t.kind === 'cancel' ? 'high' : t.priority
+      // A level with priority support moves a partner's ordinary request up. It never lowers one.
+      const first = !customer && t.priority === 'normal' && (await levelOf(tx, who.orgId)).priority_support
+      const priority = (customer && t.kind === 'cancel') || first ? 'high' : t.priority
       const manager = customer ? (await tx.row(`SELECT manager_id FROM core.customers WHERE id = $1`, [who.customerId]))?.manager_id ?? null : null
       const ticket = await must(tx.row(
         `INSERT INTO core.tickets (kind, opened_by, org_id, user_id, customer_id, opportunity_id, order_id, payable_id, lead_id, appeals_id, subject, priority, shared_with_partner, due_at, created_at, assignee_id)
