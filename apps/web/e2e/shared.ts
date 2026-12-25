@@ -18,5 +18,5 @@ export const signIn = async (browser: Browser, email: string) => {
   return page
 }
 export const row = (page: Page, text: string) => page.locator('.review > li, .shelf > li, tbody tr').filter({ hasText: text }).first()
-export const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true })
+export const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name.replace(/[^\w.-]+/g, '-')}.png`, fullPage: true })
 
