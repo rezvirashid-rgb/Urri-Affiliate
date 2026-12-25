@@ -116,6 +116,12 @@ export class AccountService {
 
   async addComment(me: Actor, dealId: string, body: string): Promise<void> {
     if (me.kind !== 'platform') await must(this.db.run({ as: me.kind, orgId: me.orgId }, (tx) => tx.row(`SELECT id FROM ${me.kind}_api.deals WHERE id = $1`, [dealId])), 'Deal')
-    await this.db.system((tx) => tx.rows(`INSERT INTO core.comments (opportunity_id, org_id, user_id, body) VALUES ($1, $2, $3, $4)`, [dealId, me.orgId, me.userId, body]))
+    await this.db.system(async (tx) => {
+      await tx.rows(`INSERT INTO core.comments (opportunity_id, org_id, user_id, body) VALUES ($1, $2, $3, $4)`, [dealId, me.orgId, me.userId, body])
+      // "@Mei Tan" tells that colleague. Only people in the same account can be named.
+      const team = await tx.rows(`SELECT u.id, u.name FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 AND u.id <> $2`, [me.orgId, me.userId])
+      const text = body.toLowerCase()
+      for (const u of team) if (text.split(`@${u.name.toLowerCase()}`).slice(1).some((after) => !/^[\p{L}\d]/u.test(after))) await notify(tx, { orgId: me.orgId, userId: u.id, title: `${me.userName} mentioned you in a note`, opportunityId: dealId, email: true })
+    })
   }
 }

@@ -45,7 +45,7 @@ test('screens for review', async ({ browser }) => {
   const [desk, rafi, company, lumen] = await Promise.all(['desk@demo.test', 'rafi@demo.test', 'vega@demo.test', 'lumen@demo.test'].map((e) => signIn(browser, e))) as [Page, Page, Page, Page]
   await rafi.goto('/desk'); await expect(rafi).not.toHaveURL(/desk/)
   const views: Array<[Page, string, string[]]> = [
-    [visitor, '', ['/', '/products/people-desk', '/partners', '/register']],
+    [visitor, '', ['/', '/products/people-desk', '/compare?with=people-desk,business-suite', '/partners', '/register']],
     [rafi, '/partner', ['', '/customers', '/training', '/insights', '/account', '/tasks']], [lumen, '/partner', ['/team', '/earnings', '/support']],
     [company, '/supplier', ['', '/content', '/partners', '/demos', '/insights', '/offers']],
     [desk, '/desk', ['', '/approvals', '/products', '/content', '/enquiries', '/quotes', '/support', '/insights', '/admin', '/money']],

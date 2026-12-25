@@ -1,6 +1,6 @@
 import { formatMoney } from '@app/domain'
 import Link from 'next/link'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import type { Me, Row } from '@/lib/api.ts'
 import { homeOf, me, PLATFORM } from '@/lib/api.ts'
 import { signOut } from '@/lib/actions.ts'
@@ -149,9 +149,11 @@ export function Terms({ components, currency }: { components: Row[]; currency: s
 export function CommissionFields() {
   return <>
     <input type="hidden" name="commission.0.key" value="Commission" />
-    <Field label="Commission type"><select name="commission.0.kind"><option value="percent">Percentage</option><option value="fixed">Fixed amount</option></select></Field>
-    <Field label="Percentage" hint="For a percentage commission"><input name="commission.0.rateBps:percent" inputMode="decimal" placeholder="10" /></Field>
+    <Field label="Commission type"><select name="commission.0.kind"><option value="percent">Percentage</option><option value="tiered">Percentage that grows</option><option value="fixed">Fixed amount</option></select></Field>
+    <Field label="Percentage" hint="For a growing percentage, the rate at the start"><input name="commission.0.rateBps:percent" inputMode="decimal" placeholder="10" /></Field>
     <Field label="Fixed amount" hint="For a fixed commission"><input name="commission.0.amount" inputMode="decimal" /></Field>
+    {[0, 1].map((n) => <Fragment key={n}><Field label={n ? 'Then once they paid' : 'Grows once the customer paid'} hint="Total before tax. For a growing percentage only."><input name={`commission.0.tiers.${n}.from`} inputMode="decimal" /></Field>
+      <Field label="New percentage"><input name={`commission.0.tiers.${n}.rateBps:percent`} inputMode="decimal" /></Field></Fragment>)}
     <Field label="Stop after payments" hint="Empty means for as long as the customer pays"><input name="commission.0.maxPeriods:int" inputMode="numeric" /></Field>
     <fieldset className="field wide"><legend>Pay it on</legend>{Object.entries({ first_sale: 'First sale', recurring: 'Later payments', renewal: 'Yearly renewals', upsell: 'Upsells', cross_sell: 'Cross-sells' }).map(([v, l]) => <label className="check" key={v}><input type="checkbox" name="commission.0.triggers:many" value={v} defaultChecked={v === 'first_sale' || v === 'recurring'} />{l}</label>)}</fieldset>
     <input type="hidden" name="commission.1.key:if" value="Step payment" /><input type="hidden" name="commission.1.kind:if" value="milestone" />

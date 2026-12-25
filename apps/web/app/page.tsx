@@ -19,6 +19,6 @@ export default async function Storefront({ searchParams }: { searchParams: Promi
     <h2 id="products">Products</h2>
     <Filters q={q} categories={categories} industries={industries} products />
     <Shelf products={products} href={(p) => `/products/${p.slug}`} empty="No product matches. Try fewer filters." />
-    <p>Do you make a product or run a service? <Link href="/register?as=supplier">Offer it through us</Link>. Want to see who sells? <Link href="/partners">Meet the sales partners</Link>.</p>
+    <p>Do you make a product or run a service? <Link href="/register?as=supplier">Offer it through us</Link>. Want to see who sells? <Link href="/partners">Meet the sales partners</Link>. Not sure which product fits? <Link href="/compare">Compare them</Link>.</p>
   </Front>
 }

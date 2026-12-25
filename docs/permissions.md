@@ -16,4 +16,25 @@
 
 Coordinator, finance and admin are platform staff. New and suspended accounts can look but not act.
 
-**Not built yet:** inviting staff, and different roles inside a partner or company account. Everyone there has the same rights. One person can both create and confirm a payout; separate these duties before using real money.
+## Inside an account
+
+The first person is the admin and invites others by email. "All" includes the team, the profile and payout accounts.
+
+| Partner role | Can do |
+|---|---|
+| Admin | All |
+| Salesperson | Products, customers, leads, deals, support |
+| Finance | Money and results |
+
+| Company role | Can do |
+|---|---|
+| Company admin | All |
+| Product manager | Offers and material, results, support |
+| Marketing manager | Offers and material |
+| Sales manager | Leads, deals, delivery, support, results |
+| Sales executive | Leads and deals |
+| Presales engineer | Deals and demos |
+| Customer success | Deals, delivery, support |
+| Finance manager | Money and results |
+
+An API key has the role of the person who made it and stops when that person is removed.

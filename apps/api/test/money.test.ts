@@ -67,6 +67,13 @@ describe('division of a payment', () => {
     expect((await supplier.ok('GET', '/supplier/money')).items[0].amount_minor).toBe('75000')
     expect((await partner.ok('GET', '/partner/earnings')).items[0].amount_minor).toBe('15000')
   })
+  it('pays a percentage that grows: 10% up to 400, 12% above it', async () => {
+    const { id } = await h.product({ ...oneTime, product: { commission: [{ key: 'sale', kind: 'tiered', rateBps: 1000, tiers: [{ from: '400', rateBps: 1200 }], triggers: ['first_sale'] }] } })
+    const partner = await h.partnerFor(id)
+    await h.pay((await h.win(await h.deal(partner, id))).customerToken)
+    expect((await partner.ok('GET', '/partner/earnings')).items[0].amount_minor).toBe('11200')
+    expect(await h.admin.no('PUT', `/desk/products/${id}/commission`, { commission: [{ key: 'sale', kind: 'tiered', rateBps: 1000, tiers: [{ from: '900', rateBps: 1200 }, { from: '400', rateBps: 1300 }], triggers: ['first_sale'] }] })).toMatch(/ascending/)
+  })
   it('splits between contributing partners and fixes the split at the win', async () => {
     const { id } = await h.product(oneTime)
     const [a, b, c] = [await h.partnerFor(id), await h.org('partner'), await h.org('partner')]

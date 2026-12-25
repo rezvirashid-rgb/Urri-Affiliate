@@ -29,13 +29,16 @@ Open http://localhost:3000. `db:reset` erases the database it points at. Demo ac
 | Email | Who |
 |---|---|
 | desk@demo.test | Platform team |
-| rafi@demo.test, lumen@demo.test | Sales partners |
+| rafi@demo.test, lumen@demo.test | Sales partners. Lumen leads a team |
+| mira@demo.test | Sales partner invited by Lumen |
 | orbit@demo.test, vega@demo.test | Companies, hidden from partners |
 | forge@demo.test | Company selling under its own brand |
 
+`pnpm db:seed` also prints two private customer pages: a full customer portal and a single order page.
+
 Demo trading is replayed in seconds, so history entries share one time although invoices and payouts are spread over four months.
 
-For a real installation use `pnpm db:migrate`, then `pnpm db:setup` with `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` set, instead of the demo data.
+For a real installation use `pnpm db:migrate`, then `pnpm db:setup` with `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` set, instead of the demo data. Read [before running in production](docs/architecture.md#before-running-in-production) first.
 
 ## Settings
 
@@ -47,11 +50,27 @@ For a real installation use `pnpm db:migrate`, then `pnpm db:setup` with `ADMIN_
 | `SWEEP` | API. `off` stops the once-a-minute jobs | on |
 | `ALLOW_TEST_PAYMENTS` | API. `yes` allows test payments in production mode | off |
 | `TEST_PAYMENT_SECRET` | API, signs test payment notifications | random |
+| `SECRETS_KEY` | API. 32 random bytes in base64. Encrypts payout accounts. Production does not store them without it | fixed development key |
+| `APP_URL` | API. Public address of the website, used in links and emails | http://localhost:3000 |
+| `SMTP_URL`, `MAIL_FROM` | API. Mail server and sender. Without them, emails wait in the `outbox` table | not set |
+| `MEETING_BASE_URL` | API. Start of automatic links for online demos, for example a Jitsi server | not set, staff paste a link |
+| `ANTHROPIC_API_KEY` | API. Turns on the sales assistant | not set, assistant hidden |
+| `ASSISTANT_MODEL` | API. Claude model for the assistant | set in `assistant.service.ts` |
+| `RATE_LIMITS` | API. `off` removes request limits, for tests only | on |
+| `TRUST_PROXY` | API. Addresses of proxies in front of it, so limits see the visitor's address | `loopback` |
 | `API_URL` | Web | http://localhost:4000 |
 | `PLATFORM_NAME` | Web, setup and demo data | Referral Program |
 | `INSECURE_COOKIES` | Web. `yes` allows sign-in over plain HTTP, for tests only | off |
 
 Change the `app_login` password before using a shared database.
+
+To try the assistant on your own computer, sign in instead of making a key, and set `ANTHROPIC_PROFILE` to the profile name:
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+The assistant sends published product facts and the partner's question to Anthropic. The default model needs 30-day data retention there.
 
 ## Check it
 
@@ -61,7 +80,7 @@ Change the `app_login` password before using a shared database.
 | `pnpm test` | Money, commission, attribution and rules |
 | `pnpm test:db` | Ledger, permissions and append-only records in PostgreSQL |
 | `pnpm test:api` | Whole deals through the API, including the search for leaked company names |
-| `pnpm --filter @app/web build && pnpm test:e2e` | One sale in a browser, offer to payout |
+| `pnpm --filter @app/web build && pnpm test:e2e` | In a browser: one sale from offer to payout, one customer from a referral link to a rating, and every screen for each role on desktop and phone width |
 
 ## Read more
 
@@ -79,5 +98,5 @@ Change the `app_login` password before using a shared database.
 packages/domain   Rules with no database: money, pricing, commission, screening
 packages/db       SQL migrations, role-specific views, transaction helper
 apps/api          NestJS API
-apps/web          Next.js site for partners, companies, the platform desk and customers
+apps/web          Next.js site for visitors, customers, partners, companies and the platform desk
 ```

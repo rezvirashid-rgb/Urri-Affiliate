@@ -16,21 +16,24 @@ The platform is always the seller or authorised reseller. Only the displayed bra
 | Price | Net price plus platform margin, or company sets the price and a total commission |
 | Who leads the sale | Shared (default), partner, or company |
 
-## How the 12 modules map
+## The 12 modules
 
-| Module in the brief | Where it lives | Release |
+| Module in the brief | Built | Not built |
 |---|---|---|
-| 1 Marketplace | Catalogue | R0 |
-| 2 Partner management | Identity, partnerships | R0 |
-| 3 Partner CRM, 4 Company deal desk | Leads, pipeline | R0 |
-| 5 Demos | A pipeline stage that needs a date and outcome now; booking later | R0 basic, R1 |
-| 6 Proposals and contracts | Orders | R2 |
-| 7 Commission and earnings | Billing | R0 test money, R1 real money |
-| 8 Customer portal | Order and payment page now; full portal later | R0 basic, R3 |
-| 9 Communication | Messages through the platform now; email, WhatsApp and calls later | R0 basic, R1 to R3 |
-| 10 Enablement and training | Catalogue | R1 |
-| 11 Analytics | Read from the event log | R0 counts, R2 |
-| 12 Governance | Approvals, rules, audit log | R0 basic, R2 disputes |
+| 1 Marketplace | Listings with features, options, volume prices, comparison, filters, featured places, invitations, exclusivity | |
+| 2 Partner management | Profiles, directory, teams, one level of invited partners, documents, matching, scorecard | Automatic identity check, mobile number check |
+| 3 Partner CRM | Own customers, several contacts with roles, consent, list import, lead score, activities, tasks, reminders | |
+| 4 Company deal desk | Answer leads, assign people, private notes, opinions on partners, partner results | |
+| 5 Demos | Request, free times, schedule, confirm, reminders, calendar file, attendance, result, rating | Two-way calendar sync |
+| 6 Quotes and orders | Options, discounts, approval, versions, acceptance by name, printable quote and invoice, documents | Certified e-signature |
+| 7 Commission and payouts | Every commission type in the brief, shares, ledger, statements, tax kept back, limits, requests, chargebacks | Real gateways, automatic bank payouts, bank statement matching |
+| 8 Customer portal | Quotes, orders, invoices, onboarding, demos, support, documents, ratings, contact choices, referring others | |
+| 9 Communication | Screened messages, notes with mentions, notifications, email texts, webhooks, click to email, call or WhatsApp | Automatic WhatsApp and SMS, video calls |
+| 10 Enablement | Sales material with a hidden-name check, courses, tests, certificates, referral pages, QR codes | Video hosting |
+| 11 Analytics | Results for all three sides, forecast, renewals, customer health, demand, winning patterns, spreadsheets | Prediction by machine learning |
+| 12 Governance | Verification, plans, tax rates, categories, disputes, one appeal, fraud signs, held messages, audit log | |
+
+An AI sales assistant drafts emails, answers and next steps for partners once an API key is set.
 
 ## Improvements to the brief
 
@@ -41,17 +44,19 @@ The platform is always the seller or authorised reseller. Only the displayed bra
 | A coding mistake could expose the company | Partners and customers read from separate database views without supplier fields | Built |
 | Relaying every message by hand will not scale | Clean messages pass. Messages with names or contact details are held for review | Built |
 | Companies can sell to the customer directly at renewal | Cancellations and unpaid renewals create a check for the desk. Views of customer contacts are logged | Built |
+| A quote by email is easy to dispute | The customer accepts with name, role, time, internet address and a fingerprint of the terms | Built |
 | Paying early leaves the platform carrying refunds | Money is released after payment, delivery and a refund period | Built |
 | A price could sell at a loss | A margin guard blocks it unless finance or an admin gives a reason | Built |
 | Two partners register the same customer | Both see "under review". Only the desk sees the conflict | Built |
 | Industries sell differently | Four workflow templates share fixed stage types | Built |
 | "Lifetime Revenue Rights" can read as an investment | Renamed to revenue entitlement: contractual, not transferable, with clear end conditions | Built |
-| Supplier quality is invisible | Supplier scorecard | R1 |
-| One supplier may fail a deal | Backup suppliers and routing | R2 |
+| Supplier quality is invisible | The desk sees answers, wins, ratings and late deliveries for each company | Built |
+| One supplier may fail a deal | The desk can replace the supplier behind a product. Running deals keep their terms | Built, automatic routing is not |
 
 ## Deliberate limits
 
 - **Some products cannot be hidden.** Machinery and packaged goods must show the company, because labels and warranties name it.
 - **Healthcare, insurance and finance are off** until an admin enables a country with a legal reference.
-- **No multi-level commissions.** Contributors to one deal can share its commission. Earning from recruits is not supported.
+- **No multi-level commissions.** Contributors to one deal can share its commission. A partner who leads a team receives a part of the same commission, for one level only.
+- **No separate fee on partner payouts.** The platform earns from its margin, plans and featured places, so partners receive the commission they were shown.
 - **Message screening has limits.** It catches ordinary and lightly disguised names and contact details, not every deliberate trick, spoken words or pictures.

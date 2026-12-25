@@ -7,6 +7,8 @@ flowchart LR
   B[Browser] --> W[Next.js web]
   W -->|bearer token, server to server| A[NestJS API]
   G[Payment gateway] -->|signed notification| A
+  A -->|email, webhooks| O[Outside systems]
+  A -->|approved facts only| C[Claude API]
   A --> D[Domain library]
   A -->|one database role per transaction| P[(PostgreSQL)]
 ```
@@ -15,11 +17,18 @@ flowchart LR
 |---|---|
 | `packages/domain` | Pure rules. No database, clock or network |
 | `packages/db` | Schema, views and the helper that sets the role for each transaction |
-| `apps/api/identity` | Accounts, sessions, organization approval |
-| `apps/api/catalogue` | Offers, products, prices, commission policies, partnerships, supplier replacement |
-| `apps/api/leads` | Registration, duplicate check, company answer, decision |
-| `apps/api/pipeline` | Stages, activities, messages, shares |
-| `apps/api/billing` | Orders, invoices, payments, refunds, ledger, payouts |
+| `apps/api/identity` | Registration, sessions, invitations, email confirmation, new passwords |
+| `apps/api/account` | Profile, team, tasks, private notes, payout accounts, API keys, webhooks |
+| `apps/api/admin` | Staff, plans, tax rates, categories, sales processes, email texts |
+| `apps/api/catalogue` | Offers, products, prices, commission policies, partnerships, supplier replacement, listing details, options, exclusivity, sales material, courses |
+| `apps/api/crm` | A partner's own customers, contacts, referral links, enquiries |
+| `apps/api/leads` | Registration, duplicate check, score, warnings, company answer, decision |
+| `apps/api/pipeline` | Stages, activities, messages, shares, demos |
+| `apps/api/billing` | Quotes, orders, invoices, payments, refunds, chargebacks, ledger, plan fees, payouts |
+| `apps/api/customers` | Private customer links and everything a customer can do |
+| `apps/api/support` | Support requests, disputes and appeals |
+| `apps/api/insights` | Results, forecast, statements, spreadsheets |
+| `apps/api/files`, `outbox`, `assistant` | Documents, email and webhook delivery, AI drafts |
 | `apps/api/portals` | One controller per audience. Input checks and reads only |
 | `apps/web` | Pages. It holds the session in an httpOnly cookie and calls the API from the server |
 
@@ -30,11 +39,11 @@ flowchart LR
 
 ## Work that happens with time
 
-Once a minute the API issues due invoices, releases money, ends lead protection and escalates overdue tasks. A database lock allows one run at a time, and a repeated run changes nothing. A job queue is not needed yet ([ADR 4](adr/0004-no-job-queue-yet.md)).
+Once a minute the API issues due invoices and plan fees, releases money, ends lead protection and old quotes, sends reminders for demos, renewals and quiet deals, and escalates overdue tasks and support requests. A database lock allows one run at a time, and a repeated run changes nothing. Emails and webhooks wait in an `outbox` table and are retried with growing pauses ([ADR 4](adr/0004-no-job-queue-yet.md)).
 
 ## Events
 
-Every important change writes a `domain_events` row in the same transaction: who, what, details, and which audiences may see it. Timelines and the audit log read from it. Nothing outside the database consumes it yet.
+Every important change writes a `domain_events` row in the same transaction: who, what, details, and which audiences may see it. Timelines, notifications, webhooks and the audit log follow from it.
 
 ## Adding a payment gateway
 
@@ -42,4 +51,13 @@ Implement `PaymentProvider` in `apps/api/src/billing/providers.ts`, which verifi
 
 ## Before running in production
 
-Not built: hosting, backups, monitoring, password reset, email verification, two-step sign-in, staff invitations. The sign-in attempt limit is kept in memory, so it is per server.
+- Set `SECRETS_KEY`, `APP_URL`, `SMTP_URL` and `MAIL_FROM`, and change the `app_login` password.
+- Not built: hosting, backups, monitoring, two-step sign-in, virus scanning of uploaded files.
+- Files are stored in PostgreSQL. Move them to object storage when they grow.
+- Request limits are kept in memory, so they apply per server.
+
+## Connecting other software
+
+- **API keys.** An account whose plan allows it can create a key. It works like that person's session and is limited by the same views.
+- **Webhooks.** Each delivery is signed with the secret shown once when the address is added.
+- **Assistant.** It sees only what the calling partner can already read, so it cannot reveal a hidden company. Its drafts are for a person to check, and nothing is sent automatically.

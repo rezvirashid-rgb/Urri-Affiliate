@@ -20,7 +20,8 @@ The check runs when a product, price, commission or supplier changes. Only finan
 ## Commission terms
 
 - Percentage, fixed amount or tiers, and combinations of them. The desk screen offers percentage and fixed; tiers are set through the API.
-- Paid on: first sale, later payments, yearly renewals, upsells, cross-sells.
+- Paid on: first sale, later payments, yearly renewals, upsells, cross-sells, or a fixed amount when a deal reaches a step.
+- A partner's team leader can receive an agreed part of the same commission, for one level only. The customer and the company pay nothing extra.
 - Optional limit on the number of payments, and optional maximum amount.
 - No limit means the partner earns for as long as the customer pays.
 
@@ -44,9 +45,25 @@ stateDiagram-v2
 
 Any amount before `processing` can be put on hold or marked disputed, then resumed.
 
+## Before money leaves
+
+A payout is created only when all of these are true:
+
+- The receiver has a payout account that the desk has confirmed.
+- The amount reaches the smallest payout for its currency.
+- The receiver wants automatic payouts, or has asked for one.
+
+Tax to keep back is a percentage per account. It is booked to `tax_payable` when the payout is confirmed and shown on the statement. Monthly plan fees come off the next payout and count as platform margin. An admin can require a second person to confirm each payout.
+
+## Quotes
+
+`list price × quantity − volume or agreed discount + options + tax`
+
+A quote waits for the desk when the discount is above the product's limit, the margin is too small, the price is on request, the country has no tax rate, or the text needs a check. Only finance or an admin can approve one below the minimum margin, with a reason. The accepted quote creates the order and the first invoice from the same numbers.
+
 ## Refunds
 
-A refund takes back each share in proportion. Before payout, it reduces the amount owed. After payout, it becomes a debt that comes off the next payout to the company and the partner.
+A refund takes back each share in proportion. Before payout, it reduces the amount owed. After payout, it becomes a debt that comes off the next payout to the company and the partner. A chargeback works the same way, and its bank fee is recorded as a cost.
 
 ## Legal entities
 

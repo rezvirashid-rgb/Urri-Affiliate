@@ -6,4 +6,4 @@
 
 **Decision.** Run them once a minute under a database lock. Write events to a table that nothing outside consumes yet.
 
-**Consequences.** Fewer moving parts. Add a queue and an outbox reader with email and real payouts in R1, which need retries for each item.
+**Consequences.** Fewer moving parts. Email and webhooks now have an `outbox` table with retries for each item. Add a queue when real payouts start or one server is not enough.

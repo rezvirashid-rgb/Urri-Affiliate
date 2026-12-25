@@ -83,7 +83,7 @@ export function Files({ deal, files, side, act }: { deal: Row; files: Row[]; sid
 
 export function Private({ comments, path, act }: { comments: Row[]; path: string; act: boolean }) {
   return <section><h2>Notes for your team only</h2>{comments.length > 0 && <ul className="notes">{comments.map((c) => <li key={c.id}><p className="pre">{c.body}</p><small>{c.author}, {moment(c.created_at)}</small></li>)}</ul>}
-    {act && <Open label="Add a note"><Form to={{ path, done: 'Saved' }} submit="Save note"><Field label="Note" wide><textarea name="body" rows={2} required /></Field></Form></Open>}</section>
+    {act && <Open label="Add a note"><Form to={{ path, done: 'Saved' }} submit="Save note"><Field label="Note" hint="Write @ and a colleague's full name to tell them" wide><textarea name="body" rows={2} required /></Field></Form></Open>}</section>
 }
 export function DealTasks({ tasks, team, dealId, side, base }: { tasks: Row[]; team: Row[]; dealId: string; side: Side; base: string }) {
   const path = side === 'platform' ? '/desk/tasks' : '/account/tasks'

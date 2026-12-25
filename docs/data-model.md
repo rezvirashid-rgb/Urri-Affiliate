@@ -1,6 +1,6 @@
 # Data model
 
-All tables are in the `core` schema. See `packages/db/migrations/001_tables.sql`.
+All tables are in the `core` schema. See `packages/db/migrations/001_tables.sql` and `004_modules.sql`.
 
 ## Catalogue
 
@@ -40,7 +40,29 @@ erDiagram
   ledger_transactions ||--|{ ledger_entries : contains
 ```
 
-`payables` holds both what a company is owed and what a partner is owed. `domain_events`, `tasks` and `settings` apply across the system.
+## From first contact to happy customer
+
+```mermaid
+erDiagram
+  prospects ||--o{ prospect_contacts : has
+  referral_links ||--o{ enquiries : brings
+  enquiries |o--o| prospects : "becomes"
+  prospects |o--o{ leads : "is registered as"
+  products ||--o{ product_options : offers
+  products ||--o{ content_items : "is explained by"
+  products ||--o{ courses : "is taught in"
+  courses ||--o{ course_results : gives
+  opportunities ||--o{ demos : has
+  opportunities ||--o{ quotes : "has versions of"
+  quotes |o--o| orders : "becomes when accepted"
+  orders ||--o{ onboarding_steps : needs
+  customers ||--o{ customer_links : "opens the portal with"
+  customers ||--o{ ratings : gives
+  customers ||--o{ consents : decides
+  tickets ||--o{ ticket_messages : contains
+```
+
+`payables` holds both what a company is owed and what a partner is owed. `domain_events`, `tasks`, `notifications`, `outbox`, `files` and `settings` apply across the system.
 
 ## Rules the database enforces
 
@@ -48,4 +70,6 @@ erDiagram
 2. Every ledger transaction adds up to zero when it commits. Each belongs to one legal entity and one currency.
 3. A provider's payment reference can be stored once.
 4. Partner, company and customer roles have no access to `core` tables.
-5. Money is a whole number of minor units with a currency. Nothing is converted between currencies.
+5. An accepted quote always has a name, a time, a fingerprint and a tax rate.
+6. An account has at most one confirmed payout account.
+7. Money is a whole number of minor units with a currency. Nothing is converted between currencies.

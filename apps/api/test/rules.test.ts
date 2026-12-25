@@ -124,6 +124,17 @@ describe('teams and access', () => {
     expect(await status(partner, 'POST', '/work/demo-slots', { offerId: product.offerId, startsAt: later(5), minutes: 30, mode: 'online' })).toBeGreaterThanOrEqual(400)
   })
 
+  it('a note that names a colleague tells that colleague and nobody else', async () => {
+    const deal = await h.deal(partner, product.id), kim = await join(partner, 'kim@p.test', 'sales')
+    const told = async (c: Client) => (await c.ok('GET', '/auth/notifications')).filter((n: Json) => /mentioned you/.test(n.title)).length
+    await partner.ok('POST', `/account/deals/${deal}/comments`, { body: 'Please call them, @new person.' })
+    await partner.ok('POST', `/account/deals/${deal}/comments`, { body: '@New Personage is someone else' })
+    await partner.ok('POST', `/account/deals/${deal}/comments`, { body: 'No name here, new persons' })
+    expect(await told(kim)).toBe(1)
+    expect(await told(partner)).toBe(0)
+    expect(await told(product.supplier)).toBe(0)
+  })
+
   it('a coordinator cannot touch money or the rules', async () => {
     await h.admin.ok('POST', '/desk/staff', { email: 'co@platform.test', role: 'coordinator' })
     await h.call('POST', `/auth/invites/${await mailed('co@platform.test', 'join')}`, { name: 'Co', password: 'test-password-1' })
