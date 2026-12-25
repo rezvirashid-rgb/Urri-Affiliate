@@ -175,3 +175,40 @@ describe('units, roles and handing over', () => {
     expect(history.find((e: Json) => e.summary === 'Team role changed' && e.after === 'Team member')).toMatchObject({ before: 'Bookkeeper', about: 'two' })
   })
 })
+
+describe('campaigns', () => {
+  it('are joined with approval, fix their rate on the referral, count towards a target and pay at that rate', async () => {
+    const { id: product } = await h.product({ offer: { billing: 'one_time' }, product: { slug: 'campaign', commission: [{ key: 'sale', kind: 'percent', rateBps: 1000, triggers: ['first_sale'] }] } })
+    const owner = await h.partnerFor(product)
+    // The screens judge dates by the real calendar, so the campaign ends far ahead of it.
+    const later = '2099-01-01'
+    const campaign = { productId: product, title: 'Launch', terms: 'Terms', startsOn: today(), endsOn: later, needsApproval: true, maxPartners: 1, rateBps: 1500, targetKind: 'leads', targetCount: 2 }
+    expect(await h.admin.no('POST', '/desk/campaigns', { ...campaign, rateBps: 9000 })).toMatch(/Margin too low/)
+    await h.admin.ok('POST', '/desk/campaigns', campaign)
+    const [before] = await owner.ok('GET', '/partner/campaigns')
+    expect(before).toMatchObject({ applies: null, join_status: null, progress: 0, target: 2 })
+
+    await owner.ok('POST', `/partner/campaigns/${before.id}/join`, {})
+    const [request] = (await h.admin.ok('GET', '/desk/campaigns')).joins
+    await h.admin.ok('POST', `/desk/campaigns/${before.id}/joins/${request.org_id}`, { approve: 'yes' })
+    const deal = await h.deal(owner, product, { companyName: 'Echo', contactEmail: 'buyer@echo.example', website: 'https://echo.example' })
+    // Changing the campaign later does not change the rate already fixed on the referral.
+    await h.admin.ok('PUT', `/desk/campaigns/${before.id}`, { ...campaign, rateBps: 1200 })
+    expect((await owner.ok('GET', '/partner/leads'))[0]).toMatchObject({ campaign_title: 'Launch', campaign_bps: 1500 })
+    expect((await owner.ok('GET', '/partner/campaigns'))[0]).toMatchObject({ applies: true, progress: 1 })
+    await h.pay((await h.win(deal)).customerToken)
+    expect((await owner.ok('GET', '/partner/earnings')).items[0]).toMatchObject({ amount_minor: '15000' })
+
+    const other = await h.partnerFor(product)
+    expect(await other.no('POST', `/partner/campaigns/${before.id}/join`, {})).toMatch(/no places left/)
+  })
+
+  it('tell sellers when material is replaced', async () => {
+    const { id: product } = await h.product({ product: { slug: 'material' } })
+    const owner = await h.partnerFor(product)
+    const first = await h.admin.ok('POST', `/desk/products/${product}/content`, { kind: 'brochure', title: 'Old price list', body: 'Old' })
+    await h.admin.ok('POST', `/desk/content/${first.id}/version`, { title: 'New price list', body: 'New' })
+    const items = (await owner.ok('GET', '/partner/library')).items.filter((i: Json) => i.kind === 'brochure')
+    expect(items).toMatchObject([{ title: 'New price list', updated: true }])
+  })
+})

@@ -68,6 +68,7 @@ export class PartnerController {
     await must(this.read(me, (tx) => tx.row(`SELECT 1 FROM partner_api.products WHERE id = $1`, [id])), 'Product')
     await this.db.system((tx) => b.on ? tx.rows(`INSERT INTO core.favourites (user_id, org_id, product_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [me.userId, me.orgId, id]) : tx.rows(`DELETE FROM core.favourites WHERE user_id = $1 AND org_id = $2 AND product_id = $3`, [me.userId, me.orgId, id]))
   }
+  @Post('campaigns/:id/join') @Can('catalogue') @HttpCode(204) join(@Me() me: Actor, @Id() id: string) { return this.catalogue.joinCampaign(me, id) }
   @Get('campaigns') campaigns(@Me() me: Actor) { return this.read(me, (tx) => tx.rows(`SELECT * FROM partner_api.campaigns ORDER BY state = 'ended', starts_on DESC, title`)) }
   @Get('links') links(@Me() me: Actor) {
     return this.read(me, async (tx) => ({

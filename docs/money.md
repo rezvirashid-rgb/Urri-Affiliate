@@ -95,3 +95,7 @@ The customer's country and the product's currency choose the entity. Bangladesh 
 ## Member shares
 
 An organization may pass part of its commission to its own people. This is a second record that does not touch the ledger above. See [decision 16](adr/0016-member-shares.md).
+
+## Campaign rates
+
+A campaign may set a percentage for referrals made inside its dates. The campaign and its rate are fixed on the referral when it is made, so later changes do not touch it. It replaces a lower percentage in the product's terms and never lowers one; tiered and fixed parts are unchanged. Of several campaigns, the highest rate wins. The margin check counts it, both when the campaign is saved and when a price or terms change.

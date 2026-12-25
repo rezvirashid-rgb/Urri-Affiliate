@@ -30,6 +30,20 @@ export class EnablementService {
       return { id: row.id }
     })
   }
+  /** Replaces published material with a newer version. The old one is taken down and sellers are told. */
+  async replaceContent(me: Actor, id: string, c: Omit<ContentInput, 'kind'>): Promise<{ id: string }> {
+    this.assertFilled({ ...c, kind: 'overview' })
+    return this.db.system(async (tx) => {
+      const old = await must(tx.row(`UPDATE core.content_items SET status = 'retired' WHERE id = $1 AND status = 'published' AND product_id IS NOT NULL RETURNING product_id, kind, title, file_id`, [id]), 'Material')
+      await assertHidden(tx, old.product_id, [c.title, c.body, c.link, c.industry])
+      const row = await this.insert(tx, me, { ...c, kind: old.kind, productId: old.product_id, status: 'published' })
+      if (row.file_id) await this.files.assertClean(tx, row.file_id, old.product_id)
+      await tx.rows(`UPDATE core.content_items SET replaces_id = $2 WHERE id = $1`, [row.id, id])
+      await this.tellPartners(tx, old.product_id, c.title, `Updated sales material: ${c.title}. Stop using the earlier version of "${old.title}".`)
+      await recordEvent(tx, me, { type: 'content.replaced', subject: ['content', row.id], summary: 'Sales material replaced', details: { replaces: id } })
+      return { id: row.id }
+    })
+  }
   async retireContent(id: string): Promise<void> {
     await must(this.db.system((tx) => tx.row(`UPDATE core.content_items SET status = 'retired' WHERE id = $1 AND status <> 'retired' RETURNING id`, [id])), 'Material')
   }
@@ -40,8 +54,8 @@ export class EnablementService {
     return must(tx.row<Row & { id: string }>(`INSERT INTO core.content_items (product_id, offer_id, org_id, kind, title, body, link, file_id, industry, status, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, file_id`,
       [c.productId ?? null, c.offerId ?? null, me.orgId, c.kind, c.title, c.body ?? '', c.link ?? null, fileId, c.industry ?? null, c.status, this.clock.now()]), 'Material')
   }
-  private async tellPartners(tx: Tx, productId: string, title: string): Promise<void> {
-    for (const p of await tx.rows(`SELECT partner_org_id FROM core.partnerships WHERE product_id = $1 AND status = 'approved'`, [productId])) await notify(tx, { orgId: p.partner_org_id, action: 'catalogue', title: `New sales material: ${title}`, place: 'training' })
+  private async tellPartners(tx: Tx, productId: string, title: string, message = `New sales material: ${title}`): Promise<void> {
+    for (const p of await tx.rows(`SELECT partner_org_id FROM core.partnerships WHERE product_id = $1 AND status = 'approved'`, [productId])) await notify(tx, { orgId: p.partner_org_id, action: 'catalogue', title: message, place: 'training' })
   }
 
   // Training ------------------------------------------------------------------------

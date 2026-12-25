@@ -63,6 +63,7 @@ export class DeskCatalogueController {
     }))
   }
   @Post('products/:id/content') addContent(@Me() me: Actor, @Id() id: string, @Input(Content) b: z.infer<typeof Content>) { return this.enablement.publishContent(me, id, b) }
+  @Post('content/:id/version') newVersion(@Me() me: Actor, @Id() id: string, @Input(Content.omit({ kind: true })) b: Omit<z.infer<typeof Content>, 'kind'>) { return this.enablement.replaceContent(me, id, b) }
   @Delete('content/:id') @HttpCode(204) retire(@Id() id: string) { return this.enablement.retireContent(id) }
   @Get('courses/:id') course(@Id() id: string) { return must(this.read((tx) => tx.row(`SELECT * FROM core.courses WHERE id = $1`, [id])), 'Course') }
   @Post('courses') saveCourse(@Me() me: Actor, @Input(Course) b: z.infer<typeof Course>) { return this.enablement.saveCourse(me, b) }

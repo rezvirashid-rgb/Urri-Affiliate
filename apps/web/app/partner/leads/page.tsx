@@ -13,6 +13,7 @@ export default async function Leads() {
       <ul className="review">{leads.map((l) => <li key={l.id}>
         <div className="title"><h2>{l.company_name}</h2><Status v={l.status} label={l.status === 'submitted' ? 'Under review' : undefined} /><small>{l.ref}, {l.product_name}, {day(l.submitted_at)}</small></div>
         <p>{l.requirement}</p>
+        {l.campaign_title && <p><small>Campaign: {l.campaign_title}{l.campaign_bps ? `, ${l.campaign_bps / 100}% fixed on this referral` : ''}</small></p>}
         {l.handled_by && <p><small>Looked after by {l.handler}. Registered by {l.registrar}.</small></p>}
         {l.waiting_for && <p><strong>{WAITING[l.waiting_for]}</strong>{l.answer_due && <small> {new Date(l.answer_due) < new Date() ? `Expected by ${day(l.answer_due)}. It is taking longer than usual.` : `Expected by ${day(l.answer_due)}.`}</small>}</p>}
         {l.expected_value_minor && <p>Expected value <Money v={l.expected_value_minor} c={l.currency} /></p>}

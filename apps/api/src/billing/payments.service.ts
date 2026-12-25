@@ -1,5 +1,5 @@
 import type { Row, Tx } from '@app/db'
-import { addDays, calculateCommission, formatMoney, type Share, splitCommission, splitPayment, splitRefund, type Trigger } from '@app/domain'
+import { addDays, calculateCommission, formatMoney, type Share, splitCommission, splitPayment, splitRefund, type Trigger, withCampaignRate } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { readPolicy } from '../catalogue/policy.ts'
 import { type Actor, Clock, closeTask, Db, HOUSE, must, openTask, queueEmail, recordEvent, RuleError, setting } from '../shared/core.ts'
@@ -67,7 +67,7 @@ export class PaymentsService {
 
   private async commissionFor(tx: Tx, inv: Row): Promise<Array<{ orgId: string; active: boolean; key: string; amountMinor: bigint; explanation: string; entitlementId: string }>> {
     const ent = await must(tx.row(
-      `SELECT e.id, cp.components, op.partner_org_id, op.product_id FROM core.entitlements e JOIN core.commission_policies cp ON cp.id = e.policy_id JOIN core.opportunities op ON op.id = e.opportunity_id WHERE e.opportunity_id = $1`, [inv.opportunity_id]), 'Entitlement')
+      `SELECT e.id, cp.components, op.partner_org_id, op.product_id, l.campaign_bps FROM core.entitlements e JOIN core.commission_policies cp ON cp.id = e.policy_id JOIN core.opportunities op ON op.id = e.opportunity_id JOIN core.leads l ON l.id = op.lead_id WHERE e.opportunity_id = $1`, [inv.opportunity_id]), 'Entitlement')
     // Tiers depend on running totals, so payments for one partner and product are taken in turn.
     await tx.rows(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`tier:${ent.partner_org_id}:${ent.product_id}`])
     const history: Record<string, { periods: number; earnedMinor: bigint }> = {}
@@ -79,7 +79,7 @@ export class PaymentsService {
       `SELECT coalesce(sum(i.base_minor - i.refunded_minor * i.base_minor / i.total_minor), 0)::bigint AS collected
        FROM core.invoices i JOIN core.orders o ON o.id = i.order_id JOIN core.opportunities op ON op.id = o.opportunity_id
        WHERE i.paid_at IS NOT NULL AND op.partner_org_id = $1 AND op.product_id = $2 AND i.currency = $3`, [ent.partner_org_id, ent.product_id, inv.currency]), 'Total')
-    const lines = calculateCommission(readPolicy(ent.components), { trigger: inv.trigger as Trigger, baseMinor: inv.base_minor, history, collectedBeforeMinor: collected })
+    const lines = calculateCommission(withCampaignRate(readPolicy(ent.components), ent.campaign_bps), { trigger: inv.trigger as Trigger, baseMinor: inv.base_minor, history, collectedBeforeMinor: collected })
 
     const shares = await tx.rows(`SELECT s.partner_org_id, s.role, s.share_bps, o.status FROM core.entitlement_shares s JOIN core.organizations o ON o.id = s.partner_org_id WHERE s.entitlement_id = $1 ORDER BY s.share_bps DESC, s.partner_org_id`, [ent.id])
     const list: Share[] = shares.map((s) => ({ partnerOrgId: s.partner_org_id, role: s.role, shareBps: s.share_bps }))

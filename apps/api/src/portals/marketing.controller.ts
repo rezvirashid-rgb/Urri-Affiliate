@@ -25,9 +25,9 @@ export class MarketingController {
     return this.read(me, async (tx) => ({
       // Courses, templates and material in one list, newest first. Percent signs in the search are plain text.
       items: await tx.rows(`WITH found AS (
-          SELECT c.id, c.kind, c.title, c.body, c.link, c.file_id, c.industry, c.created_at, c.product_id FROM partner_api.content c
-          UNION ALL SELECT c.id, 'course', c.title, c.summary, NULL, NULL, NULL, c.created_at, c.product_id FROM partner_api.courses c
-          UNION ALL SELECT t.id, 'template', t.name, t.headline, NULL, NULL, NULL, t.created_at, t.product_id FROM partner_api.design_templates t)
+          SELECT c.id, c.kind, c.title, c.body, c.link, c.file_id, c.industry, c.created_at, c.product_id, c.replaces_id IS NOT NULL AS updated FROM partner_api.content c
+          UNION ALL SELECT c.id, 'course', c.title, c.summary, NULL, NULL, NULL, c.created_at, c.product_id, false FROM partner_api.courses c
+          UNION ALL SELECT t.id, 'template', t.name, t.headline, NULL, NULL, NULL, t.created_at, t.product_id, false FROM partner_api.design_templates t)
         SELECT f.*, p.name AS product_name, p.slug, f.created_at > now() - interval '14 days' AS fresh FROM found f LEFT JOIN partner_api.products p ON p.id = f.product_id
         WHERE ($1::text IS NULL OR strpos(lower(concat_ws(' ', f.title, f.body, p.name, p.summary, f.industry)), lower($1)) > 0) AND ($2::uuid IS NULL OR f.product_id = $2) AND ($3::text IS NULL OR f.kind = $3)
           AND ($4::text IS NULL OR f.industry = $4 OR $4 = ANY (p.industries)) ORDER BY f.created_at DESC, f.title LIMIT 200`, [f.q ?? null, f.product ?? null, f.kind ?? null, f.industry ?? null]),

@@ -1,6 +1,6 @@
 import type { Tx } from '@app/db'
 import { WORKFLOW_TEMPLATES } from '@app/domain'
-import { Controller, Get, HttpCode, Inject, Post, Put } from '@nestjs/common'
+import { Controller, Get, HttpCode, Inject, Post, Put, Param } from '@nestjs/common'
 import { AccountsService } from '../customers/accounts.service.ts'
 import { z } from 'zod'
 import { OrdersService } from '../billing/orders.service.ts'
@@ -41,7 +41,8 @@ const Settle = z.discriminatedUnion('status', [z.object({ status: z.literal('pai
 const QuoteDecision = z.discriminatedUnion('status', [z.object({ status: z.literal('approved'), taxBps: bps.optional(), note: optionalText(500) }), z.object({ status: z.literal('rejected'), note: text(500) })])
 
 /** The platform team's workspace. Everything here sees both sides. */
-const Campaign = z.object({ productId: uuid, title: text(120), terms: text(4000), eligibility: optionalText(1000), specialRules: optionalText(2000), startsOn: z.iso.date('Choose a start date'), endsOn: z.iso.date('Choose an end date') })
+const Campaign = z.object({ productId: uuid, title: text(120), terms: text(4000), eligibility: optionalText(1000), specialRules: optionalText(2000), startsOn: z.iso.date('Choose a start date'), endsOn: z.iso.date('Choose an end date'),
+  needsApproval: z.boolean().default(false), maxPartners: z.coerce.number().int().min(1).max(100_000).optional(), rateBps: bps.min(1).optional(), targetKind: z.enum(['leads', 'wins']).optional(), targetCount: z.coerce.number().int().min(1).max(100_000).optional(), overrideReason: optionalText(500) })
 @Audience('platform') @Controller('desk')
 export class DeskController {
   constructor(@Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
@@ -101,10 +102,14 @@ export class DeskController {
   @Put('products/:id/availability') @Roles() @HttpCode(204) availability(@Me() me: Actor, @Id() id: string, @Input(z.object({ availability: z.enum(['active', 'unavailable', 'paused', 'discontinued']) })) b: { availability: 'active' | 'unavailable' | 'paused' | 'discontinued' }) { return this.catalogue.setAvailability(me, id, b.availability) }
   @Get('campaigns') campaigns() {
     return this.db.system(async (tx) => ({
-      campaigns: await tx.rows(`SELECT c.id, c.product_id, c.title, c.terms, c.eligibility, c.special_rules, c.starts_on::text, c.ends_on::text, p.name AS product_name FROM core.campaigns c JOIN core.products p ON p.id = c.product_id ORDER BY c.ends_on DESC`),
+      campaigns: await tx.rows(`SELECT c.id, c.product_id, c.title, c.terms, c.eligibility, c.special_rules, c.starts_on::text, c.ends_on::text, c.needs_approval, c.max_partners, c.rate_bps, c.target_kind, c.target_count, p.name AS product_name FROM core.campaigns c JOIN core.products p ON p.id = c.product_id ORDER BY c.ends_on DESC`),
       products: await tx.rows(`SELECT id, name FROM core.products WHERE status = 'published' ORDER BY name`),
+      joins: await tx.rows(`SELECT j.campaign_id, j.org_id, o.name AS partner, j.status, j.requested_at FROM core.campaign_joins j JOIN core.organizations o ON o.id = j.org_id ORDER BY j.requested_at`),
+      partners: await tx.rows(`SELECT DISTINCT ps.product_id, o.id, o.name FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id WHERE ps.status = 'approved' ORDER BY o.name`),
     }))
   }
+  @Post('campaigns/:id/joins/:orgId') @Roles() @HttpCode(204) decideJoin(@Me() me: Actor, @Id() id: string, @Param('orgId') orgId: string, @Input(z.object({ approve: z.enum(['yes', 'no']), note: optionalText(300) })) b: { approve: 'yes' | 'no'; note?: string }) { return this.catalogue.decideJoin(me, id, uuid.parse(orgId), b.approve === 'yes', b.note) }
+  @Put('campaigns/:id/target') @Roles() @HttpCode(204) target(@Id() id: string, @Input(z.object({ orgId: uuid, count: z.coerce.number().int().min(1).max(100_000) })) b: { orgId: string; count: number }) { return this.catalogue.setTarget(id, b.orgId, b.count) }
   @Post('campaigns') @Roles() @HttpCode(204) addCampaign(@Me() me: Actor, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.catalogue.saveCampaign(me, b) }
   @Put('campaigns/:id') @Roles() @HttpCode(204) editCampaign(@Me() me: Actor, @Id() id: string, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.catalogue.saveCampaign(me, { ...b, id }) }
   @Put('products/:id/fulfilment') @Roles() @HttpCode(204) async fulfilment(@Me() me: Actor, @Id() id: string, @Input(z.object({ days: z.coerce.number().int().min(1).max(730).optional(), steps: z.array(text(200)).max(12).default([]) })) b: { days?: number; steps: string[] }) {

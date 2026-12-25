@@ -1,9 +1,9 @@
 import { formatMoney } from '@app/domain'
 import type { Row, Tx } from '@app/db'
-import { checkMargin, type CommissionPolicy, type SupplyTerms, screenText, supplierIdentifiers } from '@app/domain'
+import { checkMargin, type CommissionPolicy, type SupplyTerms, screenText, supplierIdentifiers, withCampaignRate } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import type { z } from 'zod'
-import { type Actor, Clock, Db, must, notify, recordEvent, requireActive, RuleError, setting, toJson } from '../shared/core.ts'
+import { notifyDesk, type Actor, Clock, Db, must, notify, recordEvent, requireActive, RuleError, setting, toJson } from '../shared/core.ts'
 import { buildPolicy, money, type PolicyInput, readPolicy } from './policy.ts'
 import { workflowNamed } from './workflows.ts'
 
@@ -133,7 +133,7 @@ export class CatalogueService {
       const { offer, policy } = await this.current(tx, productId)
       if (offer.pricing_model === 'share') throw new RuleError('The supplier sets this price. Add their new price, then replace the supplier.')
       const price = money(priceText, offer.currency)
-      await this.guard(tx, actor, price, offer, policy, overrideReason)
+      await this.guard(tx, actor, price, offer, policy, overrideReason, productId)
       await this.oneAtATime(tx, productId, 'commission_policies')
       await this.addPrice(tx, actor, productId, price, overrideReason, from)
     })
@@ -144,7 +144,7 @@ export class CatalogueService {
     await this.db.system(async (tx) => {
       const { offer, price } = await this.current(tx, productId)
       const policy = buildPolicy(input, offer.currency)
-      await this.guard(tx, actor, price, offer, policy, overrideReason)
+      await this.guard(tx, actor, price, offer, policy, overrideReason, productId)
       await this.oneAtATime(tx, productId, 'price_versions')
       const later = this.later(from)
       const v = await must(tx.row(
@@ -171,7 +171,7 @@ export class CatalogueService {
     if (next.pricing_model !== old.pricing_model && (await tx.row(`SELECT 1 FROM core.product_options WHERE product_id = $1 AND active`, [productId]))) throw new RuleError('The new offer is priced in a different way. Retire the product options first, then add them again.')
     if (next.pricing_model !== old.pricing_model && input.moveExisting && (await tx.row(`SELECT 1 FROM core.orders WHERE product_id = $1 AND status = 'active' AND quote_id IS NOT NULL`, [productId]))) throw new RuleError('Customers with an accepted quote cannot move to an offer that is priced in a different way')
     const price = next.pricing_model === 'share' ? (next.list_price_minor as bigint) : oldPrice
-    await this.guard(tx, actor, price, next, policy, input.overrideReason)
+    await this.guard(tx, actor, price, next, policy, input.overrideReason, product.id)
 
     await tx.rows(`UPDATE core.product_sources SET active_to = now() WHERE product_id = $1 AND active_to IS NULL`, [productId])
     await tx.rows(`INSERT INTO core.product_sources (product_id, offer_id) VALUES ($1, $2)`, [productId, offerId])
@@ -207,8 +207,10 @@ export class CatalogueService {
     return { product, offer, price, policy }
   }
 
-  private async guard(tx: Tx, actor: Actor, price: bigint, offer: Row, policy: CommissionPolicy, overrideReason?: string): Promise<void> {
-    const r = checkMargin(price, termsOf(offer), policy, { minMarginBps: await setting(tx, 'min_margin_bps'), gatewayAllowanceBps: await setting(tx, 'gateway_allowance_bps') })
+  private async guard(tx: Tx, actor: Actor, price: bigint, offer: Row, policy: CommissionPolicy, overrideReason?: string, productId?: string): Promise<void> {
+    // A running or coming campaign may pay more than the terms do, so it counts too.
+    const campaign = productId ? (await tx.row(`SELECT max(rate_bps) AS bps FROM core.campaigns WHERE product_id = $1 AND ends_on >= $2::date`, [productId, this.clock.now()]))?.bps : null
+    const r = checkMargin(price, termsOf(offer), withCampaignRate(policy, campaign), { minMarginBps: await setting(tx, 'min_margin_bps'), gatewayAllowanceBps: await setting(tx, 'gateway_allowance_bps') })
     if (r.ok) return
     if (!overrideReason) throw new RuleError(`Margin too low: ${Number((r.marginMinor * 10_000n) / r.priceMinor) / 100}% after costs, minimum ${Number((r.requiredMarginMinor * 10_000n) / r.priceMinor) / 100}%. Change the price or commission, or give a reason to override.`)
     if (actor.role !== 'admin' && actor.role !== 'finance') throw new RuleError('Only finance or an admin can accept a price below the minimum margin')
@@ -229,18 +231,62 @@ export class CatalogueService {
       await recordEvent(tx, actor, { type: 'product.availability_changed', subject: ['product', productId], summary: `Product ${availability}`, details: { from: p.availability, to: availability } })
     })
   }
-  async saveCampaign(actor: Actor, c: { id?: string; productId: string; title: string; terms: string; eligibility?: string; specialRules?: string; startsOn: string; endsOn: string }): Promise<void> {
+  async saveCampaign(actor: Actor, c: { id?: string; productId: string; title: string; terms: string; eligibility?: string; specialRules?: string; startsOn: string; endsOn: string; needsApproval: boolean; maxPartners?: number; rateBps?: number; targetKind?: 'leads' | 'wins'; targetCount?: number; overrideReason?: string }): Promise<void> {
+    if (!c.targetKind !== !c.targetCount) throw new RuleError('A target needs both what is counted and how many')
+    if (c.maxPartners && !c.needsApproval) throw new RuleError('A limit on partners needs joining to be approved')
     if (c.endsOn < c.startsOn) throw new RuleError('The end date is before the start date')
     await this.db.system(async (tx) => {
       const p = await must(tx.row(`SELECT name FROM core.products WHERE id = $1`, [c.productId]), 'Product')
+      if (c.rateBps) {
+        const now = await this.current(tx, c.productId)
+        if (!now.policy.components.some((x) => x.kind === 'percent')) throw new RuleError('This product pays no percentage commission, so a campaign rate cannot apply')
+        await this.guard(tx, actor, now.price, now.offer, withCampaignRate(now.policy, c.rateBps), c.overrideReason)
+      }
       const v = [c.productId, c.title, c.terms, c.eligibility ?? null, c.specialRules ?? null, c.startsOn, c.endsOn]
       const row = c.id
         ? await must(tx.row(`UPDATE core.campaigns SET product_id = $1, title = $2, terms = $3, eligibility = $4, special_rules = $5, starts_on = $6, ends_on = $7 WHERE id = $8 RETURNING id`, [...v, c.id]), 'Campaign')
         : await must(tx.row(`INSERT INTO core.campaigns (product_id, title, terms, eligibility, special_rules, starts_on, ends_on, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, [...v, actor.userId]), 'Campaign')
+      await tx.rows(`UPDATE core.campaigns SET needs_approval = $2, max_partners = $3, rate_bps = $4, target_kind = $5, target_count = $6 WHERE id = $1`, [row.id, c.needsApproval, c.maxPartners ?? null, c.rateBps ?? null, c.targetKind ?? null, c.targetCount ?? null])
       if (!c.id) await this.tellSellers(tx, c.productId, `New campaign for ${p.name}: ${c.title}, until ${c.endsOn}.`, 'campaigns')
       await recordEvent(tx, actor, { type: c.id ? 'campaign.changed' : 'campaign.created', subject: ['campaign', row.id], summary: `Campaign "${c.title}" ${c.id ? 'changed' : 'created'}`, details: { startsOn: c.startsOn, endsOn: c.endsOn } })
     })
   }
+  /** Asks to take part in a campaign that needs approval. */
+  async joinCampaign(actor: Actor, id: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      await requireActive(tx, actor)
+      const c = await must(tx.row(`SELECT * FROM core.campaigns WHERE id = $1 FOR UPDATE`, [id]), 'Campaign')
+      if (!c.needs_approval) throw new RuleError('This campaign is open to everyone who sells the product. There is nothing to join.')
+      if (!(await tx.row(`SELECT 1 FROM core.partnerships WHERE product_id = $1 AND partner_org_id = $2 AND status = 'approved'`, [c.product_id, actor.orgId]))) throw new RuleError('You need approval to sell this product first')
+      if (await tx.row(`SELECT 1 FROM core.campaigns WHERE id = $1 AND ends_on < $2::date`, [id, this.clock.now()])) throw new RuleError('This campaign has ended')
+      await this.assertPlace(tx, c)
+      const done = await tx.row(`INSERT INTO core.campaign_joins (campaign_id, org_id, requested_by, requested_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING org_id`, [id, actor.orgId, actor.userId, this.clock.now()])
+      if (!done) throw new RuleError('You have already asked to join this campaign')
+      await notifyDesk(tx, { title: `${actor.orgName} asked to join the campaign "${c.title}"` })
+      await recordEvent(tx, actor, { type: 'campaign.join_requested', subject: ['campaign', id], summary: 'Asked to join a campaign' })
+    })
+  }
+  async decideJoin(actor: Actor, id: string, orgId: string, approve: boolean, note?: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      const c = await must(tx.row(`SELECT * FROM core.campaigns WHERE id = $1 FOR UPDATE`, [id]), 'Campaign')
+      if (approve) await this.assertPlace(tx, c)
+      await must(tx.row(`UPDATE core.campaign_joins SET status = $3, decided_by = $4, decided_at = $5, note = $6 WHERE campaign_id = $1 AND org_id = $2 AND status = 'requested' RETURNING org_id`, [id, orgId, approve ? 'approved' : 'declined', actor.userId, this.clock.now(), note ?? null]), 'Request')
+      await notify(tx, { orgId, action: 'catalogue', category: 'campaigns', title: approve ? `You joined the campaign "${c.title}"` : `Your request to join "${c.title}" was not accepted`, email: true })
+      await recordEvent(tx, actor, { type: `campaign.join_${approve ? 'approved' : 'declined'}`, subject: ['campaign', id], summary: `Campaign request ${approve ? 'approved' : 'declined'}` })
+    })
+  }
+  private async assertPlace(tx: Tx, c: Row): Promise<void> {
+    if (!c.max_partners) return
+    const { n } = await must(tx.row(`SELECT count(*)::int AS n FROM core.campaign_joins WHERE campaign_id = $1 AND status = 'approved'`, [c.id]), 'Campaign')
+    if (n >= c.max_partners) throw new RuleError('This campaign has no places left')
+  }
+  async setTarget(id: string, orgId: string, count: number): Promise<void> {
+    await this.db.system(async (tx) => {
+      await must(tx.row(`SELECT 1 FROM core.campaigns WHERE id = $1 AND target_kind IS NOT NULL`, [id]), 'Campaign with a target')
+      await tx.rows(`INSERT INTO core.campaign_targets (campaign_id, org_id, target_count) VALUES ($1, $2, $3) ON CONFLICT (campaign_id, org_id) DO UPDATE SET target_count = $3`, [id, orgId, count])
+    })
+  }
+
   /** A week and a day before a campaign ends. */
   async campaignEndings(tx: Tx, today: Date): Promise<void> {
     for (const [column, days, words] of [['warned_day', 1, 'ends tomorrow'], ['warned_week', 7, 'ends within a week']] as const) {
