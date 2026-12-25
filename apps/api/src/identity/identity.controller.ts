@@ -58,6 +58,9 @@ export class IdentityController {
     const r = (await this.db.system((tx) => tx.row(`SELECT o.status, o.account_type, u.address, o.status_reason, o.reactivation_asked_at, o.close_asked_at, to_char(u.date_of_birth, 'YYYY-MM-DD') AS date_of_birth, u.email, u.phone, u.notify_email, u.email_verified_at IS NOT NULL AS verified, (SELECT count(*)::int FROM core.notifications n WHERE n.user_id = u.id AND n.read_at IS NULL) AS unread FROM core.organizations o, core.users u WHERE o.id = $1 AND u.id = $2`, [me.orgId, me.userId])))!
     return { id: me.userId, name: me.userName, email: r.email, phone: r.phone, notifyEmail: r.notify_email, emailVerified: r.verified, setUpTwoStep: !!me.setUpTwoStep, unread: r.unread, orgName: me.orgName, orgId: me.orgId, accountType: r.account_type, statusReason: r.status_reason, reactivationAskedAt: r.reactivation_asked_at, closeAskedAt: r.close_asked_at, address: r.address, dateOfBirth: r.date_of_birth, accounts: await this.identity.accounts(me.userId), kind: me.kind, role: me.role, can: me.can ?? [], orgStatus: r.status }
   }
+  @Put('me/language') @HttpCode(204) async language(@Me() me: Actor<OrgKind>, @Input(z.object({ language: z.enum(['en', 'bn']) })) b: { language: string }) {
+    await this.db.system((tx) => tx.rows(`UPDATE core.users SET language = $2 WHERE id = $1`, [me.userId, b.language]))
+  }
   @Put('me') @HttpCode(204) async profile(@Me() me: Actor<OrgKind>, @Input(Person) b: z.infer<typeof Person>) {
     await this.db.system((tx) => tx.rows(`UPDATE core.users SET name = $2, phone = $3, notify_email = $4, address = $5, date_of_birth = $6 WHERE id = $1`, [me.userId, b.name, b.phone ?? null, b.notifyEmail, b.address ?? null, b.dateOfBirth ?? null]))
   }

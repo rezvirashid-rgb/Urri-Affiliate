@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Harness, type Json } from './harness.ts'
 import { toPdf } from '../src/insights/pdf.ts'
+import { queueEmail } from '../src/shared/core.ts'
 import { toXlsx } from '../src/insights/xlsx.ts'
 
 describe('notices, refusals, complaints, documents', () => {
@@ -106,4 +107,20 @@ describe('the team', () => {
     expect(await h.admin.no('POST', '/desk/campaigns', {})).toMatch(/does not include/)
   })
 
+})
+
+describe('Bangla', () => {
+  const h = new Harness()
+  const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params))
+  beforeAll(async () => { await h.start('partner_platform_test_notices') })
+  afterAll(() => h.stop())
+
+  it('emails a person who reads Bangla in Bangla', async () => {
+    const partner = await h.org('partner')
+    await partner.ok('PUT', '/auth/me/language', { language: 'bn' })
+    await h.admin.ok('GET', `/desk/organizations/${partner.id}/screen`)
+    const [{ email }] = await sql(`SELECT u.email FROM core.users u JOIN core.memberships m ON m.user_id = u.id WHERE m.org_id = $1`, [partner.id]) as any
+    await h.db.system((tx) => queueEmail(tx, { to: email, template: 'update', values: { title: 'You can now sell Route Planner' } }))
+    expect((await sql(`SELECT subject FROM core.outbox WHERE recipient = $1 ORDER BY created_at DESC LIMIT 1`, [email]))[0]!.subject).toBe('আপনি এখন Route Planner বিক্রি করতে পারেন')
+  })
 })

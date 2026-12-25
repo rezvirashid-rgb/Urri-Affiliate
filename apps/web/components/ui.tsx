@@ -5,7 +5,8 @@ import type { Me, Row } from '@/lib/api.ts'
 import { homeOf, me, PLATFORM } from '@/lib/api.ts'
 import { signOut, switchAccount } from '@/lib/actions.ts'
 import { redirect } from 'next/navigation'
-import { translator } from '@/lib/i18n.ts'
+import { Bangla } from '@/components/bangla.tsx'
+import { lang, translator } from '@/lib/i18n.ts'
 import { Field, Form, Open } from './form.tsx'
 import { DataTable } from './table.tsx'
 import { Toaster } from './toast.tsx'
@@ -63,6 +64,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   </>
   return (
     <div className="book">
+      {kind === 'partner' && (await lang()) === 'bn' && <Bangla />}
       <aside className="spine">
         <Link href="/" className="brand">{PLATFORM}</Link>
         <SideNav sections={sections} />

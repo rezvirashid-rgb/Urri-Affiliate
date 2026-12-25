@@ -70,6 +70,9 @@ export async function signOut(): Promise<void> {
 }
 
 export async function setLanguage(form: FormData): Promise<void> {
-  ;(await cookies()).set('lang', form.get('lang') === 'bn' ? 'bn' : 'en', { sameSite: 'lax', path: '/', maxAge: 365 * 86_400 })
+  const language = form.get('lang') === 'bn' ? 'bn' : 'en'
+  // Emails follow the same choice. The screens change even if this cannot be saved just now.
+  await api('/auth/me/language', { method: 'PUT', body: { language } }).catch(() => null)
+  ;(await cookies()).set('lang', language, { sameSite: 'lax', path: '/', maxAge: 365 * 86_400 })
   revalidatePath('/', 'layout')
 }
