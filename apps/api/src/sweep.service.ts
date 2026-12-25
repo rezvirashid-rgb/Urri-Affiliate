@@ -1,3 +1,4 @@
+import { remindOverdue } from './portals/office.controller.ts'
 import { CalendarService } from './booking/calendar.service.ts'
 import { SigningService } from './files/signing.service.ts'
 import { CheckoutService } from './billing/checkout.service.ts'
@@ -52,6 +53,7 @@ export class SweepService {
     const released = await job('releases', (tx) => this.payouts.release(tx))
     const fees = await job('plan_fees', (tx) => this.payouts.chargePlans(tx))
     await job('gateway_payments', () => this.checkout.recheck())
+    await job('overdue', () => remindOverdue(this.db, this.clock.now()))
     await job('calendars', () => this.calendars.sync())
     await job('signatures', () => this.signing.collect())
     await job('quotes', (tx) => this.quotes.expire(tx))

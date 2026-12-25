@@ -58,6 +58,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
     return tabs.length ? [{ label: t(label), icon, tabs, also }] : []
   })
   const account = <>
+    {kind === 'platform' && <form action="/desk/search" role="search"><input type="search" name="q" aria-label="Search everything" placeholder="Search" minLength={2} required /></form>}
     {kind === 'partner' && <><TopLink href="/partner/support" label={t('Help')} icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label={t('Account')} icon="settings" />}</>}
     <TopLink href={`${home}/profile`} label={user.name} icon="account" />
     <form action={signOut}><button className="plain">{t('Sign out')}</button></form>
