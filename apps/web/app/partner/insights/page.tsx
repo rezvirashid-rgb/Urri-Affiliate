@@ -1,3 +1,4 @@
+import { ReportEmails } from '@/components/report-emails.tsx'
 import Link from 'next/link'
 import { Funnel, Lengths, Months, Tiles } from '@/components/charts.tsx'
 import { Exports } from '@/components/office.tsx'
@@ -38,5 +39,6 @@ export default async function Results({ searchParams }: { searchParams: Promise<
     <div className="split"><div><section><h2>Needs your attention</h2>{r.next.length === 0 ? <Empty>Every open deal had contact in the last week.</Empty> : <ul className="todo">{r.next.map((n: Row) => <li key={n.id}><Link href={`/partner/deals/${n.id}`}>{n.customer_name}</Link><small>No activity for {n.idle} days</small></li>)}</ul>}</section>
       <section><h2>Renewals in the next 90 days</h2><Table cols={['Customer', 'Renews on', 'Rating']} empty="None." rows={r.renewals.map((x: Row) => [<><Link href={`/partner/deals/${x.opportunity_id}`}>{x.customer_name}</Link><small>{x.product_name}</small></>, day(x.renews_at), <Stars key="s" v={x.stars} />])} /></section></div>
       <div><section><h2>Leading partners</h2><Table cols={['Place', 'Partner', { label: 'Won', num: true }]} empty="The list starts with the first sale." rows={r.ranking.map((x: Row) => [x.place, <>{x.mine ? <strong>{x.name} (you)</strong> : x.name}<small>{countryName(x.country)}</small></>, x.won])} /></section></div></div>
+    <ReportEmails />
     <Exports base="/partner" lists={[['leads', 'Leads'], ['deals', 'Deals'], ['customers', 'Customers'], ['earnings', 'Earnings']]} /></>
 }

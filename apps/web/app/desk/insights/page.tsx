@@ -1,3 +1,4 @@
+import { ReportEmails } from '@/components/report-emails.tsx'
 import Link from 'next/link'
 import { Funnel, Lengths, Months, Tiles } from '@/components/charts.tsx'
 import { Exports } from '@/components/office.tsx'
@@ -22,5 +23,6 @@ export default async function Results() {
       <section><h2>Quiet partners</h2>{r.quiet.length === 0 ? <Empty>Everyone was active in the last 60 days.</Empty> : <ul className="todo">{r.quiet.map((p: Row) => <li key={p.id}><Link href={`/desk/organizations/${p.id}`}>{p.name}</Link><small>{p.last_active ? `Last active ${day(p.last_active)}` : 'Never active'}</small></li>)}</ul>}</section>
       <section><h2>Why deals were lost</h2><Lengths empty="No lost deals." rows={r.lost.map((l: Row) => ({ label: l.reason ?? 'Not given', value: l.deals }))} /></section>
       <section><h2>Sales assistant</h2><p>{r.assistant.uses} drafts in the last 30 days, {Number(r.assistant.tokens).toLocaleString('en-GB')} tokens.</p></section></div></div>
+    <ReportEmails />
     <Exports base="" lists={[['invoices', 'Invoices'], ['payables', 'Amounts owed'], ['payouts', 'Payouts'], ['ledger', 'Accounting entries'], ['leads', 'Leads']]} /></>
 }
