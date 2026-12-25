@@ -89,6 +89,10 @@ export class SweepService {
     const gone = `contact_name = 'Removed', contact_email = 'removed@example.invalid', contact_phone = NULL`
     await tx.rows(`UPDATE core.leads l SET ${gone}, notes = NULL, website = NULL WHERE l.status IN ('rejected', 'expired') AND l.submitted_at < $1 AND l.contact_name <> 'Removed' AND NOT EXISTS (SELECT 1 FROM core.opportunities o WHERE o.lead_id = l.id)`, [before])
     await tx.rows(`UPDATE core.enquiries e SET ${gone}, message = 'Removed', website = NULL WHERE e.created_at < $1 AND e.contact_name <> 'Removed' AND NOT EXISTS (SELECT 1 FROM core.leads l WHERE l.enquiry_id = e.id AND l.contact_name <> 'Removed')`, [before])
+    // A lost deal that never became an order.
+    const lost = `FROM core.opportunities o WHERE o.stage_type = 'lost' AND o.closed_at < $1 AND NOT EXISTS (SELECT 1 FROM core.orders r WHERE r.opportunity_id = o.id)`
+    await tx.rows(`UPDATE core.demos d SET contact_name = 'Removed', contact_email = 'removed@example.invalid' ${lost} AND o.id = d.opportunity_id AND d.contact_name <> 'Removed'`, [before])
+    await tx.rows(`UPDATE core.leads l SET ${gone}, notes = NULL, website = NULL ${lost} AND o.lead_id = l.id AND l.contact_name <> 'Removed'`, [before])
     await tx.rows(`DELETE FROM core.prospect_contacts c USING core.prospects p WHERE p.id = c.prospect_id AND p.status = 'not_now' AND p.created_at < $1`, [before])
   }
 

@@ -76,6 +76,17 @@ describe('sign-in protection', () => {
     expect((await desk(`SELECT count(*)::int AS n FROM core.rate_limits WHERE key LIKE '%@%'`))[0]!.n).toBe(0)
   })
 
+  it('forgets the contact of an old lost deal that had no order', async () => {
+    const product = await h.product(), partner = await h.partnerFor(product.id)
+    const deal = await h.deal(partner, product.id)
+    await desk(`UPDATE core.opportunities SET stage_type = 'lost', closed_at = '2020-01-01' WHERE id = $1`, [deal])
+    const name = async () => (await desk(`SELECT l.contact_name FROM core.leads l JOIN core.opportunities o ON o.lead_id = l.id WHERE o.id = $1`, [deal]))[0]!.contact_name
+    await h.admin.ok('PUT', '/desk/settings', { key: 'retention_years', value: 3 })
+    expect((await h.sweep()).failed).toEqual([])
+    expect(await name()).toBe('Removed')
+    await h.admin.ok('PUT', '/desk/settings', { key: 'retention_years', value: 0 })
+  })
+
   it('stops one address guessing across many accounts', async () => {
     const attempt = (email: string) => h.call('POST', '/auth/login', { email, password: 'wrong-password' })
     const before = process.env.RATE_LIMITS
