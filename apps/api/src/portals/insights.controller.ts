@@ -9,7 +9,7 @@ import { type Actor, RuleError } from '../shared/core.ts'
 import { Audience, Can, Input, Me, optionalText, Query, uuid } from '../shared/http.ts'
 
 const Ask = z.object({ purpose: z.enum(PURPOSES), productId: uuid.optional(), dealId: uuid.optional(), question: optionalText(2000), language: optionalText(40) })
-const MONEY = ['earnings', 'payouts', 'invoices', 'payables', 'ledger', 'allocations', 'member-payments']
+const MONEY = ['earnings', 'payouts', 'invoices', 'payables', 'ledger', 'journal', 'allocations', 'member-payments']
 const day = z.iso.date().optional()
 const Range = z.object({ from: day, to: day })
 

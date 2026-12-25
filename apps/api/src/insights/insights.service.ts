@@ -193,11 +193,12 @@ const EXPORTS: Record<Actor['kind'], Record<string, string>> = {
     payables: `SELECT y.created_at AS date, o.name AS organization, y.kind, i.ref AS invoice, y.currency, y.amount_minor AS amount, y.status, y.explanation FROM core.payables y JOIN core.organizations o ON o.id = y.org_id LEFT JOIN core.invoices i ON i.id = y.invoice_id ORDER BY y.created_at`,
     payouts: `SELECT p.ref, p.created_at AS created, p.paid_at AS paid, o.name AS organization, p.currency, p.amount_minor AS amount, p.tax_minor AS tax_withheld, p.status, p.bank_reference FROM core.payouts p JOIN core.organizations o ON o.id = p.org_id ORDER BY p.created_at`,
     ledger: `SELECT t.posted_at AS date, e.code AS entity, t.kind, l.account, o.name AS organization, t.currency, l.amount_minor AS amount FROM core.ledger_entries l JOIN core.ledger_transactions t ON t.id = l.transaction_id JOIN core.legal_entities e ON e.id = t.entity_id LEFT JOIN core.organizations o ON o.id = l.org_id ORDER BY t.posted_at, t.id`,
+    journal: `SELECT t.posted_at AS date, t.id AS entry, e.code AS entity, t.kind, l.account, o.name AS organization, t.currency, greatest(l.amount_minor, 0) AS debit, greatest(-l.amount_minor, 0) AS credit FROM core.ledger_entries l JOIN core.ledger_transactions t ON t.id = l.transaction_id JOIN core.legal_entities e ON e.id = t.entity_id LEFT JOIN core.organizations o ON o.id = l.org_id ORDER BY t.posted_at, t.id, l.id`,
     leads: `SELECT l.ref, l.submitted_at AS date, p.name AS product, l.company_name AS company, l.country, l.industry, o.name AS partner, l.status, l.score, array_to_string(l.risks, '; ') AS risks FROM core.leads l JOIN core.products p ON p.id = l.product_id JOIN core.organizations o ON o.id = l.partner_org_id ORDER BY l.submitted_at`,
   },
 }
 
-const decimal = (v: bigint, currency = 'USD'): string => {
+export const decimal = (v: bigint, currency = 'USD'): string => {
   const exp = exponentOf(currency), digits = (v < 0n ? -v : v).toString().padStart(exp + 1, '0')
   return `${v < 0n ? '-' : ''}${digits.slice(0, digits.length - exp)}${exp ? `.${digits.slice(-exp)}` : ''}`
 }

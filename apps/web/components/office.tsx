@@ -214,9 +214,10 @@ export async function News({ base, group }: { base: P['base'] | '/desk'; group?:
 /** Links to twelve monthly statements and to the lists as spreadsheets. */
 export async function Exports({ base, lists }: { base: string; lists: Array<[string, string]> }) {
   // Statements and money lists are only for people who handle money.
-  const money = (await me())!.can.includes('money'), shown = money ? lists : lists.filter(([k]) => !['earnings', 'payouts', 'invoices', 'payables', 'ledger'].includes(k))
+  const money = (await me())!.can.includes('money'), shown = money ? lists : lists.filter(([k]) => !['earnings', 'payouts', 'invoices', 'payables', 'ledger', 'journal'].includes(k))
   const now = new Date(), months = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)))
   return <section><h2>Statements and spreadsheets</h2><p className="moves">{base && money && months.map((m) => <Link key={m.toISOString()} href={`${base}/statements/${m.toISOString().slice(0, 7)}`}>{m.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</Link>)}</p>
+    {money && base === '/partner' && <p className="moves"><a href="/download/account/tax-certificate">Tax withheld this tax year</a><a href={`/download/account/tax-certificate?year=${now.getUTCFullYear() - (now.getUTCMonth() < 6 ? 2 : 1)}`}>Last tax year</a></p>}
     <p className="moves">{shown.map(([k, l]) => <a key={k} href={`/download/insights/export/${k}`}>{l} as a spreadsheet</a>)}</p></section>
 }
 export async function Statement({ month }: { month: string }) {
