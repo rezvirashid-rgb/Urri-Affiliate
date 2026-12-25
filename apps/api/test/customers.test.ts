@@ -139,4 +139,18 @@ describe('direct sales', () => {
     h.advance(400); await h.sweep()
     expect((await h.admin.ok('GET', `/desk/deals/${own.dealId}`)).deal.stage_type).toBe('open')
   })
+
+  it('someone who asks twice stays one customer in the partner list, with both questions', async () => {
+    const { id } = await h.product(terms), slug = await slugOf(id), partner = await h.partnerFor(id)
+    const { code } = (await partner.ok('POST', '/partner/links', { productId: id, campaign: 'Twice' }).then(() => partner.ok('GET', '/partner/prospects'))).links[0]
+    const ask = (message: string, email: string) => h.call('POST', '/public/enquiries', { product: slug, code, companyName: 'Asks Twice', country: 'US', contactName: 'Pat', contactEmail: email, message, consent: true })
+    for (const [m, email] of [['For ten people', 'pat@twice.test'], ['Now for twelve', 'Pat@twice.test'], ['Someone else', 'other@twice.test']]) expect((await ask(m!, email!)).status).toBeLessThan(300)
+    const { prospects } = await partner.ok('GET', '/partner/prospects')
+    expect(prospects).toHaveLength(2)
+    const pat = prospects.find((p: Json) => /twelve/.test(p.requirement))
+    expect(pat.requirement).toBe('For ten people\n\nNow for twelve')
+    const page = await partner.ok('GET', `/partner/prospects/${pat.id}`)
+    expect(page.contacts).toHaveLength(1)
+    expect(page.conversations).toHaveLength(2)
+  })
 })

@@ -136,9 +136,16 @@ export class CrmService {
   private async give(tx: Tx, e: Row, partnerOrgId: string, product: string): Promise<void> {
     // A question that names the hidden supplier waits for the desk, here as well as in the conversation.
     const named = screenText(e.message, { supplierIdentifiers: await hiddenNames(tx, e.product_id) }).some((f) => f.kind === 'supplier_name')
-    const p = await must(tx.row(`INSERT INTO core.prospects (partner_org_id, name, country, website, requirement, origin, product_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [partnerOrgId, e.company_name, e.country, e.website, named ? 'Our team is checking this question. You will see it under Messages.' : e.message, e.link_id ? 'Referral link' : e.referred_by_customer_id ? 'Customer recommendation' : 'Platform enquiry', e.product_id, this.clock.now()]), 'Customer')
-    await tx.rows(`INSERT INTO core.prospect_contacts (prospect_id, name, email, phone, consent, consent_at) VALUES ($1, $2, $3, $4, true, $5)`, [p.id, e.contact_name, e.contact_email, e.contact_phone, this.clock.now()])
+    const need = named ? 'Our team is checking this question. You will see it under Messages.' : e.message, now = this.clock.now()
+    // Someone who asks again, or books after asking, stays one customer in the partner's list.
+    const known = await tx.row(`SELECT p.id, p.requirement, c.id AS contact_id FROM core.prospects p JOIN core.prospect_contacts c ON c.prospect_id = p.id WHERE p.partner_org_id = $1 AND lower(c.email) = lower($2) ORDER BY p.created_at DESC LIMIT 1 FOR UPDATE OF p`, [partnerOrgId, e.contact_email])
+    const p = known ?? await must(tx.row(`INSERT INTO core.prospects (partner_org_id, name, country, website, requirement, origin, product_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [partnerOrgId, e.company_name, e.country, e.website, need, e.link_id ? 'Referral link' : e.referred_by_customer_id ? 'Customer recommendation' : 'Platform enquiry', e.product_id, now]), 'Customer')
+    if (known) {
+      const all = known.requirement.includes(need) ? known.requirement : [known.requirement, need].filter(Boolean).join('\n\n')
+      await tx.rows(`UPDATE core.prospects SET requirement = $2, product_id = coalesce(product_id, $3), status = CASE status WHEN 'not_now' THEN 'new' ELSE status END WHERE id = $1`, [p.id, all, e.product_id])
+      await tx.rows(`UPDATE core.prospect_contacts SET phone = coalesce(phone, $2), consent = true, consent_at = CASE WHEN consent THEN consent_at ELSE $3 END WHERE id = $1`, [known.contact_id, e.contact_phone, now])
+    } else await tx.rows(`INSERT INTO core.prospect_contacts (prospect_id, name, email, phone, consent, consent_at) VALUES ($1, $2, $3, $4, true, $5)`, [p.id, e.contact_name, e.contact_email, e.contact_phone, now])
     await tx.rows(`UPDATE core.enquiries SET partner_org_id = $2, prospect_id = $3 WHERE id = $1`, [e.id, partnerOrgId, p.id])
     for (const t of ['conversations', 'demos']) await tx.rows(`UPDATE core.${t} SET partner_org_id = $2 WHERE enquiry_id = $1`, [e.id, partnerOrgId])
     await notify(tx, { orgId: partnerOrgId, action: 'leads', title: `New enquiry about ${product} from ${e.company_name}${e.wants_demo ? ', asking for a demo' : e.wants_quote ? ', asking for a quote' : ''}`, place: 'prospects', email: true })
