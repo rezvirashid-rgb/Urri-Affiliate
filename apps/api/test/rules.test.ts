@@ -1,0 +1,268 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { type Client, Harness, HIDDEN, type Json } from './harness.ts'
+
+/** What each side may not do, and how money waits. */
+const h = new Harness()
+let product: { id: string; supplier: Client; offerId: string }
+let partner: Client & { id: string }, rival: Client & { id: string }
+const later = (days: number) => new Date(h.now.getTime() + days * 86_400_000).toISOString()
+const quote = (over: Json = {}) => ({ quantity: 1, scope: 'All modules', terms: 'Paid each month', ...over })
+const quotesOf = async (deal: string) => (await h.admin.ok('GET', `/desk/deals/${deal}`)).quotes
+async function linkFor(email: string): Promise<{ token: string; quoteId?: string }> {
+  const m = await h.db.system((tx) => tx.row(`SELECT body FROM core.outbox WHERE recipient = $1 AND body LIKE '%/c/%' ORDER BY created_at DESC LIMIT 1`, [email]))
+  const x = /\/c\/([\w-]+)(?:\/quotes\/([\w-]+))?/.exec(m!.body)!
+  return { token: x[1]!, quoteId: x[2] }
+}
+const mailed = async (email: string, part: string) => new RegExp(`/${part}/([\\w-]+)`).exec((await h.db.system((tx) => tx.row(`SELECT body FROM core.outbox WHERE recipient = $1 AND body LIKE $2 ORDER BY created_at DESC LIMIT 1`, [email, `%/${part}/%`])))!.body)![1]!
+async function join(who: Client, email: string, role: string): Promise<Client> {
+  await who.ok('POST', '/account/team/invites', { email, role })
+  await h.call('POST', `/auth/invites/${await mailed(email, 'join')}`, { name: 'New Person', password: 'test-password-1' })
+  return h.login(email)
+}
+async function sent(deal: string, by: Client = h.admin, over: Json = { taxBps: 0 }) {
+  const { id } = await by.ok('POST', `/work/deals/${deal}/quotes`, quote(over))
+  await by.ok('POST', `/work/quotes/${id}/send`)
+  return id as string
+}
+
+beforeAll(async () => {
+  h.now = new Date()
+  await h.start('partner_platform_test_rules')
+  product = await h.product()
+  partner = await h.partnerFor(product.id)
+  rival = await h.partnerFor(product.id)
+}, 30_000)
+afterAll(() => h.stop())
+
+describe('quotes that need a decision', () => {
+  it('wait when the discount is above the limit, and only finance or an admin can go below the margin', async () => {
+    await h.admin.ok('PUT', `/desk/products/${product.id}`, { productType: 'saas', maxDiscountBps: 200 })
+    await h.admin.ok('POST', '/desk/tax-rates', { country: 'US', rateBps: 0, note: 'Test' })
+    const deal = await h.deal(partner, product.id)
+    expect(await partner.ok('POST', `/work/deals/${deal}/quotes`, quote({ discountBps: 200 }))).toMatchObject({ status: 'approved' })
+    const big = await partner.ok('POST', `/work/deals/${deal}/quotes`, quote({ discountBps: 1500 }))
+    expect(big).toMatchObject({ status: 'waiting_approval' })
+    expect(await partner.no('POST', `/work/quotes/${big.id}/send`)).toMatch(/waiting/)
+    const seen = JSON.stringify((await partner.ok('GET', `/partner/deals/${deal}`)).quotes)
+    expect(seen).not.toMatch(/margin/i)
+    expect((await quotesOf(deal))[0].approval_reasons).toEqual(expect.arrayContaining(['Discount above 2%']))
+    expect(await h.admin.no('POST', `/desk/quotes/${big.id}/decision`, { status: 'approved' })).toMatch(/reason/i)
+    expect(await rival.no('POST', `/work/deals/${deal}/quotes`, quote())).toMatch(/not found/i)
+  })
+
+  it('an expired quote or link opens nothing, and another customer\'s records stay closed', async () => {
+    const one = await h.deal(partner, product.id, { contactEmail: 'one@a.example' }), two = await h.deal(partner, product.id, { contactEmail: 'two@b.example' })
+    await sent(one); await sent(two)
+    const a = await linkFor('one@a.example'), b = await linkFor('two@b.example')
+    for (const path of [`quotes/${b.quoteId}`]) expect((await h.call('GET', `/portal/${a.token}/${path}`)).status).toBe(404)
+    expect((await h.call('POST', `/portal/${a.token}/quotes/${b.quoteId}/accept`, { name: 'X', title: 'Y', agree: true })).status).toBe(404)
+    expect((await h.call('POST', `/portal/${a.token}/tickets`, { kind: 'support', subject: 'x', body: 'y', dealId: two })).status).toBe(404)
+    expect((await h.call('GET', '/portal/not-a-real-link')).status).toBe(404)
+    h.advance(31); await h.sweep()
+    expect((await h.call('POST', `/portal/${a.token}/quotes/${a.quoteId}/accept`, { name: 'X', title: 'Y', agree: true })).status).toBe(422)
+    h.advance(160)
+    expect((await h.call('GET', `/portal/${a.token}`)).status).toBe(404)
+  })
+})
+
+describe('who may sell what', () => {
+  it('a lead inside someone else\'s exclusive area goes to the desk without naming them', async () => {
+    await h.admin.ok('POST', `/desk/products/${product.id}/exclusivities`, { partnerOrgId: rival.id, country: 'SG', endsAt: later(100) })
+    const reply = await partner.req('POST', '/partner/leads', h.lead(product.id, { country: 'SG' }))
+    expect(reply.status).toBe(201)
+    const mine = (await partner.req('GET', '/partner/leads')).text
+    const rivalName = (await rival.ok('GET', '/account')).account.name
+    expect(reply.text + mine).not.toContain(rivalName)
+    const row = (await h.admin.req('GET', '/desk/leads')).text
+    expect(row).toContain('has exclusivity here')
+  })
+
+  it('an invite-only product is invisible until the partner is invited', async () => {
+    const p = await h.product({ supplier: product.supplier, product: { name: 'Quiet Suite' } })
+    await h.admin.ok('PUT', `/desk/products/${p.id}`, { productType: 'saas', recruitment: 'invite' })
+    expect((await partner.req('GET', '/partner/products')).text).not.toContain('Quiet Suite')
+    await h.admin.ok('POST', `/desk/products/${p.id}/invitations`, { partnerOrgId: partner.id })
+    expect((await partner.req('GET', '/partner/products')).text).toContain('Quiet Suite')
+    expect((await rival.req('GET', '/partner/products')).text).not.toContain('Quiet Suite')
+  })
+
+  it('an enquiry without a partner waits for the desk to choose one who sells the product', async () => {
+    const { slug } = (await partner.ok('GET', '/partner/products')).products.find((p: Json) => p.id === product.id)
+    await h.call('POST', '/public/enquiries', { product: slug, companyName: 'Walk In', country: 'US', contactName: 'Wen', contactEmail: 'wen@walkin.example', message: 'Interested', consent: true })
+    const e = (await h.admin.ok('GET', '/desk/enquiries')).enquiries.find((x: Json) => x.company_name === 'Walk In')
+    expect(e.partner_org_id).toBeNull()
+    const stranger = await h.org('partner')
+    expect(await h.admin.no('POST', `/desk/enquiries/${e.id}/partner`, { partnerOrgId: stranger.id })).toBeTruthy()
+    await h.admin.ok('POST', `/desk/enquiries/${e.id}/partner`, { partnerOrgId: partner.id })
+    expect((await partner.ok('GET', '/partner/prospects')).prospects.map((p: Json) => p.name)).toContain('Walk In')
+    expect((await rival.ok('GET', '/partner/prospects')).prospects).toHaveLength(0)
+  })
+
+  it('the public directory and company page show only who agreed to be shown', async () => {
+    expect((await h.call('GET', '/public/partners')).body.partners).toHaveLength(0)
+    await partner.ok('PUT', '/account', { publicProfile: true, partnerType: 'agency', industries: ['Retail'], coverage: ['US'], about: 'We sell software' })
+    const [listed] = (await h.call('GET', '/public/partners?industry=retail')).body.partners
+    expect((await h.call('GET', `/public/partners/${listed.ref}`)).body).toMatchObject({ partner_type: 'agency' })
+    const ref = (await h.db.system((tx) => tx.row(`SELECT ref FROM core.organizations WHERE name = $1`, [HIDDEN.orgName])))!.ref
+    expect((await h.call('GET', `/public/companies/${ref}`)).status).toBe(404)
+  })
+})
+
+describe('teams and access', () => {
+  it('each role can do only its own part', async () => {
+    const sales = await join(partner, 'sales@p.test', 'sales'), money = await join(partner, 'money@p.test', 'finance'), marketing = await join(product.supplier, 'mkt@s.test', 'marketing')
+    const status = async (c: Client, m: string, p: string, b?: unknown) => (await c.req(m, p, b)).status
+    expect(await status(sales, 'GET', '/partner/earnings')).toBe(403)
+    expect(await status(sales, 'GET', '/insights')).toBe(403)
+    expect(await status(sales, 'POST', '/partner/leads', h.lead(product.id))).toBe(201)
+    expect(await status(money, 'GET', '/partner/earnings')).toBe(200)
+    expect(await status(money, 'POST', '/partner/leads', h.lead(product.id))).toBe(403)
+    expect(await status(marketing, 'GET', '/supplier/money')).toBe(403)
+    expect(await status(marketing, 'POST', `/supplier/offers/${product.offerId}/content`, { kind: 'faq', title: 'A', body: 'B' })).toBe(201)
+    expect(await status(sales, 'POST', '/account/team/invites', { email: 'x@y.test', role: 'admin' })).toBe(403)
+    expect(await status(partner, 'GET', '/desk/admin')).toBe(403)
+    expect(await status(partner, 'POST', '/work/demo-slots', { offerId: product.offerId, startsAt: later(5), minutes: 30, mode: 'online' })).toBeGreaterThanOrEqual(400)
+  })
+
+  it('a coordinator cannot touch money or the rules', async () => {
+    await h.admin.ok('POST', '/desk/staff', { email: 'co@platform.test', role: 'coordinator' })
+    await h.call('POST', `/auth/invites/${await mailed('co@platform.test', 'join')}`, { name: 'Co', password: 'test-password-1' })
+    const co = await h.login('co@platform.test')
+    for (const [m, p, b] of [['PUT', '/desk/settings', { key: 'min_margin_bps', value: 0 }], ['POST', '/desk/payouts', {}], ['POST', '/desk/plans', { kind: 'partner', name: 'X', monthly: '1', currency: 'USD' }], ['POST', '/desk/tax-rates', { country: 'US', rateBps: 0, note: 'x' }], ['POST', '/desk/staff', { email: 'z@z.test', role: 'admin' }], ['PUT', `/desk/organizations/${partner.id}/terms`, { planId: partner.id, withholdingBps: 0 }]] as const) expect((await co.req(m, p, b)).status, p).toBe(403)
+    expect((await co.req('GET', '/insights/export/ledger')).status).toBe(422)
+    expect((await co.req('GET', '/desk/quotes')).status).toBe(200)
+  })
+
+  it('a used link, a removed person and a revoked key stop working', async () => {
+    const token = await mailed('sales@p.test', 'join')
+    expect((await h.call('POST', `/auth/invites/${token}`, { name: 'Again', password: 'test-password-1' })).status).toBeGreaterThanOrEqual(400)
+    const sales = await h.login('sales@p.test')
+    const person = (await partner.ok('GET', '/account/team')).members.find((x: Json) => x.email === 'sales@p.test')
+    await partner.ok('DELETE', `/account/team/${person.id}`)
+    expect((await sales.req('GET', '/partner/home')).status).toBe(401)
+
+    expect(await partner.no('POST', '/account/api-keys', { name: 'Site' })).toMatch(/plan/)
+    const org = await h.admin.ok('GET', `/desk/organizations/${partner.id}`)
+    await h.admin.ok('PUT', `/desk/organizations/${partner.id}/terms`, { planId: org.plans.find((p: Json) => p.api_access).id, withholdingBps: 1000 })
+    const { key } = await partner.ok('POST', '/account/api-keys', { name: 'Site' })
+    expect((await h.call('GET', '/partner/home', undefined, key)).status).toBe(200)
+    const [k] = (await partner.ok('GET', '/account/integrations')).keys
+    await partner.ok('DELETE', `/account/api-keys/${k.id}`)
+    expect((await h.call('GET', '/partner/home', undefined, key)).status).toBe(401)
+  })
+
+  it('a new password ends old sessions, and the link works once', async () => {
+    const old = await h.login('money@p.test')
+    await h.call('POST', '/auth/forgot', { email: 'money@p.test' })
+    expect((await h.call('POST', '/auth/forgot', { email: 'nobody@p.test' })).status).toBe(204)
+    const token = await mailed('money@p.test', 'reset')
+    expect((await h.call('POST', `/auth/reset/${token}`, { password: 'another-password' })).status).toBe(204)
+    expect((await h.call('POST', `/auth/reset/${token}`, { password: 'third-password-1' })).status).toBeGreaterThanOrEqual(400)
+    expect((await old.req('GET', '/auth/me')).status).toBe(401)
+  })
+})
+
+describe('partner teams', () => {
+  it('pay the lead partner from the same commission, for one level only', async () => {
+    await rival.ok('POST', '/account/team/partners', { email: 'junior@j.test', overrideBps: 2000 })
+    await h.call('POST', `/auth/invites/${await mailed('junior@j.test', 'join')}`, { name: 'Junior', password: 'test-password-1', orgName: 'Junior Sales', country: 'US' })
+    const id = (await h.db.system((tx) => tx.row(`SELECT id FROM core.organizations WHERE name = 'Junior Sales'`)))!.id
+    await h.admin.ok('POST', `/desk/organizations/${id}/approve`)
+    const junior = await h.login('junior@j.test')
+    expect(await junior.no('POST', '/account/team/partners', { email: 'third@j.test', overrideBps: 1000 })).toBeTruthy()
+    await h.join(junior, product.id)
+    const deal = await h.deal(junior, product.id)
+    await h.pay((await h.win(deal)).customerToken)
+    const earned = async (c: Client) => (await c.ok('GET', '/partner/earnings')).items.filter((i: Json) => i.opportunity_id === deal).map((i: Json) => i.amount_minor)
+    expect(await earned(junior)).toEqual(['8000'])
+    expect(await earned(rival)).toEqual(['2000'])
+    // The lead partner sees the result, not the customer's contact details.
+    expect((await rival.ok('GET', `/partner/deals/${deal}`)).deal.contact_email).toBeNull()
+    await h.checkBooks()
+  })
+})
+
+describe('money that waits', () => {
+  it('step commission, plan fee, withholding, chargeback and payout conditions keep the books exact', async () => {
+    const p = await h.product({ supplier: product.supplier, product: { commission: [{ key: 'lifetime', kind: 'percent', rateBps: 1000, triggers: ['first_sale', 'recurring'] }, { key: 'demo', kind: 'milestone', stage: 'demo', amount: '20' }] } })
+    await h.join(partner, p.id)
+    const deal = await h.deal(partner, p.id)
+    expect(await h.admin.no('POST', `/desk/deals/${deal}/milestones`, { key: 'demo' })).toMatch(/not reached/)
+    await h.admin.ok('POST', `/desk/deals/${deal}/stage`, { to: 'qualified', evidence: { need: 'Yes' } })
+    await h.admin.ok('POST', `/desk/deals/${deal}/stage`, { to: 'demo_done', evidence: { demoDate: '2026-01-01', outcome: 'Good' } })
+    await h.admin.ok('POST', `/desk/deals/${deal}/milestones`, { key: 'demo' })
+    expect(await h.admin.no('POST', `/desk/deals/${deal}/milestones`, { key: 'demo' })).toMatch(/already/)
+    await h.checkBooks()
+
+    const { customerToken, orderId } = await h.win(deal)
+    await h.pay(customerToken)
+    await product.supplier.ok('POST', `/supplier/orders/${orderId}/delivered`, {})
+    h.advance(31); await h.sweep(); await h.checkBooks()
+
+    await h.admin.ok('PUT', '/desk/settings', { key: 'payout_needs_account', value: 1 })
+    expect((await h.admin.ok('POST', '/desk/payouts', {})).created).toBe(0)
+    for (const c of [partner, product.supplier]) await c.ok('POST', '/account/payout-accounts', { method: 'bank', holder: 'Org', institution: 'Bank', country: 'US', accountNumber: '12345678901' })
+    const detail = await h.admin.req('GET', `/desk/organizations/${partner.id}`)
+    expect(detail.text).not.toContain('12345678901')
+    const [account] = detail.body.payoutAccounts
+    expect((await h.admin.ok('POST', `/desk/payout-accounts/${account.id}/reveal`)).accountNumber).toBe('12345678901')
+    await h.admin.ok('POST', `/desk/payout-accounts/${account.id}/decision`, { status: 'verified' })
+    await partner.ok('PUT', '/account/payout-schedule', { schedule: 'on_request' })
+    expect((await h.admin.ok('POST', '/desk/payouts', {})).created).toBe(0)
+    await partner.ok('POST', '/account/payout-requests')
+    await h.admin.ok('POST', '/desk/payout-minimums', { currency: 'USD', minimum: '100000' })
+    expect((await h.admin.ok('POST', '/desk/payouts', {})).created).toBe(0)
+    await h.admin.ok('POST', '/desk/payout-minimums', { currency: 'USD', minimum: '10' })
+    await h.admin.ok('PUT', '/desk/settings', { key: 'payout_two_people', value: 1 })
+    expect((await h.admin.ok('POST', '/desk/payouts', {})).created).toBe(1)
+    const po = (await h.admin.ok('GET', '/desk/money')).payouts.find((x: Json) => x.status === 'processing')
+    expect(BigInt(po.tax_minor)).toBe(BigInt(po.amount_minor) / 10n)
+    expect(await h.admin.no('POST', `/desk/payouts/${po.id}/settle`, { status: 'paid', bankReference: 'B1' })).toMatch(/Someone else/)
+    await h.admin.ok('PUT', '/desk/settings', { key: 'payout_two_people', value: 0 })
+    await h.admin.ok('POST', `/desk/payouts/${po.id}/settle`, { status: 'paid', bankReference: 'B1' })
+    await h.checkBooks()
+
+    const [invoice] = (await h.admin.ok('GET', `/desk/deals/${deal}`)).invoices.filter((i: Json) => i.status === 'paid')
+    await h.admin.ok('POST', `/desk/invoices/${invoice.id}/chargeback`, { amount: '1000', fee: '15', reason: 'Bank dispute' })
+    await h.checkBooks()
+    // The commission had been paid, so the partner's next payout is reduced by it.
+    expect((await partner.ok('GET', '/partner/earnings')).items.some((i: Json) => i.amount_minor === '-10000')).toBe(true)
+  })
+
+  it('a disputed commission stops until the desk decides, and a decision can be appealed once', async () => {
+    const deal = await h.deal(partner, product.id)
+    await h.pay((await h.win(deal)).customerToken)
+    const [item] = (await partner.ok('GET', '/partner/earnings')).items.filter((i: Json) => i.opportunity_id === deal)
+    const t = await partner.ok('POST', '/account/tickets', { kind: 'commission_dispute', subject: 'Wrong amount', body: 'I expected more', payableId: item.id })
+    const state = async () => (await partner.ok('GET', '/partner/earnings')).items.find((i: Json) => i.id === item.id).status
+    expect(await state()).toBe('disputed')
+    expect(await rival.no('POST', '/account/tickets', { kind: 'commission_dispute', subject: 'x', body: 'y', payableId: item.id })).toMatch(/not found/i)
+    expect(await partner.no('POST', '/account/tickets', { kind: 'appeal', subject: 'a', body: 'b', appealsId: t.id })).toMatch(/once a decision/)
+    await h.admin.ok('POST', `/desk/payables/${item.id}/hold`, { status: 'resume', reason: 'Amount is right' })
+    await h.admin.ok('POST', `/desk/tickets/${t.id}/resolve`, { resolution: 'The rate is 10%.' })
+    expect(await state()).not.toBe('disputed')
+    const appeal = { kind: 'appeal', subject: 'Please check again', body: 'b', appealsId: t.id }
+    await partner.ok('POST', '/account/tickets', appeal)
+    expect(await partner.no('POST', '/account/tickets', appeal)).toMatch(/already/)
+  })
+})
+
+describe('administration', () => {
+  it('checks documents, protects templates and hides customers\' private links', async () => {
+    await partner.ok('POST', '/account/verification', { label: 'Certificate', mime: 'application/pdf', data: Buffer.from('%PDF-1.4 test').toString('base64') })
+    expect(await h.admin.no('POST', `/desk/organizations/${partner.id}/verification`, { status: 'rejected' })).toMatch(/missing/)
+    await h.admin.ok('POST', `/desk/organizations/${partner.id}/verification`, { status: 'verified' })
+    expect((await partner.ok('GET', '/account')).account.verification).toBe('verified')
+    expect((await h.admin.ok('GET', '/desk/home')).tasks.some((t: Json) => t.kind === 'verify_organization')).toBe(false)
+    expect(await h.admin.no('PUT', '/desk/templates/quote', { subject: 'Quote', body: 'No address' })).toMatch(/link/)
+    expect((await h.admin.req('GET', '/desk/admin')).text).not.toMatch(/\/c\/[\w-]{20,}/)
+  })
+
+  it('a custom sales process can be used for a product', async () => {
+    const { key } = await h.admin.ok('POST', '/desk/workflows', { name: 'Short sale', steps: [{ label: 'Talk', type: 'open' }, { label: 'Fit', type: 'qualified', requires: ['Need'] }, { label: 'Offer', type: 'proposal' }] })
+    const p = await h.product({ supplier: product.supplier, product: { workflow: key } })
+    await h.join(rival, p.id)
+    const { deal } = await rival.ok('GET', `/partner/deals/${await h.deal(rival, p.id)}`)
+    expect(deal.workflow.map((s: Json) => s.label)).toEqual(expect.arrayContaining(['Talk', 'Offer']))
+  })
+})

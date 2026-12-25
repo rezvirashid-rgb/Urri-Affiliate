@@ -68,7 +68,7 @@ export class AssistantService {
       if (deal) {
         const last = (sql: string) => tx.rows(sql, [deal.id])
         parts.push(`Customer: ${deal.customer_name}, ${deal.country}${deal.industry ? `, ${deal.industry}` : ''}`, ...(deal.contact_name ? [`Contact name: ${deal.contact_name}`] : []), `Customer need: ${deal.requirement}`,
-          `Current step: ${(deal.workflow as Row[]).find((s) => s.key === deal.stage_key)?.name ?? deal.stage_type}`, `Last activity: ${new Date(deal.last_activity_at).toISOString().slice(0, 10)}. Today: ${this.clock.now().toISOString().slice(0, 10)}`,
+          `Current step: ${(deal.workflow as Row[]).find((s) => s.key === deal.stage_key)?.label ?? deal.stage_type}`, `Last activity: ${new Date(deal.last_activity_at).toISOString().slice(0, 10)}. Today: ${this.clock.now().toISOString().slice(0, 10)}`,
           ...(await last(`SELECT * FROM partner_api.activities WHERE opportunity_id = $1 ORDER BY occurred_at DESC LIMIT 15`)).map((x) => `Activity ${new Date(x.occurred_at).toISOString().slice(0, 10)} (${x.kind}): ${x.summary}${x.next_step ? ` Next: ${x.next_step}` : ''}`),
           ...(await last(`SELECT * FROM partner_api.messages WHERE opportunity_id = $1 ORDER BY created_at DESC LIMIT 10`)).map((x) => `Deal message: ${x.body}`),
           ...(await last(`SELECT * FROM partner_api.demos WHERE opportunity_id = $1 ORDER BY created_at DESC LIMIT 3`)).map((x) => `Demo ${x.status}: ${x.outcome ?? x.focus ?? ''}`),
