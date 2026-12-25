@@ -1,4 +1,5 @@
 'use client'
+import { SheetFile } from '@/components/sheet-file.tsx'
 import { useState, useTransition } from 'react'
 import { checkLeadSheet, type LeadSheet } from '@/lib/sheet.ts'
 
@@ -11,7 +12,7 @@ export function LeadUpload() {
   const change = (text: string) => { setSheet(text); setResult({}); setSent(false) }
   const rows = result.rows ?? [], good = rows.filter((r) => !r.errors.length).length
   return <div className="form">
-    <div className="field wide"><label><span>CSV file</span><input type="file" accept=".csv,.tsv,.txt,text/csv" onChange={async (e) => { const f = e.target.files?.[0]; if (f) change(await f.text()) }} /></label><small>In Excel or Google Sheets, save or download the sheet as CSV</small></div>
+    <SheetFile onText={change} />
     <div className="field wide"><label><span>Or paste the cells here</span><textarea rows={7} value={sheet} onChange={(e) => change(e.target.value)} spellCheck={false} /></label><small>The first row holds the headings: {HEADINGS.replace(/,/g, ', ')}. Country is a two-letter code such as BD. Write yes under consent only if the person agreed to be contacted.</small></div>
     <div className="form-end"><button type="button" className="button" disabled={busy || !sheet.trim()} onClick={() => run(false)}>{busy ? 'Working…' : 'Preview'}</button>
       <p role="status" className={result.error ? 'said error' : 'said'}>{result.error ?? (sent ? `${result.added} submitted, ${rows.length - (result.added ?? 0)} left out.` : rows.length ? `${good} of ${rows.length} rows are ready.` : '')}</p></div>

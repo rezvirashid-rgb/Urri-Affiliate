@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { readExcel } from '@/lib/invites.ts'
 
 /** A list from Excel or CSV. An Excel file is read on the server and shown as text. */
-export function SheetFile({ onText }: { onText: (text: string) => void }) {
+export function SheetFile({ onText, bare, required }: { onText: (text: string) => void; /** Inside a field of its own. */ bare?: boolean; required?: boolean }) {
   const [error, setError] = useState('')
   const read = async (f: File) => {
     setError('')
@@ -14,5 +14,6 @@ export function SheetFile({ onText }: { onText: (text: string) => void }) {
     const r = await readExcel(btoa(binary))
     if (r.error) setError(r.error); else onText(r.sheet ?? '')
   }
-  return <div className="field wide"><label><span>Excel or CSV file</span><input type="file" accept=".xlsx,.csv,.tsv,.txt,text/csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f) }} /></label>{error && <small className="late">{error}</small>}</div>
+  const input = <input type="file" required={required} accept=".xlsx,.csv,.tsv,.txt,text/csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) void read(f) }} />, said = error && <small className="late">{error}</small>
+  return bare ? <>{input}{said}</> : <div className="field wide"><label><span>Excel or CSV file</span>{input}</label>{said}</div>
 }

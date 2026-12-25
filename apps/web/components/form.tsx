@@ -1,5 +1,6 @@
 'use client'
 import { isValidElement, type ReactNode, startTransition, useActionState, useEffect, useRef, useState } from 'react'
+import { SheetFile } from './sheet-file.tsx'
 import { useClosed } from './closed.tsx'
 import { toast } from './toast.tsx'
 import { type FormState, send, type SignIn, signIn, type Target } from '@/lib/actions.ts'
@@ -88,15 +89,15 @@ function cells(line: string, by: string): string[] {
   }
   return [...out, cell.trim()]
 }
-/** Lets someone bring a customer list as a CSV file. The first line names the columns. */
+/** Lets someone bring a customer list as an Excel or CSV file. The first line names the columns. */
 export function SheetInput({ columns }: { columns: Record<string, string[]> }) {
   const [rows, setRows] = useState<Array<Record<string, string>>>([])
-  const read = async (file?: File) => {
-    const [head = '', ...lines] = (await file?.text() ?? '').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim())
+  const read = (text: string) => {
+    const [head = '', ...lines] = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim())
     const by = head.includes(';') && !head.includes(',') ? ';' : ','
     const keys = cells(head, by).map((h) => Object.keys(columns).find((k) => columns[k]!.includes(h.toLowerCase())))
     setRows(lines.map((l) => Object.fromEntries(cells(l, by).flatMap((v, i) => (keys[i] && v ? [[keys[i], keys[i] === 'country' ? v.toUpperCase() : v]] : [])))))
   }
-  return <><input type="file" accept=".csv,text/csv" required onChange={(e) => void read(e.target.files?.[0])} />
+  return <><SheetFile bare required onText={read} />
     <input type="hidden" name="rows:json" value={JSON.stringify(rows)} />{rows.length > 0 && <small>{rows.length} customers found. First: {rows[0]!.name}, {rows[0]!.country}</small>}</>
 }

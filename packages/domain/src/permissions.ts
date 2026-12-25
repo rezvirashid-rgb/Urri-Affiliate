@@ -35,7 +35,7 @@ export const STAFF_AREAS: Record<string, RegExp> = {
   compliance: /^\/desk\/(organizations\/[^/]+\/(approve|suspend|verification)$|conversions\/|partnerships\/|tickets\/|ticket-messages\/|held\/|files\/|leads\/[^/]+\/(clear-conflict|decision)$|fraud\/|transfers\/)/,
 }
 /** Anyone on the team handles their own to-dos and messages. */
-export const STAFF_SHARED = /^\/(desk\/(tasks|messages)(\/|$)|insights\/)/
+export const STAFF_SHARED = /^\/(desk\/(tasks|messages)(\/|$)|insights\/|account\/excel$)/
 
 /** How each permission is named to people. */
 export const PERMISSIONS: Record<string, string> = {
