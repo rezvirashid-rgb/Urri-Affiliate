@@ -1,3 +1,6 @@
+import { Query as NestQuery } from '@nestjs/common'
+import { CalendarService } from '../booking/calendar.service.ts'
+import type { Provider } from '../booking/calendars.ts'
 import { Controller, Delete, Get, HttpCode, Inject, Ip, Param, Post, Put, Res } from '@nestjs/common'
 import type { Response } from 'express'
 import { z } from 'zod'
@@ -39,7 +42,11 @@ export class PublicBookingController {
 /** Each person in the team keeps their own hours. */
 @Audience('platform') @Controller('desk/calendar')
 export class CalendarController {
-  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(BookingService) private booking: BookingService) {}
+  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(BookingService) private booking: BookingService, @Inject(CalendarService) private external: CalendarService) {}
+  @Get('external') links(@Me() me: Actor) { return this.external.mine(me.userId) }
+  @Get('external/:provider/url') async consent(@Param('provider') provider: string, @NestQuery('state') state = '') { return { url: this.external.url(provider as Provider, state) } }
+  @Post('external/:provider') @HttpCode(204) connect(@Me() me: Actor, @Param('provider') provider: string, @Input(z.object({ code: z.string().min(1).max(2000) })) b: { code: string }) { return this.external.connect(me.userId, provider as Provider, b.code) }
+  @Delete('external') @HttpCode(204) disconnect(@Me() me: Actor) { return this.external.disconnect(me.userId) }
   @Get() mine(@Me() me: Actor) {
     return this.db.system(async (tx) => ({
       calendar: await tx.row(`SELECT * FROM core.staff_calendars WHERE user_id = $1`, [me.userId]) ?? null, hours: await tx.rows(`SELECT weekday, from_minute, to_minute FROM core.staff_hours WHERE user_id = $1 ORDER BY weekday, from_minute`, [me.userId]),

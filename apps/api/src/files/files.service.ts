@@ -1,3 +1,4 @@
+import { signatureState } from './signature.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Row, Tx } from '@app/db'
 import { Inject, Injectable } from '@nestjs/common'
@@ -38,12 +39,16 @@ export class FilesService {
       const found = await virusIn(bytes).catch((e) => { console.error(e); throw new RuleError('Files cannot be checked just now. Try again in a few minutes.') })
       if (found) throw new RuleError(`This file was refused: the virus scanner found ${found}`)
     }
+    const signing = u.mime === 'application/pdf' && ['contract', 'nda', 'purchase_order'].includes(f.purpose) ? signatureState(bytes) : 'none'
+    if (signing === 'changed') throw new RuleError('This document was changed after it was signed, or its signature cannot be read. Upload the signed file exactly as you received it.')
     // Saved outside first. If the record then fails, an unused copy stays in storage and nothing points at it.
     const key = storageReady() ? `files/${randomUUID()}` : null
     if (key) await putObject(key, bytes)
-    return (await must(tx.row(
+    const { id } = await must(tx.row(
       `INSERT INTO core.files (org_id, user_id, purpose, label, mime, size, sha256, bytes, opportunity_id, product_id, visible_to, status, created_at, supplier_org_id, storage_key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
-      [f.orgId, f.userId, f.purpose, u.label, u.mime, bytes.length, createHash('sha256').update(bytes).digest('hex'), key ? null : bytes, f.dealId ?? null, f.productId ?? null, f.visibleTo ?? [], f.status ?? 'delivered', this.clock.now(), f.supplierId ?? null, key]), 'File')).id
+      [f.orgId, f.userId, f.purpose, u.label, u.mime, bytes.length, createHash('sha256').update(bytes).digest('hex'), key ? null : bytes, f.dealId ?? null, f.productId ?? null, f.visibleTo ?? [], f.status ?? 'delivered', this.clock.now(), f.supplierId ?? null, key]), 'File')
+    if (signing === 'intact') await tx.rows(`UPDATE core.files SET signed = true WHERE id = $1`, [id])
+    return id
   }
 
   /** Adds a document to a deal. On a hidden product, a partner's file for the customer waits for a person to check it. */

@@ -1,4 +1,6 @@
-import { Controller, Delete, Get, HttpCode, Inject, Post, Put, Res } from '@nestjs/common'
+import { docusignReady } from '../files/docusign.ts'
+import { SigningService } from '../files/signing.service.ts'
+import { Controller, Delete, ForbiddenException, Get, HttpCode, Inject, Post, Put, Res } from '@nestjs/common'
 import type { Response } from 'express'
 import { z } from 'zod'
 import { Upload } from '../account/account.controller.ts'
@@ -30,9 +32,12 @@ const DealFile = Upload.extend({ purpose: z.enum(['requirement', 'proposal', 'co
 @Audience('partner', 'platform') @Controller('work')
 export class WorkController {
   constructor(@Inject(Db) private db: Db, @Inject(PipelineService) private pipeline: PipelineService, @Inject(DemosService) private demos: DemosService, @Inject(QuotesService) private quotes: QuotesService,
-    @Inject(OrdersService) private orders: OrdersService, @Inject(FilesService) private files: FilesService, @Inject(BookingService) private booking: BookingService) {}
+    @Inject(OrdersService) private orders: OrdersService, @Inject(FilesService) private files: FilesService, @Inject(BookingService) private booking: BookingService, @Inject(SigningService) private signing: SigningService) {}
 
   @Put('deals/:id/people') @Can('deals') @HttpCode(204) assign(@Me() me: Actor, @Id() id: string, @Input(z.object({ ownerId: uuid.optional(), technicalId: uuid.optional() })) b: { ownerId?: string; technicalId?: string }) { return this.pipeline.assign(me, id, b) }
+  @Get('deals/:id/signatures') async signatures(@Me() me: Actor, @Id() id: string) { this.ours(me); return { ready: docusignReady(), requests: await this.signing.of(id) } }
+  @Post('deals/:id/signatures') @Can('deals') async sign(@Me() me: Actor, @Id() id: string, @Input(Upload) b: z.infer<typeof Upload>) { this.ours(me); await this.signing.send(me, id, b) }
+  private ours(me: Actor) { if (me.kind !== 'platform') throw new ForbiddenException('Only the platform team sends documents for signature') }
   @Post('deals/:id/files') @Can('deals') async file(@Me() me: Actor, @Id() id: string, @Input(DealFile) b: z.infer<typeof DealFile>) {
     await this.pipeline.authorize(me, id)
     return this.files.addToDeal(me, id, b, b.purpose, b.visibleTo)

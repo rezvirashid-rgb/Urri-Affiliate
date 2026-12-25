@@ -61,7 +61,10 @@ export class BookingService {
     const ids = people.map((p) => p.user_id)
     const hours = await tx.rows(`SELECT user_id, weekday, from_minute AS "from", to_minute AS "to" FROM core.staff_hours WHERE user_id = ANY ($1)`, [ids])
     const away = await tx.rows(`SELECT user_id, starts_at AS "from", ends_at AS "to" FROM core.time_off WHERE user_id = ANY ($1) AND ends_at > $2`, [ids, now])
-    const busy = await tx.rows(`SELECT presenter_id AS user_id, lower(busy) AS "from", upper(busy) AS "to" FROM core.demos WHERE presenter_id = ANY ($1) AND upper(busy) > $2 AND id IS DISTINCT FROM $3`, [ids, now, except ?? null])
+    const busy = await tx.rows(`SELECT presenter_id AS user_id, lower(busy) AS "from", upper(busy) AS "to" FROM core.demos WHERE presenter_id = ANY ($1) AND upper(busy) > $2 AND id IS DISTINCT FROM $3
+      UNION ALL SELECT b.user_id, b.starts_at, b.ends_at FROM core.external_busy b WHERE b.user_id = ANY ($1) AND b.ends_at > $2
+        -- The meetings this platform put there are already counted above.
+        AND NOT EXISTS (SELECT 1 FROM core.demos d WHERE d.presenter_id = b.user_id AND d.starts_at = b.starts_at AND d.starts_at + d.minutes * interval '1 minute' = b.ends_at)`, [ids, now, except ?? null])
     const of = <T>(rows: Row[], id: string) => rows.filter((r) => r.user_id === id) as T[]
     return people.map((p) => ({ id: p.user_id, link: p.meeting_link, load: p.load, times: freeTimes({ zone: p.time_zone, hours: of<WeekHours>(hours, p.user_id), away: of<Span>(away, p.user_id), busy: of<Span>(busy, p.user_id), bufferMinutes: p.buffer_minutes }, { from: new Date(now.getTime() + p.notice_hours * 3_600_000), to: end }, MEETINGS[kind].minutes) }))
   }

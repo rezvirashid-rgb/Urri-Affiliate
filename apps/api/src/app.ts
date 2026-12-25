@@ -1,3 +1,5 @@
+import { CalendarService } from './booking/calendar.service.ts'
+import { SigningService } from './files/signing.service.ts'
 import { ConnectionsController } from './connections/connections.controller.ts'
 import { ConnectionsService } from './connections/connections.service.ts'
 import { DiscoveryModule } from '@nestjs/core'
@@ -67,7 +69,7 @@ import { SweepService } from './sweep.service.ts'
   imports: [DiscoveryModule],
   controllers: [ClosedController, ConnectionsController, IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
-    { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, CheckoutService, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, ApprovalsService, PayoutsService,
+    { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, CheckoutService, CalendarService, SigningService, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, ApprovalsService, PayoutsService,
     ConnectionsService, FilesService, OutboxService, AccountService, SharesService, OrganizationService, FraudService, GrowthService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, QualificationService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, PostmarkMail, AssistantService,
     { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter },
   ],

@@ -1,3 +1,6 @@
+import { calendarReady } from '../booking/calendars.ts'
+import { docusignReady } from '../files/docusign.ts'
+import { whatsappReady } from '../outbox/whatsapp.ts'
 import { gateway } from '../billing/gateways.ts'
 import { googleReady } from '../identity/google.ts'
 import { Inject, Injectable } from '@nestjs/common'
@@ -61,6 +64,30 @@ export const CONNECTIONS: Record<string, Connection> = {
     keys: ['STRIPE_SECRET_KEY'], steps: 'Open the account with the foreign company. Optionally add your address followed by /payments/ as the return address.',
     on: () => !!gateway('stripe'),
     test: async () => 'Settings are present. Make one small sandbox payment to confirm.',
+  },
+  whatsapp: {
+    name: 'WhatsApp notices', does: 'Partners who agreed get referral and payment notices.', provider: 'WhatsApp Cloud API (Meta)',
+    keys: ['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'WHATSAPP_TEMPLATE', 'WHATSAPP_LANGUAGE'], steps: 'Set up a Meta business account and number, and get a message template with one text value approved.',
+    on: () => whatsappReady(),
+    test: async () => 'Settings are present. Try it once in the provider’s test account to confirm.',
+  },
+  calendar_google: {
+    name: 'Google Calendar', does: 'Team members’ busy times block booking, and meetings appear in their calendar.', provider: 'Google',
+    keys: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'], steps: 'Use the Google sign-in client, turn on the Calendar API and add your address followed by /desk/calendar/google as a redirect address. Each person then connects on their calendar page.',
+    on: () => calendarReady('google'),
+    test: async () => 'Settings are present. Try it once in the provider’s test account to confirm.',
+  },
+  calendar_microsoft: {
+    name: 'Microsoft 365 calendar', does: 'The same for Microsoft calendars.', provider: 'Microsoft',
+    keys: ['MICROSOFT_CLIENT_ID', 'MICROSOFT_CLIENT_SECRET'], steps: 'Register an app in Microsoft Entra with Calendars.ReadWrite and your address followed by /desk/calendar/microsoft.',
+    on: () => calendarReady('microsoft'),
+    test: async () => 'Settings are present. Try it once in the provider’s test account to confirm.',
+  },
+  docusign: {
+    name: 'Electronic signature', does: 'The team sends a PDF to a customer to sign, and the signed copy is kept with the deal.', provider: 'DocuSign. For a Bangladesh certifying authority, upload the signed file to the deal instead',
+    keys: ['DOCUSIGN_INTEGRATION_KEY', 'DOCUSIGN_USER_ID', 'DOCUSIGN_ACCOUNT_ID', 'DOCUSIGN_PRIVATE_KEY', 'DOCUSIGN_BASE_URL'], steps: 'Open a developer account, create an integration key with a key pair and give consent once for your user.',
+    on: () => docusignReady(),
+    test: async () => 'Settings are present. Try it once in the provider’s test account to confirm.',
   },
   storage: {
     name: 'File storage', does: 'Uploaded files are kept outside the database.', provider: 'Any S3-compatible storage: AWS S3, Cloudflare R2 or one in Bangladesh',

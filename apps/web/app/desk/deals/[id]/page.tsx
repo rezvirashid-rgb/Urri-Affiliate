@@ -1,3 +1,4 @@
+import { Signing } from '@/components/signing.tsx'
 import Link from 'next/link'
 import { DealTasks, Demos, Files, Private, Quotes } from '@/components/deal.tsx'
 import { Field, Form, Open } from '@/components/form.tsx'
@@ -34,6 +35,7 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
         <Demos deal={d} demos={demos} side="platform" act />
         <Quotes deal={d} quotes={quotes} side="platform" act offer={offer} options={options} />
         <Files deal={d} files={files} side="platform" act />
+        <Signing deal={d.id} {...await load<{ ready: boolean; requests: Row[] }>(`/work/deals/${d.id}/signatures`)} />
         <Thread title="With the customer" field="Message to the customer" to="customer" path={`${base}/messages`} hint={d.direct ? 'The customer also gets it by email.' : 'The customer and the partner read this. The customer also gets it by email.'} messages={talk('customer')} />
         {(!d.direct || talk('team').length > 0) && <Thread title="With the partner" field="Message to the partner" to="team" path={`${base}/messages`} hint="The customer never sees this." messages={talk('team')} />}
         <Activities items={activities} base={base} empty="Log your calls and meetings here." />
