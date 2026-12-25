@@ -7,7 +7,7 @@ import { planOf } from '../identity/identity.service.ts'
 import { type Actor, Clock, Db, must, notify, openTask, recordEvent, requireActive, RuleError } from '../shared/core.ts'
 import { seal, unseal } from '../shared/secrets.ts'
 
-export interface ProfileInput { website?: string; about?: string; industries: string[]; segments: string[]; coverage: string[]; partnerType?: string; publicProfile: boolean }
+export interface ProfileInput { legalName?: string; businessType?: string; contactEmail?: string; contactPhone?: string; address?: string; representativeName?: string; representativeRole?: string; website?: string; about?: string; industries: string[]; segments: string[]; coverage: string[]; partnerType?: string; publicProfile: boolean }
 export interface PayoutAccountInput { method: 'bank' | 'mobile_wallet'; holder: string; institution: string; country: string; accountNumber: string; routing?: string }
 
 /** Stores where an organization is paid. It is used only after the desk has checked it. */
@@ -30,6 +30,10 @@ export class AccountService {
     await this.db.system(async (tx) => {
       await tx.rows(`UPDATE core.organizations SET website = $2, about = $3, industries = $4, segments = $5, coverage = $6, partner_type = CASE WHEN kind = 'partner' THEN $7 END, public_profile = $8 WHERE id = $1`,
         [me.orgId, p.website ?? null, p.about ?? '', p.industries, p.segments, p.coverage, p.partnerType ?? null, p.publicProfile])
+      // Details a form does not show are left as they are.
+      await tx.rows(`UPDATE core.organizations SET legal_name = coalesce($2, legal_name), business_type = coalesce($3, business_type), contact_email = coalesce($4, contact_email), contact_phone = coalesce($5, contact_phone),
+        address = coalesce($6, address), representative_name = coalesce($7, representative_name), representative_role = coalesce($8, representative_role) WHERE id = $1`,
+        [me.orgId, p.legalName ?? null, p.businessType ?? null, p.contactEmail ?? null, p.contactPhone ?? null, p.address ?? null, p.representativeName ?? null, p.representativeRole ?? null])
       await recordEvent(tx, me, { type: 'organization.profile_changed', subject: ['organization', me.orgId], summary: 'Profile updated' })
     })
   }

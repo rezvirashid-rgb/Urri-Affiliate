@@ -15,6 +15,7 @@ export const Upload = z.object({ label: text(200), mime: text(120), data: z.stri
 const Profile = z.object({
   website: optionalText(200), about: optionalText(), industries: tags.default([]), segments: tags.default([]), coverage: z.array(country).max(250).default([]),
   partnerType: z.enum(PARTNER_TYPES).optional(), publicProfile: z.boolean().default(false),
+  legalName: optionalText(200), businessType: optionalText(60), contactEmail: email.or(z.literal('')).optional().transform((v) => v || undefined), contactPhone: optionalText(40), address: optionalText(300), representativeName: optionalText(120), representativeRole: optionalText(120),
 })
 export const PayoutAccount = z.object({ method: z.enum(['bank', 'mobile_wallet']), holder: text(120), institution: text(120), country, accountNumber: z.string().trim().regex(/^[A-Za-z0-9 -]{5,40}$/, 'Enter a valid account number').transform((v) => v.replace(/[ -]/g, '')), routing: optionalText(60) })
 export const priority = z.enum(['low', 'normal', 'high']).default('normal')
@@ -47,7 +48,7 @@ export class AccountController {
       memberSees: me.kind === 'partner' ? (await this.db.system((s) => s.row(`SELECT member_sees FROM core.organizations WHERE id = $1`, [me.orgId])))?.member_sees : undefined,
     }))
   }
-  @Post('team/invites') @Can('team') invite(@Me() me: Actor, @Input(z.object({ email, role: text(40) })) b: { email: string; role: string }) { return this.identity.invite(me, b) }
+  @Post('team/invites') @Can('team') invite(@Me() me: Actor, @Input(z.object({ email, role: text(40), validDays: z.coerce.number().int().min(1).max(30).optional() })) b: { email: string; role: string; validDays?: number }) { return this.identity.invite(me, b) }
   @Post('team/partners') @Can('team') invitePartner(@Me() me: Actor, @Input(z.object({ email, overrideBps: bps.max(5000, 'Up to 50%') })) b: { email: string; overrideBps: number }) { return this.identity.invite(me, { ...b, role: 'admin' }) }
   @Delete('team/invites/:id') @Can('team') @HttpCode(204) cancelInvite(@Me() me: Actor, @Id() id: string) { return this.identity.cancelInvite(me, id) }
   @Put('team/:id') @Can('team') @HttpCode(204) role(@Me() me: Actor, @Id() id: string, @Input(z.object({ role: text(40) })) b: { role: string }) { return this.identity.setRole(me, id, b.role) }

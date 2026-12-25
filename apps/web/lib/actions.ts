@@ -46,6 +46,13 @@ export async function signIn(path: SignIn, _previous: FormState, form: FormData)
   redirect(user ? homeOf(user.kind) : '/')
 }
 
+/** Shows the person's other account, from its home page. */
+export async function switchAccount(form: FormData): Promise<void> {
+  await api('/auth/switch', { method: 'POST', body: { orgId: form.get('orgId') } })
+  revalidatePath('/', 'layout')
+  redirect('/partner')
+}
+
 export async function signOut(): Promise<void> {
   await api('/auth/logout', { method: 'POST' }).catch(() => null)
   ;(await cookies()).delete(SESSION)

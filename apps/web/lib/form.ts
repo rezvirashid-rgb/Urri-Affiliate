@@ -24,7 +24,8 @@ export async function toBody(form: FormData): Promise<Record<string, unknown>> {
     const first = form.get(name)
     if (first instanceof File) {
       if (!first.size) continue
-      if (path === '_') Object.assign(body, await upload(first))
+      // A name chosen in the form, such as the kind of document, is kept over the file's own name.
+      if (path === '_') Object.assign(body, await upload(first), body.label ? { label: body.label } : {})
       else body[path] = await upload(first)
       continue
     }

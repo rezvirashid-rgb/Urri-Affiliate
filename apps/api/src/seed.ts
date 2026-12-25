@@ -38,7 +38,7 @@ try {
   const desk = as((await http('POST', '/auth/login', { email: 'desk@demo.test', password: PASSWORD })).token)
 
   const join = async (orgName: string, country: string, name: string, email: string, more: object = {}, approve = true) => {
-    const { token } = await http('POST', '/auth/register', { orgName, country, name, email, password: PASSWORD, ...more })
+    const { token } = await http('POST', '/auth/register', { orgName, country, name, email, password: PASSWORD, acceptTerms: true, ...more })
     const org = (await desk('GET', '/desk/approvals')).organizations.find((o: Json) => o.email === email)
     if (approve) await desk('POST', `/desk/organizations/${org.id}/approve`)
     return Object.assign(as(token), { id: org.id as string })

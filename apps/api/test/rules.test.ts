@@ -173,6 +173,48 @@ describe('teams and access', () => {
     expect((await partner.req('POST', '/account/team/invites', { email: 'o@p.test', role: 'owner' })).status).toBe(422)
   })
 
+  it('one person can hold a personal account and join one organization, and the two never mix', async () => {
+    const register = (over: Json) => h.call('POST', '/auth/register', { kind: 'partner', accountType: 'individual', country: 'US', name: 'Ria Solo', password: 'test-password-1', ...over })
+    expect((await register({ email: 'ria@solo.test' })).status).toBe(422) // terms not accepted
+    await register({ email: 'ria@solo.test', acceptTerms: true, mobile: '+1 555 0100' })
+    const ria = await h.login('ria@solo.test'), meNow = await ria.ok('GET', '/auth/me')
+    expect(meNow).toMatchObject({ accountType: 'individual', role: 'owner', orgName: 'Ria Solo', phone: '+1 555 0100' })
+    expect((await ria.req('POST', '/account/team/invites', { email: 'x@solo.test', role: 'member' })).status).toBe(422)
+
+    const employer = await h.org('partner')
+    await employer.ok('POST', '/account/team/invites', { email: 'ria@solo.test', role: 'member', validDays: 3 })
+    const token = await mailed('ria@solo.test', 'join')
+    expect((await h.call('GET', `/auth/invites/${token}`)).body).toMatchObject({ existing: true })
+    expect((await h.call('POST', `/auth/invites/${token}`, { password: 'wrong-password' })).status).toBe(422)
+    const joined = await h.call('POST', `/auth/invites/${token}`, { password: 'test-password-1' })
+    expect(joined.status).toBeLessThan(300)
+
+    const both = await h.login('ria@solo.test')
+    const accounts = (await both.ok('GET', '/auth/me')).accounts
+    expect(accounts.map((a: Json) => a.accountType)).toEqual(['individual', 'organization'])
+    const [own, company] = accounts
+    await both.ok('POST', '/auth/switch', { orgId: own.orgId })
+    expect((await both.ok('GET', '/auth/me')).orgId).toBe(own.orgId)
+    expect(await both.ok('GET', '/partner/deals')).toEqual([])
+    expect((await both.ok('GET', '/account/team')).members).toHaveLength(1)
+    await both.ok('POST', '/auth/switch', { orgId: company.orgId })
+    expect((await both.ok('GET', '/auth/me')).role).toBe('member')
+    expect((await both.req('POST', '/auth/switch', { orgId: meNow.accounts[0].orgId.replace(/.$/, (c: string) => (c === '0' ? '1' : '0')) })).status).toBe(404)
+
+    // A second organization is refused.
+    await h.call('POST', '/auth/register', { kind: 'partner', acceptTerms: true, accountType: 'organization', orgName: 'Other Co', country: 'US', name: 'Boss', email: 'boss@other.test', password: 'test-password-1' })
+    const boss = await h.login('boss@other.test')
+    expect((await boss.req('POST', '/account/team/invites', { email: 'ria@solo.test', role: 'member' })).status).toBe(422)
+  })
+
+  it('a declined invitation cannot be used', async () => {
+    const employer = await h.org('partner')
+    await employer.ok('POST', '/account/team/invites', { email: 'no@thanks.test', role: 'member' })
+    const token = await mailed('no@thanks.test', 'join')
+    expect((await h.call('POST', `/auth/invites/${token}/decline`)).status).toBe(204)
+    expect((await h.call('POST', `/auth/invites/${token}`, { name: 'No', password: 'test-password-1' })).status).toBeGreaterThanOrEqual(400)
+  })
+
   it('a coordinator cannot touch money or the rules', async () => {
     await h.admin.ok('POST', '/desk/staff', { email: 'co@platform.test', role: 'coordinator' })
     await h.call('POST', `/auth/invites/${await mailed('co@platform.test', 'join')}`, { name: 'Co', password: 'test-password-1' })

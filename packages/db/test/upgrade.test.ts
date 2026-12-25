@@ -6,7 +6,7 @@ const { admin, app } = databaseUrls('partner_platform_test_upgrade')
 let owner: Database
 const one = async (sql: string, values: unknown[] = []) => (await owner.pool.query(sql, values)).rows[0]
 const MONEY = ['ledger_transactions', 'ledger_entries', 'payables', 'payouts', 'payments', 'invoices', 'orders', 'payout_accounts', 'domain_events', 'users']
-const money = async () => Object.fromEntries(await Promise.all(MONEY.map(async (t) => [t, (await owner.pool.query(`SELECT to_jsonb(x)::text AS r FROM core.${t} x ORDER BY 1`)).rows])))
+const money = async () => Object.fromEntries(await Promise.all(MONEY.map(async (t) => [t, (await owner.pool.query(`SELECT jsonb_strip_nulls(to_jsonb(x))::text AS r FROM core.${t} x ORDER BY 1`)).rows])))
 let before: Record<string, unknown>, orbit: string, late: string, deal: string
 
 beforeAll(async () => {

@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { Fragment, type ReactNode } from 'react'
 import type { Me, Row } from '@/lib/api.ts'
 import { homeOf, me, PLATFORM } from '@/lib/api.ts'
-import { signOut } from '@/lib/actions.ts'
+import { signOut, switchAccount } from '@/lib/actions.ts'
 import { redirect } from 'next/navigation'
 import { Field, Form, Open } from './form.tsx'
 import { DataTable } from './table.tsx'
@@ -51,7 +51,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   if (user.kind !== kind) redirect('/')
   const home = homeOf(kind)
   const sections = NAV[kind].flatMap(([label, icon, pages, also]): Section[] => {
-    const tabs = pages.filter(([, , needs]) => !needs || user.can.includes(needs) || (needs === 'people' && (user.can.includes('team') || user.role === 'leader'))).map(([href, label]) => ({ href, label }))
+    const tabs = pages.filter(([href]) => !(href === '/partner/team' && user.accountType === 'individual')).filter(([, , needs]) => !needs || user.can.includes(needs) || (needs === 'people' && (user.can.includes('team') || user.role === 'leader'))).map(([href, label]) => ({ href, label }))
     return tabs.length ? [{ label, icon, tabs, also }] : []
   })
   const account = <>
@@ -68,7 +68,9 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
       <div className="main">
         <header className="top">
           <Link href={home} className="brand">{PLATFORM}</Link>
-          <p className="org"><strong>{user.orgName}</strong></p>
+          {user.accounts.length > 1
+            ? <form action={switchAccount} className="switcher" aria-label="Account in use">{user.accounts.map((a) => <button key={a.orgId} name="orgId" value={a.orgId} aria-pressed={a.orgId === user.orgId}>{a.accountType === 'individual' ? 'Personal' : a.name}</button>)}</form>
+            : <p className="org"><strong>{user.orgName}</strong></p>}
           <div className="wide-only">{account}</div>
           {kind !== 'customer' && <TopLink href={`${home}/news`} label="Notifications" icon="bell" count={user.unread} />}
         </header>

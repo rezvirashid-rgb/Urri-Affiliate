@@ -8,32 +8,42 @@ import { IdentityService } from './identity.service.ts'
 export const PARTNER_TYPES = ['individual', 'freelancer', 'consultant', 'agency', 'implementer', 'reseller', 'distributor', 'creator', 'specialist', 'customer'] as const
 const password = z.string().min(10, 'Use at least 10 characters').max(200)
 const Register = z.object({
-  kind: z.enum(['partner', 'customer']).default('partner'), code: optionalText(40), orgName: text(200), country, website: optionalText(200), partnerType: z.enum(PARTNER_TYPES).optional(),
+  kind: z.enum(['partner', 'customer']).default('partner'), code: optionalText(40), orgName: optionalText(200), country, website: optionalText(200), partnerType: z.enum(PARTNER_TYPES).optional(),
   industries: tags.optional(), about: optionalText(), name: text(120), email, password,
-})
+  accountType: z.enum(['individual', 'organization']).default('organization'), mobile: optionalText(40), legalName: optionalText(200), businessType: optionalText(60),
+  contactEmail: email.or(z.literal('')).optional().transform((v) => v || undefined), contactPhone: optionalText(40), address: optionalText(300), representativeName: optionalText(120), representativeRole: optionalText(120),
+  acceptTerms: z.boolean().optional(),
+}).superRefine((r, ctx) => { if (r.kind === 'partner' && !r.acceptTerms) ctx.addIssue({ code: 'custom', path: ['acceptTerms'], message: 'Accept the terms to continue' }) })
 const Login = z.object({ email, password: z.string().max(200) })
-const Join = z.object({ name: text(120), password, orgName: optionalText(200), country: country.optional() })
+const Join = z.object({ name: optionalText(120), password, orgName: optionalText(200), country: country.optional() })
+
+const adult = (d: string) => { const then = new Date(d); then.setFullYear(then.getFullYear() + 18); return then <= new Date() }
+const Person = z.object({ name: text(120), phone: optionalText(40), notifyEmail: z.boolean(), address: optionalText(300),
+  dateOfBirth: z.iso.date().or(z.literal('')).optional().transform((v) => v || undefined).refine((v) => !v || adult(v), 'You must be 18 or older') })
 
 @Audience('platform', 'partner', 'customer') @Controller('auth')
 export class IdentityController {
   constructor(@Inject(IdentityService) private identity: IdentityService, @Inject(Db) private db: Db) {}
 
-  @Public() @Post('register') register(@Ip() ip: string, @Input(Register) body: z.infer<typeof Register>) { limit(`register:${ip}`, 20, 60); return this.identity.register(body) }
+  @Public() @Post('register') register(@Ip() ip: string, @Input(Register) body: z.infer<typeof Register>) { limit(`register:${ip}`, 20, 60); return this.identity.register({ ...body, orgName: body.accountType === 'individual' && body.kind === 'partner' ? body.name : body.orgName ?? body.name }) }
   @Public() @Post('login') @HttpCode(200) login(@Input(Login) body: z.infer<typeof Login>) { return this.identity.login(body.email, body.password) }
   @Public() @Post('forgot') @HttpCode(204) forgot(@Ip() ip: string, @Input(z.object({ email })) b: { email: string }) { limit(`forgot:${ip}`, 20, 60); limit(`forgot:${b.email}`, 3, 60); return this.identity.forgotPassword(b.email) }
   @Public() @Post('reset/:token') @HttpCode(204) reset(@Param('token') token: string, @Input(z.object({ password })) b: { password: string }) { return this.identity.resetPassword(token, b.password) }
   @Public() @Post('verify/:token') @HttpCode(204) verify(@Param('token') token: string, @Headers('authorization') header?: string) { return this.identity.verifyEmail(token, header?.slice(7)) }
   @Public() @Get('invites/:token') invite(@Param('token') token: string) { return this.identity.readInvite(token) }
+  @Public() @Post('invites/:token/decline') @HttpCode(204) decline(@Param('token') token: string) { return this.identity.declineInvite(token) }
   @Public() @Post('invites/:token') accept(@Param('token') token: string, @Input(Join) b: z.infer<typeof Join>) { return this.identity.acceptInvite(token, b) }
 
   @Post('logout') @HttpCode(204) async logout(@Headers('authorization') header: string) { await this.identity.logout(header.slice(7)) }
+  @Post('switch') @HttpCode(204) switchTo(@Me() me: Actor<OrgKind>, @Headers('authorization') header: string, @Input(z.object({ orgId: z.uuid() })) b: { orgId: string }) { return this.identity.switchTo(me, b.orgId, header.slice(7)) }
+  @Audience('partner') @Post('personal') @HttpCode(204) personal(@Me() me: Actor, @Input(z.object({ country, acceptTerms: z.literal(true, 'Accept the terms to continue') })) b: { country: string }) { return this.identity.openPersonal(me, b.country) }
   @Post('verify') @HttpCode(204) resend(@Me() me: Actor<OrgKind>) { limit(`verify:${me.userId}`, 3, 60); return this.identity.resendVerification(me) }
   @Get('me') async me(@Me() me: Actor<OrgKind>) {
-    const r = (await this.db.system((tx) => tx.row(`SELECT o.status, u.email, u.phone, u.notify_email, u.email_verified_at IS NOT NULL AS verified, (SELECT count(*)::int FROM core.notifications n WHERE n.user_id = u.id AND n.read_at IS NULL) AS unread FROM core.organizations o, core.users u WHERE o.id = $1 AND u.id = $2`, [me.orgId, me.userId])))!
-    return { id: me.userId, name: me.userName, email: r.email, phone: r.phone, notifyEmail: r.notify_email, emailVerified: r.verified, unread: r.unread, orgName: me.orgName, kind: me.kind, role: me.role, can: ORG_ROLES[me.kind][me.role]?.can ?? [], orgStatus: r.status }
+    const r = (await this.db.system((tx) => tx.row(`SELECT o.status, o.account_type, u.address, to_char(u.date_of_birth, 'YYYY-MM-DD') AS date_of_birth, u.email, u.phone, u.notify_email, u.email_verified_at IS NOT NULL AS verified, (SELECT count(*)::int FROM core.notifications n WHERE n.user_id = u.id AND n.read_at IS NULL) AS unread FROM core.organizations o, core.users u WHERE o.id = $1 AND u.id = $2`, [me.orgId, me.userId])))!
+    return { id: me.userId, name: me.userName, email: r.email, phone: r.phone, notifyEmail: r.notify_email, emailVerified: r.verified, unread: r.unread, orgName: me.orgName, orgId: me.orgId, accountType: r.account_type, address: r.address, dateOfBirth: r.date_of_birth, accounts: await this.identity.accounts(me.userId), kind: me.kind, role: me.role, can: ORG_ROLES[me.kind][me.role]?.can ?? [], orgStatus: r.status }
   }
-  @Put('me') @HttpCode(204) async profile(@Me() me: Actor<OrgKind>, @Input(z.object({ name: text(120), phone: optionalText(40), notifyEmail: z.boolean() })) b: { name: string; phone?: string; notifyEmail: boolean }) {
-    await this.db.system((tx) => tx.rows(`UPDATE core.users SET name = $2, phone = $3, notify_email = $4 WHERE id = $1`, [me.userId, b.name, b.phone ?? null, b.notifyEmail]))
+  @Put('me') @HttpCode(204) async profile(@Me() me: Actor<OrgKind>, @Input(Person) b: z.infer<typeof Person>) {
+    await this.db.system((tx) => tx.rows(`UPDATE core.users SET name = $2, phone = $3, notify_email = $4, address = $5, date_of_birth = $6 WHERE id = $1`, [me.userId, b.name, b.phone ?? null, b.notifyEmail, b.address ?? null, b.dateOfBirth ?? null]))
   }
   @Put('password') @HttpCode(204) password(@Me() me: Actor<OrgKind>, @Headers('authorization') header: string, @Input(z.object({ current: z.string().max(200), password })) b: { current: string; password: string }) { return this.identity.changePassword(me, b.current, b.password, header.slice(7)) }
 

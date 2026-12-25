@@ -9,8 +9,9 @@ export default async function Join({ params }: { params: Promise<{ token: string
   const token = encodeURIComponent((await params).token)
   const invite = await load(`/auth/invites/${token}`)
   return <Entry title={invite.new_partner ? 'Create your partner account' : `Join ${invite.organization}`} cover={<p>{invite.new_partner ? `${invite.organization} invited you to sell as part of their partner network.` : `You were invited as ${label(invite.role)}.`}</p>}>
-    <Form auth={`/auth/invites/${token}`} submit="Accept invitation"><p className="wide">Your account uses {invite.email}.</p>
+    <Form auth={`/auth/invites/${token}`} submit="Accept invitation"><p className="wide">{invite.existing ? `You already have an account for ${invite.email}. Enter its password to add ${invite.organization} to it. Your personal referrals stay separate.` : `Your account uses ${invite.email}.`}</p>
       {invite.new_partner && <><Field label="Business or trading name"><input name="orgName" required /></Field><Field label="Country"><CountrySelect /></Field></>}
-      <Field label="Your name"><input name="name" autoComplete="name" required /></Field>
-      <Field label="Password" hint="At least 10 characters"><input name="password" type="password" autoComplete="new-password" minLength={10} required /></Field></Form></Entry>
+      {!invite.existing && <Field label="Your name"><input name="name" autoComplete="name" required /></Field>}
+      <Field label="Password" hint={invite.existing ? undefined : 'At least 10 characters'}><input name="password" type="password" autoComplete={invite.existing ? 'current-password' : 'new-password'} minLength={10} required /></Field></Form>
+    <Form to={{ path: `/auth/invites/${token}/decline`, next: '/' }} submit="Decline invitation" quiet /></Entry>
 }

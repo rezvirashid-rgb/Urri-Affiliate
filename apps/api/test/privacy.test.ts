@@ -134,7 +134,7 @@ describe('access', () => {
     expect((await h.call('GET', '/pay/not-a-real-token')).status).toBe(404)
   })
   it('a waiting or suspended partner cannot act', async () => {
-    const r = await h.call('POST', '/auth/register', { kind: 'partner', orgName: 'New', country: 'US', name: 'N', email: 'new@x.test', password: 'long-enough-1' })
+    const r = await h.call('POST', '/auth/register', { kind: 'partner', acceptTerms: true, orgName: 'New', country: 'US', name: 'N', email: 'new@x.test', password: 'long-enough-1' })
     expect((await h.call('POST', `/partner/products/${product.id}/apply`, { agreementVersion: 1 }, r.body.token)).body.message).toMatch(/waiting for approval/)
     const p = await h.partnerFor(product.id)
     await h.admin.ok('POST', `/desk/organizations/${p.id}/suspend`, { reason: 'Breach' })

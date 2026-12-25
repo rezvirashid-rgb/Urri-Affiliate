@@ -53,7 +53,7 @@ export class Harness {
   async login(email: string) { return new Client(this, (await this.call('POST', '/auth/login', { email, password: PASSWORD })).body.token) }
   async org(kind: 'partner', over: Record<string, unknown> = {}): Promise<Client & { id: string }> {
     const n = ++this.n
-    const r = await this.call('POST', '/auth/register', { kind, orgName: `${kind} ${n}`, country: 'US', name: `Person ${n}`, email: `u${n}@${kind}.test`, password: PASSWORD, ...over })
+    const r = await this.call('POST', '/auth/register', { kind, orgName: `${kind} ${n}`, acceptTerms: true, country: 'US', name: `Person ${n}`, email: `u${n}@${kind}.test`, password: PASSWORD, ...over })
     if (r.status !== 201) throw new Error(r.text)
     const { id } = (await this.db.system((tx) => tx.row(`SELECT org_id AS id FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE u.email = $1`, [over.email ?? `u${n}@${kind}.test`])))!
     await this.admin.ok('POST', `/desk/organizations/${id}/approve`)

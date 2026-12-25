@@ -71,6 +71,18 @@ tr[hidden] { display: none !important; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .chips a { display: inline-flex; align-items: center; min-height: 2rem; padding: 0 0.8rem; border: 1px solid var(--brand); border-radius: 99px; text-decoration: none; font-size: 0.88rem; font-weight: 600; }
 
+/* Sign-up, one step at a time */
+.stepped.not-last > .form-end { display: none; }
+.step { border: 0; padding: 0; margin: 0; min-width: 0; } .step[hidden] { display: none; }
+.step-count { margin-bottom: 0.8rem; color: var(--ink-2); }
+.choice { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 0.6rem; }
+.choice legend { font-weight: 600; margin-bottom: 0.4rem; }
+.choice label { display: flex; gap: 0.6rem; align-items: start; border: 1px solid var(--control); border-radius: var(--radius-card); padding: 0.8rem; cursor: pointer; }
+.choice label:has(:checked) { border-color: var(--brand); background: var(--tint); } .choice span { display: grid; }
+.switcher { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-right: auto; }
+.switcher button[aria-pressed] { min-height: 2.2rem; border: 1px solid var(--rule); border-radius: 99px; background: none; padding: 0 0.8rem; font: inherit; cursor: pointer; }
+.switcher button[aria-pressed='true'] { background: var(--tint); border-color: var(--brand); font-weight: 600; }
+
 /* Loading */
 .bone { background: var(--rule); border-radius: var(--radius); height: 1rem; }
 

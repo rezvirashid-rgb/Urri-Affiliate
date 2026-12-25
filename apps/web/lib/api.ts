@@ -7,7 +7,7 @@ export const API = process.env.API_URL ?? 'http://localhost:4000'
 export const PLATFORM = process.env.PLATFORM_NAME ?? 'Referral Program'
 export const SESSION = 'session'
 export type Row = Record<string, any>
-export interface Me { id: string; email: string; phone: string | null; notifyEmail: boolean; emailVerified: boolean; unread: number; can: string[]; name: string; orgName: string; kind: 'platform' | 'partner' | 'customer'; role: string; orgStatus: string }
+export interface Me { id: string; email: string; phone: string | null; notifyEmail: boolean; emailVerified: boolean; unread: number; orgId: string; accountType: 'individual' | 'organization'; address?: string; dateOfBirth?: string; accounts: Array<{ orgId: string; name: string; accountType: string; role: string }>; can: string[]; name: string; orgName: string; kind: 'platform' | 'partner' | 'customer'; role: string; orgStatus: string }
 
 export async function api(path: string, init: { method?: string; body?: unknown } = {}): Promise<Response> {
   const token = (await cookies()).get(SESSION)?.value
