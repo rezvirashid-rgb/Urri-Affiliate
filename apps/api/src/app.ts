@@ -5,6 +5,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express'
 import { AdminService } from './admin/admin.service.ts'
 import { AccountController } from './account/account.controller.ts'
 import { AccountService } from './account/account.service.ts'
+import { AccountsService } from './customers/accounts.service.ts'
 import { OrdersService } from './billing/orders.service.ts'
 import { PaymentsService } from './billing/payments.service.ts'
 import { PayoutsService } from './billing/payouts.service.ts'
@@ -55,7 +56,7 @@ import { SweepService } from './sweep.service.ts'
   controllers: [IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
     { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, PayoutsService,
-    FilesService, OutboxService, AccountService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, SalesService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, AssistantService,
+    FilesService, OutboxService, AccountService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, AssistantService,
     { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter },
   ],
 })

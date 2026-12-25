@@ -4,6 +4,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { OrdersService } from './billing/orders.service.ts'
 import { PayoutsService } from './billing/payouts.service.ts'
 import { QuotesService } from './billing/quotes.service.ts'
+import { AccountsService } from './customers/accounts.service.ts'
 import { portalLink } from './customers/links.ts'
 import { DemosService } from './pipeline/demos.service.ts'
 import { Clock, Db, must, notify, openTask, queueEmail, setting } from './shared/core.ts'
@@ -13,7 +14,7 @@ import { TicketsService } from './support/tickets.service.ts'
 @Injectable()
 export class SweepService {
   constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(OrdersService) private orders: OrdersService, @Inject(PayoutsService) private payouts: PayoutsService,
-    @Inject(QuotesService) private quotes: QuotesService, @Inject(DemosService) private demos: DemosService, @Inject(TicketsService) private tickets: TicketsService) {}
+    @Inject(QuotesService) private quotes: QuotesService, @Inject(DemosService) private demos: DemosService, @Inject(TicketsService) private tickets: TicketsService, @Inject(AccountsService) private accounts: AccountsService) {}
 
   async run(): Promise<{ invoices: number; released: number; expired: number; escalated: number; fees: number } | null> {
     return this.db.system(async (tx) => {
@@ -25,6 +26,7 @@ export class SweepService {
       const expired = await this.payouts.expireLeads(tx)
       await this.followUps(tx)
       await this.renewals(tx)
+      await this.accounts.checkIns(tx)
       await this.tickets.escalate(tx)
       return { invoices, released, expired, escalated: await this.payouts.escalate(tx), fees }
     })

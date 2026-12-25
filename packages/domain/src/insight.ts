@@ -40,8 +40,9 @@ export function matchPartner(product: { industries: string[]; segments: string[]
 }
 
 export type Health = 'good' | 'watch' | 'at_risk'
-export function customerHealth(c: { overdueInvoices: number; openTickets: number; rating: number | null; cancelled: boolean; undeliveredDays: number | null }): { health: Health; reasons: string[] } {
+export function customerHealth(c: { overdueInvoices: number; openTickets: number; rating: number | null; cancelled: boolean; undeliveredDays: number | null; wantsToCancel?: boolean }): { health: Health; reasons: string[] } {
   const bad: string[] = [], warn: string[] = []
+  if (c.wantsToCancel) bad.push('Asked to cancel')
   if (c.cancelled) bad.push('Cancelled an order')
   if (c.overdueInvoices > 0) (c.overdueInvoices > 1 ? bad : warn).push(`${c.overdueInvoices} overdue ${c.overdueInvoices === 1 ? 'invoice' : 'invoices'}`)
   if (c.rating !== null && c.rating <= 2) bad.push(`Rated ${c.rating} out of 5`)

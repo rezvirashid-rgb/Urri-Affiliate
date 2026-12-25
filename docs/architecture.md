@@ -42,7 +42,7 @@ flowchart LR
 
 ## Work that happens with time
 
-Once a minute the API issues due invoices and plan fees, releases money, ends lead protection and old quotes, sends reminders for demos, renewals and quiet deals, and escalates overdue tasks and support requests. A database lock allows one run at a time, and a repeated run changes nothing. Emails and webhooks wait in an `outbox` table and are retried with growing pauses ([ADR 4](adr/0004-no-job-queue-yet.md)).
+Once a minute the API issues due invoices and plan fees, releases money, ends lead protection and old quotes, sends reminders for demos, renewals and quiet deals, invites customers to planned check-ins, and escalates overdue tasks and support requests. A database lock allows one run at a time, and a repeated run changes nothing. Emails and webhooks wait in an `outbox` table and are retried with growing pauses ([ADR 4](adr/0004-no-job-queue-yet.md)).
 
 ## Email in both directions
 

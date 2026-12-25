@@ -1,6 +1,7 @@
 import type { Tx } from '@app/db'
 import { WORKFLOW_TEMPLATES } from '@app/domain'
 import { Controller, Get, HttpCode, Inject, Post, Put } from '@nestjs/common'
+import { AccountsService } from '../customers/accounts.service.ts'
 import { z } from 'zod'
 import { OrdersService } from '../billing/orders.service.ts'
 import { PaymentsService } from '../billing/payments.service.ts'
@@ -13,7 +14,7 @@ import { IdentityService } from '../identity/identity.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
 import { type Actor, Db, must, setting } from '../shared/core.ts'
-import { amount, Audience, bps, currency, Id, Input, Me, optionalText, Roles, text, uuid } from '../shared/http.ts'
+import { day, amount, Audience, bps, currency, Id, Input, Me, optionalText, Roles, text, uuid } from '../shared/http.ts'
 import { Activity, Lead, Stage } from './partner.controller.ts'
 
 const Reason = z.object({ reason: text() })
@@ -26,6 +27,8 @@ const Product = z.object({
   workflow: text(60).optional(), productType: z.enum(['saas', 'software', 'hardware', 'goods', 'service', 'training']).optional(), price: amount.optional(), commission: PolicyInput, overrideReason: optionalText(500),
 })
 const Checklist = z.object({ filesRebranded: z.boolean(), metadataRemoved: z.boolean(), neutralDemoAddress: z.boolean(), noCompanyLinks: z.boolean() }).partial().transform((c) => ({ filesRebranded: false, metadataRemoved: false, neutralDemoAddress: false, noCompanyLinks: false, ...c }))
+const Plan = z.object({ managerId: uuid.optional(), checkInDays: z.number().int().min(7).max(365).optional(), nextCheckIn: day.optional() })
+
 /** A customer who came to the desk itself, such as by phone. */
 const Direct = Lead.omit({ prospectId: true })
 const LeadDecision = z.object({ decision: z.enum(['accepted', 'rejected', 'info_requested']), partnerMessage: optionalText(), internalNote: optionalText() })
@@ -40,7 +43,7 @@ const QuoteDecision = z.discriminatedUnion('status', [z.object({ status: z.liter
 /** The platform team's workspace. Everything here sees both sides. */
 @Audience('platform') @Controller('desk')
 export class DeskController {
-  constructor(@Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
+  constructor(@Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
     @Inject(PipelineService) private pipeline: PipelineService, @Inject(OrdersService) private orders: OrdersService, @Inject(PaymentsService) private payments: PaymentsService, @Inject(PayoutsService) private payouts: PayoutsService,
     @Inject(QuotesService) private quotes: QuotesService, @Inject(CrmService) private crm: CrmService) {}
   private read<T>(work: (tx: Tx) => Promise<T>) { return this.db.system(work) }
@@ -111,6 +114,11 @@ export class DeskController {
   @Post('leads/:id/decision') @HttpCode(200) decide(@Me() me: Actor, @Id() id: string, @Input(LeadDecision) b: z.infer<typeof LeadDecision>) { return this.leadsService.decide(me, id, b.decision, b.partnerMessage, b.internalNote) }
 
   // Deals
+  // Customers
+  @Get('customers') customers() { return this.accounts.list() }
+  @Get('customers/:id') customer(@Me() me: Actor, @Id() id: string) { return this.accounts.one(id, me) }
+  @Put('customers/:id/plan') @HttpCode(204) plan(@Me() me: Actor, @Id() id: string, @Input(Plan) b: z.infer<typeof Plan>) { return this.accounts.plan(me, id, b) }
+
   @Get('deals') deals() {
     return this.read((tx) => tx.rows(`SELECT o.id, o.ref, o.stage_key, o.stage_type, o.workflow, o.created_at, p.name AS product_name, p.brand_mode, l.company_name AS customer_name, l.protected_until, po.name AS partner_name, so.name AS supplier_name
       FROM core.opportunities o JOIN core.products p ON p.id = o.product_id JOIN core.leads l ON l.id = o.lead_id JOIN core.organizations po ON po.id = o.partner_org_id JOIN core.organizations so ON so.id = o.supplier_org_id ORDER BY o.stage_type IN ('won', 'lost'), o.created_at DESC LIMIT 200`))

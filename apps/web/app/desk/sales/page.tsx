@@ -4,7 +4,7 @@ import { load, me, type Row, search } from '@/lib/api.ts'
 
 const KEYS = ['from', 'to', 'partner', 'customer', 'product', 'supplier', 'by']
 const BY: Array<[string, string]> = [['partner', 'Partner'], ['customer', 'Customer'], ['product', 'Product'], ['supplier', 'Supplier']]
-const PLACE: Record<string, (id: string) => string> = { partner: (id) => `/desk/organizations/${id}`, product: (id) => `/desk/products/${id}`, supplier: (id) => `/desk/suppliers/${id}` }
+const PLACE: Record<string, (id: string) => string> = { customer: (id) => `/desk/customers/${id}`, partner: (id) => `/desk/organizations/${id}`, product: (id) => `/desk/products/${id}`, supplier: (id) => `/desk/suppliers/${id}` }
 const num = (label: string) => ({ label, num: true as const })
 const share = (part: string, whole: bigint) => (whole > 0n ? `${(Number((BigInt(part) * 1000n) / whole) / 10).toFixed(1)}%` : '')
 const kept = (r: Row) => BigInt(r.price) - BigInt(r.refund)

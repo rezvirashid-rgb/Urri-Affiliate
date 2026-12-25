@@ -121,10 +121,10 @@ export async function requireActive(tx: Tx, actor: Actor<OrgKind>): Promise<void
 }
 
 /** Adds a to-do once per situation. `orgId` null assigns it to the platform desk, which also does the partner's part of a direct sale. */
-export async function openTask(tx: Tx, t: { key: string; kind: string; title: string; orgId?: string | null; leadId?: string | null; opportunityId?: string | null; dueAt: Date }): Promise<void> {
+export async function openTask(tx: Tx, t: { key: string; kind: string; title: string; orgId?: string | null; leadId?: string | null; opportunityId?: string | null; assigneeId?: string | null; dueAt: Date }): Promise<void> {
   await tx.rows(
-    `INSERT INTO core.tasks (dedupe_key, kind, title, org_id, lead_id, opportunity_id, due_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (dedupe_key) DO NOTHING`,
-    [t.key, t.kind, t.title, t.orgId === HOUSE ? null : t.orgId ?? null, t.leadId ?? null, t.opportunityId ?? null, t.dueAt],
+    `INSERT INTO core.tasks (dedupe_key, kind, title, org_id, lead_id, opportunity_id, due_at, assignee_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (dedupe_key) DO NOTHING`,
+    [t.key, t.kind, t.title, t.orgId === HOUSE ? null : t.orgId ?? null, t.leadId ?? null, t.opportunityId ?? null, t.dueAt, t.assigneeId ?? null],
   )
 }
 export async function closeTask(tx: Tx, key: string): Promise<void> {

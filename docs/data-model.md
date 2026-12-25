@@ -23,6 +23,7 @@ erDiagram
 ```mermaid
 erDiagram
   customers ||--o{ leads : "is identified in"
+  users ||--o{ customers : "looks after"
   commission_policies ||--o{ leads : "terms fixed at registration"
   leads ||--o| opportunities : becomes
   opportunities ||--o{ opportunity_shares : "is shared by"

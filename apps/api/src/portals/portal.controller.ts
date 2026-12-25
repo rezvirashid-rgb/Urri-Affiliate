@@ -19,7 +19,8 @@ import { BookingService } from '../booking/booking.service.ts'
 import { Booking, NewTime, sendCalendar } from './work.controller.ts'
 
 const Rating = z.object({ stars: z.number().int().min(1).max(5), comment: optionalText(1000) })
-const Request = z.object({ kind: z.enum(['support', 'expansion', 'renewal', 'privacy', 'other']), subject: text(200), body: text(5000), priority, orderId: uuid.optional(), dealId: uuid.optional() })
+const Request = z.object({ kind: z.enum(['support', 'expansion', 'change', 'cancel', 'renewal', 'privacy', 'other']), subject: text(200), body: text(5000), priority, orderId: uuid.optional(), dealId: uuid.optional() })
+  .refine((r) => r.orderId || (r.kind !== 'change' && r.kind !== 'cancel'), { path: ['orderId'], message: 'Choose the order' })
 const Consent = z.object({ email: z.boolean().optional(), phone: z.boolean().optional(), whatsapp: z.boolean().optional() })
 
 /** The customer's own pages. A private link or the customer's account is the key, and every record is looked up through the customer's own views first. */
@@ -39,7 +40,7 @@ export class PortalController {
     return this.view(await this.portal.visitor(key), async (tx) => ({
       deals: await tx.rows(`SELECT * FROM customer_api.deals ORDER BY created_at DESC`), demos: await tx.rows(`SELECT * FROM customer_api.demos ORDER BY coalesce(starts_at, 'infinity') DESC`), quotes: await tx.rows(`SELECT * FROM customer_api.quotes ORDER BY sent_at DESC`),
       orders: await tx.rows(`SELECT * FROM customer_api.account_orders ORDER BY created_at DESC`), invoices: await tx.rows(`SELECT * FROM customer_api.account_invoices ORDER BY created_at DESC`), steps: await tx.rows(`SELECT * FROM customer_api.onboarding_steps ORDER BY order_id, position`),
-      files: await tx.rows(`SELECT * FROM customer_api.files ORDER BY created_at DESC`), tickets: await tx.rows(`SELECT * FROM customer_api.tickets ORDER BY created_at DESC`), consents: await tx.rows(`SELECT * FROM customer_api.consents`),
+      files: await tx.rows(`SELECT * FROM customer_api.files ORDER BY created_at DESC`), tickets: await tx.rows(`SELECT * FROM customer_api.tickets ORDER BY created_at DESC`), consents: await tx.rows(`SELECT * FROM customer_api.consents`), managers: await tx.rows(`SELECT name FROM customer_api.managers ORDER BY name`),
       conversations: await tx.rows(`SELECT c.*, m.body, m.sender, m.mine FROM customer_api.conversations c JOIN LATERAL (SELECT body, sender, mine FROM customer_api.messages WHERE conversation_id = c.id ORDER BY created_at DESC, seq DESC LIMIT 1) m ON true ORDER BY c.last_at DESC`), products: await tx.rows(`SELECT slug, name FROM customer_api.products ORDER BY name`), testPayments: this.test.enabled,
     }))
   }

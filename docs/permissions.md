@@ -14,6 +14,8 @@
 | Confirm a win or a delivery | | ✓ | ✓ | ✓ |
 | Write to a customer | Own deals and enquiries | ✓ | ✓ | ✓ |
 | Read and join every conversation | | ✓ | ✓ | ✓ |
+| See one page per customer | Own customers, without cost and profit | ✓ | ✓ | ✓ |
+| Choose an account manager and plan check-ins | | ✓ | ✓ | ✓ |
 | Keep own booking hours and time off | | ✓ | ✓ | ✓ |
 | Set the brand, add and take down marketing templates | | ✓ | ✓ | ✓ |
 | Review held messages, unplaced emails and files | | ✓ | ✓ | ✓ |

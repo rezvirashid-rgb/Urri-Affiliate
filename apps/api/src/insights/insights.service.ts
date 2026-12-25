@@ -1,6 +1,7 @@
 import type { Row, Tx } from '@app/db'
-import { addDays, addMonths, calculateCommission, customerHealth, expectedValue, exponentOf, percentOf, type StageType } from '@app/domain'
+import { addDays, addMonths, calculateCommission, expectedValue, exponentOf, percentOf, type StageType } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
+import { healthOf } from '../customers/accounts.service.ts'
 import { readPolicy } from '../catalogue/policy.ts'
 import { type Actor, Clock, Db, RuleError } from '../shared/core.ts'
 
@@ -82,9 +83,7 @@ export class InsightsService {
       retention: await tx.row(`SELECT count(*) FILTER (WHERE status = 'active')::int AS active, count(*)::int AS total FROM core.orders WHERE billing <> 'one_time'`),
       // Sold or registered before, but silent for two months.
       quiet: await tx.rows(`SELECT o.id, o.name, max(greatest(l.submitted_at, d.last_activity_at)) AS last_active, count(DISTINCT l.id)::int AS leads FROM core.organizations o JOIN core.leads l ON l.partner_org_id = o.id LEFT JOIN core.opportunities d ON d.partner_org_id = o.id WHERE o.status = 'active' AND o.id <> core.house() GROUP BY o.id HAVING max(greatest(l.submitted_at, d.last_activity_at)) < $1 ORDER BY 3 LIMIT 20`, [addDays(now, -60)]),
-      customers: (await tx.rows(`SELECT c.id, c.name, min(d.id::text) AS deal_id, (SELECT count(*)::int FROM core.invoices i JOIN core.orders o ON o.id = i.order_id WHERE o.customer_id = c.id AND i.status = 'open' AND i.due_at < $1) AS overdue, (SELECT count(*)::int FROM core.tickets t WHERE t.customer_id = c.id AND t.status <> 'resolved') AS tickets, min(r.stars)::int AS rating, bool_or(o.status = 'cancelled') AS cancelled,
-        max(extract(epoch FROM $1 - o.created_at) / 86400) FILTER (WHERE o.delivered_at IS NULL AND o.status = 'active')::int AS undelivered FROM core.customers c JOIN core.orders o ON o.customer_id = c.id JOIN core.opportunities d ON d.id = o.opportunity_id LEFT JOIN core.ratings r ON r.order_id = o.id GROUP BY c.id`, [now]))
-        .map((c) => ({ id: c.id, name: c.name, dealId: c.deal_id, ...customerHealth({ overdueInvoices: c.overdue, openTickets: c.tickets, rating: c.rating, cancelled: c.cancelled, undeliveredDays: c.undelivered }) })).filter((c) => c.health !== 'good').sort((a, b) => a.health.localeCompare(b.health)).slice(0, 20),
+      customers: (await healthOf(tx, now)).filter((c) => c.health !== 'good').sort((a, b) => a.health.localeCompare(b.health)).slice(0, 20),
       lost: await tx.rows(`SELECT e.details->'evidence'->>'reason' AS reason, count(*)::int AS deals FROM core.domain_events e WHERE e.type = 'deal.stage_changed' AND e.details->>'toType' = 'lost' GROUP BY 1 ORDER BY 2 DESC LIMIT 8`),
       cycleDays: (await tx.row(`SELECT round(avg(extract(epoch FROM d.closed_at - l.submitted_at) / 86400))::int AS days FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id WHERE d.stage_type = 'won'`))?.days ?? null,
       risks: await tx.rows(`SELECT l.id, l.ref, l.company_name, l.risks, l.status, o.id AS partner_org_id, o.name AS partner_name FROM core.leads l JOIN core.organizations o ON o.id = l.partner_org_id WHERE cardinality(l.risks) > 0 ORDER BY l.submitted_at DESC LIMIT 20`),

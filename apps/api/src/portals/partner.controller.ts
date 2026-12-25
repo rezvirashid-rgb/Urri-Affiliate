@@ -1,5 +1,6 @@
 import type { Tx } from '@app/db'
 import { Controller, Delete, Get, HttpCode, Inject, Param, Post, Put } from '@nestjs/common'
+import { AccountsService } from '../customers/accounts.service.ts'
 import { z } from 'zod'
 import { CatalogueService } from '../catalogue/catalogue.service.ts'
 import { EnablementService } from '../catalogue/enablement.service.ts'
@@ -35,7 +36,7 @@ const ReferralLink = z.object({ productId: uuid, campaign: text(80), headline: o
 /** Reads run as the app_partner database role, which can only open the partner_api views. */
 @Audience('partner') @Controller('partner')
 export class PartnerController {
-  constructor(@Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
+  constructor(@Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
     @Inject(EnablementService) private enablement: EnablementService, @Inject(CrmService) private crm: CrmService, @Inject(ConversationsService) private talks: ConversationsService) {}
   private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, work) }
 
@@ -75,6 +76,8 @@ export class PartnerController {
       links: await tx.rows(`SELECT * FROM partner_api.referral_links ORDER BY active DESC, created_at DESC`), products: await tx.rows(`SELECT id, name, slug FROM partner_api.products WHERE partnership_status = 'approved' ORDER BY name`), team: await tx.rows(`SELECT id, name FROM partner_api.team ORDER BY name`),
     }))
   }
+  @Get('customers') wonCustomers(@Me() me: Actor) { return this.accounts.partnerList(me) }
+  @Get('customers/:id') wonCustomer(@Me() me: Actor, @Id() id: string) { return this.accounts.partnerOne(me, id) }
   @Get('prospects/:id') prospect(@Me() me: Actor, @Id() id: string) {
     return this.read(me, async (tx) => ({
       prospect: await must(tx.row(`SELECT * FROM partner_api.prospects WHERE id = $1`, [id]), 'Customer'), contacts: await tx.rows(`SELECT * FROM partner_api.prospect_contacts WHERE prospect_id = $1 ORDER BY name`, [id]),

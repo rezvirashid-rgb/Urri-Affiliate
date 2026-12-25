@@ -4,7 +4,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { assertHidden, hiddenNames } from '../catalogue/catalogue.service.ts'
 import { type Actor, Clock, Db, must, NotFound, notify, notifyDesk, openTask, queueEmail, recordEvent, RuleError } from '../shared/core.ts'
 
-export const TICKET_KINDS = ['support', 'expansion', 'renewal', 'lead_dispute', 'attribution_dispute', 'commission_dispute', 'violation', 'appeal', 'co_marketing', 'privacy', 'other'] as const
+export const TICKET_KINDS = ['support', 'expansion', 'change', 'cancel', 'renewal', 'lead_dispute', 'attribution_dispute', 'commission_dispute', 'violation', 'appeal', 'co_marketing', 'privacy', 'other'] as const
 export type TicketKind = (typeof TICKET_KINDS)[number]
 export type Priority = 'low' | 'normal' | 'high'
 /** Working days until the platform must have answered. */
@@ -33,12 +33,15 @@ export class TicketsService {
         if (first.kind === 'appeal') throw new RuleError('A decision on an appeal is final')
         if (await tx.row(`SELECT 1 FROM core.tickets WHERE appeals_id = $1`, [t.appealsId])) throw new RuleError('This decision has already been appealed')
       }
+      // Someone who wants to leave is answered first, by whoever looks after them.
+      const priority = customer && t.kind === 'cancel' ? 'high' : t.priority
+      const manager = customer ? (await tx.row(`SELECT manager_id FROM core.customers WHERE id = $1`, [who.customerId]))?.manager_id ?? null : null
       const ticket = await must(tx.row(
-        `INSERT INTO core.tickets (kind, opened_by, org_id, user_id, customer_id, opportunity_id, order_id, payable_id, lead_id, appeals_id, subject, priority, shared_with_partner, due_at, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id, ref`,
-        [t.kind, who.kind, customer ? null : who.orgId, customer ? null : who.userId, customer ? who.customerId : null, dealId, t.orderId ?? null, t.payableId ?? null, t.leadId ?? null, t.appealsId ?? null, t.subject, t.priority,
+        `INSERT INTO core.tickets (kind, opened_by, org_id, user_id, customer_id, opportunity_id, order_id, payable_id, lead_id, appeals_id, subject, priority, shared_with_partner, due_at, created_at, assignee_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id, ref`,
+        [t.kind, who.kind, customer ? null : who.orgId, customer ? null : who.userId, customer ? who.customerId : null, dealId, t.orderId ?? null, t.payableId ?? null, t.leadId ?? null, t.appealsId ?? null, t.subject, priority,
           // The partner also hears a customer's question. Privacy requests stay with the desk.
-          customer && t.kind !== 'privacy', addBusinessDays(now, ANSWER_IN[t.priority], 'BD'), now]), 'Ticket')
+          customer && t.kind !== 'privacy', addBusinessDays(now, ANSWER_IN[priority], 'BD'), now, manager]), 'Ticket')
       await tx.rows(`INSERT INTO core.ticket_messages (ticket_id, sender_kind, org_id, user_id, body, created_at) VALUES ($1, $2, $3, $4, $5, $6)`, [ticket.id, who.kind, customer ? null : who.orgId, customer ? null : who.userId, t.body, now])
       if (t.kind === 'commission_dispute' && payable && ['pending', 'approved', 'payable'].includes(payable.status) && !payable.reverses_id) {
         await tx.rows(`UPDATE core.payables SET status = 'disputed', hold_reason = $2 WHERE (id = $1 OR reverses_id = $1) AND status = $3`, [payable.id, `Disputed in ${ticket.ref}`, payable.status])

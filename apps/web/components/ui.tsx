@@ -13,7 +13,7 @@ const NAV: Record<Me['kind'], Item[][]> = {
   partner: [[['/partner', 'Today'], ['/partner/tasks', 'Tasks'], ['/partner/messages', 'Messages', 'deals']], [['/partner/products', 'Products'], ['/partner/training', 'Training'], ['/partner/library', 'Library'], ['/partner/marketing', 'Marketing', 'leads']], [['/partner/customers', 'My customers', 'leads'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals'], ['/partner/meetings', 'Meetings']],
     [['/partner/earnings', 'Earnings', 'money'], ['/partner/insights', 'Results', 'insights']], [['/partner/support', 'Support', 'support'], ['/partner/team', 'Team'], ['/partner/account', 'Account']]],
   customer: [[['/my', 'Overview'], ['/my/messages', 'Messages'], ['/my/ask', 'Ask or get a quote']], [['/#products', 'All products'], ['/my/saved', 'Saved products']], [['/my/company', 'Company and team']]],
-  platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training']], [['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Meetings'], ['/desk/quotes', 'Quotes']],
+  platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training']], [['/desk/customers', 'Customers'], ['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Meetings'], ['/desk/quotes', 'Quotes']],
     [['/desk/messages', 'Messages'], ['/desk/support', 'Support']], [['/desk/sales', 'Sales and profit'], ['/desk/money', 'Money'], ['/desk/insights', 'Results']], [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
 }
 
@@ -187,7 +187,7 @@ export function Todo({ tasks, hrefOf, base }: { tasks: Row[]; hrefOf: (t: Row) =
   return <ul className="todo">{tasks.map((t) => {
     const late = new Date(t.due_at) < new Date()
     return <li key={t.id}><div><Link href={hrefOf(t)}>{t.title}</Link>{t.notes && <small className="pre">{t.notes}</small>}</div><div className="inline"><small className={late ? 'late' : ''}>{t.priority === 'high' ? 'Urgent. ' : ''}{late ? 'Was due' : 'Due'} {day(t.due_at)}{t.assignee ? `, ${t.assignee}` : ''}</small>
-      {base && (t.manual || ['manual', 'follow_up', 'bypass_check', 'customer_credit', 'overdue_task', 'invite_partner'].includes(t.kind)) && <Form to={{ path: `${base}/${t.id}/done`, done: 'Done' }} submit="Mark done" quiet />}</div></li>
+      {base && (t.manual || ['manual', 'follow_up', 'bypass_check', 'customer_credit', 'overdue_task', 'invite_partner', 'check_in'].includes(t.kind)) && <Form to={{ path: `${base}/${t.id}/done`, done: 'Done' }} submit="Mark done" quiet />}</div></li>
   })}</ul>
 }
 export function AddTask({ path, team, children }: { path: string; team: Row[]; children?: ReactNode }) {

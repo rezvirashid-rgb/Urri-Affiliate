@@ -229,3 +229,6 @@ section > p:not(.empty) + :is(.form, .scroll, .review, .todo, .shelf, table) { m
 .piece { display: block; width: 100%; height: auto; background: var(--rule-soft); box-shadow: 0 1px 6px rgb(23 38 58 / 18%); } .studio { display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 1fr); gap: 2rem; align-items: start; } .studio > div:not(.stage) { display: grid; gap: 2.2rem; } .studio section { display: grid; gap: 0.8rem; } .studio section h2 { margin: 0; } .stage { position: sticky; top: 1.5rem; } .stage .piece { max-height: 82vh; width: auto; max-width: 100%; margin: 0 auto; }
 .pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 1.8rem 1.4rem; align-items: start; } .pieces > li { display: grid; gap: 0.5rem; min-width: 0; } .share { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; } .brandline { display: flex; gap: 1rem; align-items: center; margin-bottom: 0.6rem; } .brandline img { max-height: 3.4rem; max-width: 12rem; } .swatch { width: 2.2rem; height: 2.2rem; border-radius: 3px; border: 1px solid var(--rule); } input[type='color'] { padding: 0.2rem; height: 2.9rem; width: 5rem; }
 @media (max-width: 900px) { .studio { grid-template-columns: minmax(0, 1fr); } .stage { position: static; } .stage .piece { max-height: 70vh; } }
+
+/* Customers */
+.todo li > div > a + small { display: block; }

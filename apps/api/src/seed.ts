@@ -231,6 +231,11 @@ try {
   const free = async (kind: string, nth: number) => ({ kind, timeZone: 'Asia/Singapore', startsAt: (await http('GET', '/public/times')).find((k: Json) => k.kind === kind).times[nth] })
   await http('POST', '/public/bookings', { ...await free('demo', 9), product: 'people-desk', code, companyName: 'Harbour Clinic', country: 'SG', contactName: 'Mei Tan', contactEmail: 'mei@harbourclinic.example', note: 'We have 60 staff in three shifts.', consent: true })
   await account('POST', `/portal/me/deals/${lotus}/bookings`, { ...await free('review', 30), note: 'How the first months went' })
+  // Someone looks after the cafes, and asks how they are doing every three months.
+  const { customers } = await desk('GET', '/desk/customers'), cafes = customers.find((c: Json) => c.name.startsWith('Lotus')).id
+  await desk('PUT', `/desk/customers/${cafes}/plan`, { managerId: (await desk('GET', `/desk/customers/${cafes}`)).team[0].id, checkInDays: 90 })
+  await hana('POST', '/tickets', { kind: 'expansion', subject: 'People for the tenth cafe', body: 'We need 12 more people from next month.', orderId: lotusOrder })
+
   // Marketing: the desk's templates, one of them in Bangla, and a post that Rafi made.
   await desk('PUT', '/desk/marketing/brand', { colour: '#a31f2b' })
   const template = (t: object) => desk('POST', '/desk/marketing/templates', { action: 'Ask for a demo', body: '{summary}', caption: '{product}: {summary}. Ask me for a short demo.', ...t })

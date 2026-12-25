@@ -48,7 +48,7 @@ test('screens for review', async ({ browser }) => {
     [visitor, '', ['/', '/products/people-desk', '/compare?with=people-desk,business-suite', '/partners', '/sell', '/register', '/register/partner']],
     [hana, '/my', ['', '/ask', '/saved', '/company']],
     [rafi, '/partner', ['', '/customers', '/training', '/insights', '/account', '/tasks', '/meetings', '/library', '/marketing']], [lumen, '/partner', ['/team', '/earnings', '/support']],
-    [desk, '/desk', ['', '/approvals', '/products', '/products/new', '/products/import', '/suppliers', '/content', '/enquiries', '/quotes', '/support', '/insights', '/admin', '/money', '/sales', '/demos', '/demos/hours', '/marketing']],
+    [desk, '/desk', ['', '/approvals', '/products', '/products/new', '/products/import', '/suppliers', '/content', '/enquiries', '/quotes', '/support', '/insights', '/admin', '/money', '/sales', '/demos', '/demos/hours', '/marketing', '/customers']],
   ]
   await Promise.all(views.map(async ([page, base, paths]) => { for (const p of paths) { await page.goto(base + p || '/'); await shot(page, `view${(base + p || '/home').replace(/\//g, '-')}`) } }))
   await desk.goto('/desk/products'); await desk.getByRole('link', { name: 'People Desk' }).click(); await desk.getByRole('heading', { name: 'Selling rules' }).waitFor(); await shot(desk, 'view-desk-product')

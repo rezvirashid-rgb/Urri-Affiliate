@@ -7,7 +7,14 @@ import { Enquire } from '@/components/front.tsx'
 import { amountOf, billing, Choices, day, Empty, Head, Inbox, Money, Stars, Status, Steps, Table } from '@/components/ui.tsx'
 import { load, PLATFORM, type Row } from '@/lib/api.ts'
 
-const KINDS: Array<[string, string]> = [['support', 'Help with my order'], ['expansion', 'I need more'], ['renewal', 'My renewal'], ['privacy', 'My personal data'], ['other', 'Something else']]
+const KINDS: Array<[string, string]> = [['support', 'Help with my order'], ['renewal', 'My renewal'], ['privacy', 'My personal data'], ['other', 'Something else']]
+/** The customer says what they want. The team answers and changes the order, so nothing stops by accident. */
+function Change({ api, here, o, asked }: { api: string; here: string; o: Row; asked?: Row }) {
+  if (asked) return <p>You asked us to change or stop this. <Link href={`${here}/support/${asked.id}`}>See the answer</Link></p>
+  return <Open label="Change or cancel"><Form to={{ path: `${api}/tickets`, next: `${here}/support/:id` }} submit="Send request"><input type="hidden" name="orderId" value={o.id} /><input type="hidden" name="subject" value={`${o.product_name}, ${o.ref}`} />
+    <Field label="What would you like?"><select name="kind"><option value="expansion">More users, quantity or features</option><option value="change">Change something</option><option value="cancel">Cancel</option></select></Field>
+    <Field label="Tell us more" hint="For a cancellation, the reason and the date" wide><textarea name="body" rows={3} required /></Field></Form></Open>
+}
 const CHANNEL: Record<string, string> = { email: 'Email', phone: 'Phone', whatsapp: 'WhatsApp' }
 function Rate({ path }: { path: string }) {
   return <Open label="Rate it"><Form to={{ path, done: 'Thank you' }} submit="Send rating"><fieldset className="rate wide"><legend>Stars, 5 is best</legend>{[1, 2, 3, 4, 5].map((n) => <label key={n} className="check"><input type="radio" name="stars:int" value={n} required />{n}</label>)}</fieldset><Field label="Comment" wide><textarea name="comment" rows={2} /></Field></Form></Open>
@@ -29,12 +36,14 @@ export async function Portal({ token, top }: { token: string; top?: ReactNode })
   return <>
     {top}{mine && p.deals.length === 0 ? p.demos.length > 0 && <section id="demos"><h2>Your meetings</h2><ul className="review">{p.demos.map((d: Row) => <li key={d.id}><Meeting m={d} api={`${api}/demos/${d.id}`} calendar={`${api}/demos/${d.id}/calendar`} kinds={kinds} /></li>)}</ul></section> : <>{!mine && <Head title={customer ? `Hello, ${customer}` : 'Your orders'}>{advisor && <>Your advisor is {advisor.partner_name}{advisor.partner_email && <>, <a href={`mailto:${advisor.partner_email}`}>{advisor.partner_email}</a></>}. This page is private. Share its address only with people in your company.</>}</Head>}
     {mine && <p>Your advisor is {advisor.partner_name}{advisor.partner_email && <>, <a href={`mailto:${advisor.partner_email}`}>{advisor.partner_email}</a></>}.</p>}
+    {p.managers.length > 0 && p.managers[0].name !== advisor?.partner_contact && <p>{p.managers.map((m: Row) => m.name).join(' and ')} at {PLATFORM} looks after your account.</p>}
     <section><h2>Waiting for you</h2>{todo.length === 0 ? <Empty>Nothing is waiting for you.</Empty> : <ul className="todo">{todo.map(([href, text]) => <li key={href + text}>{href.startsWith('#') ? <a href={href}>{text}</a> : <Link href={href}>{text}</Link>}</li>)}</ul>}</section>
     <div className="split"><div>
       <section id="orders"><h2>Orders</h2>{p.orders.length === 0 ? <Empty>Your order starts when you accept a quote.</Empty> : <ul className="review">{p.orders.map((o: Row) => <li key={o.id}>
         <div className="title"><h3>{o.product_name}</h3><Status v={o.delivered_at ? 'delivered' : o.status} label={o.status === 'active' ? (o.delivered_at ? `Delivered ${day(o.delivered_at)}` : 'In progress') : undefined} /><small>{o.ref}, sold by {o.seller_name}</small></div>
         <p>Quantity {o.quantity}, {o.billing === 'one_time' ? 'one payment' : `billed every ${o.billing === 'monthly' ? 'month' : 'year'}`}{o.renews_at ? `, next period starts ${day(o.renews_at)}` : ''}</p>
         <Steps steps={p.steps.filter((s: Row) => s.order_id === o.id)} base={`${api}/steps`} others="we do this for you" />
+        {o.status === 'active' && <Change api={api} here={here} o={o} asked={p.tickets.find((t: Row) => t.order_id === o.id && t.status !== 'resolved' && ['expansion', 'change', 'cancel'].includes(t.kind))} />}
         {o.stars ? <p>Your rating: <Stars v={o.stars} /></p> : o.delivered_at && <Rate path={`${api}/orders/${o.id}/rating`} />}</li>)}</ul>}</section>
       <section id="demos"><h2>Meetings</h2>{p.demos.length === 0 ? <Empty>No meetings yet.</Empty> : <ul className="review">{p.demos.map((d: Row) => <li key={d.id}>
         <Meeting m={d} api={`${api}/demos/${d.id}`} calendar={`${api}/demos/${d.id}/calendar`} kinds={kinds} />{d.recording_link && <p><a href={d.recording_link} rel="noreferrer">Watch the recording</a></p>}
@@ -51,6 +60,6 @@ export async function Portal({ token, top }: { token: string; top?: ReactNode })
       <section><h2>How we may contact you</h2><Form to={{ method: 'PUT', path: `${api}/consents`, done: 'Saved' }} submit="Save choices" quiet>{Object.entries(CHANNEL).map(([k, l]) => { const now = p.consents.find((c: Row) => c.channel === k); return <Field key={k} label={l}><select name={`${k}:bool`} defaultValue={now ? String(now.allowed) : ''}>{!now && <option value="">Not decided</option>}<option value="true">Yes</option><option value="false">No</option></select></Field> })}</Form></section>
       {p.products.length > 0 && <section><h2>Recommend us</h2><p>Know a business that needs one of our products?</p><Open label="Introduce a business"><Enquire path={`${api}/referrals`} products={p.products} submit="Send introduction" done="Thank you. We will contact them (:ref)." /></Open></section>}
     </div></div>
-    {p.orders.some((o: Row) => o.billing !== 'one_time') && <p><small>Prices repeat {[...new Set(p.orders.filter((o: Row) => o.billing !== 'one_time').map((o: Row) => billing(o.billing) === 'a month' ? 'every month' : 'every year'))].join(' and ')} until you cancel. Ask for help above to change or stop. {PLATFORM} handles your payments.</small></p>}
+    {p.orders.some((o: Row) => o.billing !== 'one_time') && <p><small>Prices repeat {[...new Set(p.orders.filter((o: Row) => o.billing !== 'one_time').map((o: Row) => billing(o.billing) === 'a month' ? 'every month' : 'every year'))].join(' and ')} until you cancel. Use “Change or cancel” at your order. {PLATFORM} handles your payments.</small></p>}
   </>}</>
 }

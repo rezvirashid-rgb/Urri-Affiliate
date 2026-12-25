@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { DealTasks, Demos, Files, Private, Quotes } from '@/components/deal.tsx'
 import { Field, Form, Open } from '@/components/form.tsx'
 import { Activities, countryName, day, DealFacts, Head, Money, Orders, StageForms, Status, Steps, Table, Terms, Thread, Timeline, Track } from '@/components/ui.tsx'
@@ -12,7 +13,7 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
   const closed = d.stage_type === 'won' || d.stage_type === 'lost'
   const talk = (kind: string) => messages.filter((m: Row) => m.kind === kind).map(forDesk)
   return <>
-    <Head title={d.customer_name}>{`${d.product_name}, ${d.ref}. Sold by ${d.direct ? 'your own team' : d.partner_name}, bought from ${d.supplier_name}.`}</Head>
+    <Head title={d.customer_name}>{`${d.product_name}, ${d.ref}. Sold by ${d.direct ? 'your own team' : d.partner_name}, bought from ${d.supplier_name}.`}</Head><p><Link href={`/desk/customers/${d.customer_id}`}>Everything about {d.customer_name}</Link></p>
     <Track workflow={d.workflow} at={d.stage_key} />
     {!closed && <div><Open label="Confirm the win"><Form to={{ path: `${base}/win`, done: 'Won. The order and first invoice are ready.' }} submit="Create order">{quantity}</Form></Open><StageForms base={base} deal={d} exception /></div>}
     <div className="split">

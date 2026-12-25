@@ -53,6 +53,7 @@ export async function loadReference(db: Database, admin: { name: string; email: 
       ['customer_update', 'News for a customer', '{title}', `{title}${bye}`],
       ['enquiry', 'Enquiry received', 'We received your enquiry about {product}', `${hello}Thank you for asking about {product}. Your reference is {ref}. {partner} will contact you soon.${bye}`],
       ['message', 'Message in a conversation', '{subject}', `{sender} wrote:\n\n{text}\n\n{how}${bye}`],
+      ['check_in', 'Planned check-in', 'How is it going?', `${hello}We would like to hear how things are going for you. Pick a time that suits you:\n{link}\n\nIf all is well, you do not have to do anything.${bye}`],
       ['renewal', 'Yearly renewal notice', 'Your {product} subscription renews on {date}', `${hello}Your {product} subscription renews on {date}. If you want to change anything, tell us here:\n{link}${bye}`],
     ]
     for (const t of templates) await tx.rows(`INSERT INTO core.message_templates (key, label, subject, body) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, t)

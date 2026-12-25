@@ -9,7 +9,7 @@ import { mailMeeting } from './meeting.ts'
 
 export interface Pick { kind: MeetingKind; startsAt: string; timeZone: string; note?: string; phone?: string }
 export interface Hours { timeZone: string; kinds: MeetingKind[]; meetingLink?: string; noticeHours: number; bufferMinutes: number; hours: WeekHours[] }
-interface About { dealId?: string; enquiryId?: string; productId?: string | null; partnerOrgId?: string | null; contactName: string; contactEmail: string; company: string; attendees?: string }
+interface About { dealId?: string; enquiryId?: string; productId?: string | null; partnerOrgId?: string | null; contactName: string; contactEmail: string; company: string; attendees?: string; managerId?: string }
 type Who = Actor | 'customer'
 
 const DAYS_AHEAD = 21, TAKEN = 'This time is no longer free. Choose another one.'
@@ -88,7 +88,7 @@ export class BookingService {
     if (!isTimeZone(b.timeZone)) throw new RuleError('This time zone is not known')
     if (b.kind === 'call' && !b.phone) throw new RuleError('Add the phone number we should call')
     const now = this.clock.now(), startsAt = new Date(b.startsAt), phone = b.kind === 'call'
-    const person = await this.take(tx, b.kind, startsAt)
+    const person = await this.take(tx, b.kind, startsAt, { prefer: about.managerId })
     if (who === 'customer' && (await tx.row(`SELECT count(*)::int AS n FROM core.demos WHERE contact_email = $1 AND status IN ('scheduled', 'confirmed') AND starts_at > $2`, [about.contactEmail, now]))!.n >= 3) throw new RuleError('You already have three meetings planned. Move or cancel one of them first.')
     // The partner reads the note, so one that names the hidden supplier goes to the desk alone.
     const names = await hiddenNames(tx, about.productId ?? null), note = b.note ?? '', named = screenText(note, { supplierIdentifiers: names }).some((f) => f.kind === 'supplier_name')
@@ -134,8 +134,10 @@ export class BookingService {
   async forDeal(who: Who, dealId: string, b: Pick & { attendees?: string }): Promise<{ id: string; ref: string }> {
     return this.db.system(async (tx) => {
       if (who !== 'customer') await requireActive(tx, who)
-      const d = await must(tx.row(`SELECT o.id, o.product_id, o.partner_org_id, l.company_name, l.contact_name, l.contact_email, l.contact_phone FROM core.opportunities o JOIN core.leads l ON l.id = o.lead_id WHERE o.id = $1 FOR UPDATE OF o`, [dealId]), 'Deal')
-      const { id, ref } = await this.book(tx, who, { ...b, phone: b.phone ?? d.contact_phone }, { dealId, productId: d.product_id, partnerOrgId: d.partner_org_id, contactName: d.contact_name, contactEmail: d.contact_email, company: d.company_name, attendees: b.attendees })
+      const d = await must(tx.row(`SELECT o.id, o.product_id, o.partner_org_id, o.customer_id, c.manager_id, l.company_name, l.contact_name, l.contact_email, l.contact_phone FROM core.opportunities o JOIN core.leads l ON l.id = o.lead_id JOIN core.customers c ON c.id = o.customer_id WHERE o.id = $1 FOR UPDATE OF o`, [dealId]), 'Deal')
+      const { id, ref } = await this.book(tx, who, { ...b, phone: b.phone ?? d.contact_phone }, { dealId, productId: d.product_id, partnerOrgId: d.partner_org_id, contactName: d.contact_name, contactEmail: d.contact_email, company: d.company_name, attendees: b.attendees, managerId: d.manager_id ?? undefined })
+      // A planned review is the check-in the task asked for.
+      if (b.kind === 'review') await tx.rows(`UPDATE core.tasks SET status = 'done', done_at = now() WHERE status = 'open' AND dedupe_key LIKE 'checkin:' || $1 || ':%'`, [d.customer_id])
       return { id, ref }
     })
   }
