@@ -76,6 +76,19 @@ describe('sign-in protection', () => {
     expect((await desk(`SELECT count(*)::int AS n FROM core.rate_limits WHERE key LIKE '%@%'`))[0]!.n).toBe(0)
   })
 
+  it('stops one address guessing across many accounts', async () => {
+    const attempt = (email: string) => h.call('POST', '/auth/login', { email, password: 'wrong-password' })
+    const before = process.env.RATE_LIMITS
+    process.env.RATE_LIMITS = 'on'
+    try {
+      for (let i = 0; i < 50; i++) expect((await attempt(`guess${i}@example.com`)).status).toBe(401)
+      expect((await attempt('guess-again@example.com')).status).toBe(429)
+    } finally {
+      process.env.RATE_LIMITS = before
+      await desk(`DELETE FROM core.rate_limits`)
+    }
+  })
+
   it('forgets contacts of old unsuccessful referrals only when a period is set', async () => {
     const product = await h.product()
     const [e] = await desk(`INSERT INTO core.enquiries (product_id, company_name, country, contact_name, contact_email, message, wants_demo, created_at, wants_quote) VALUES ($1, 'Old Co', 'US', 'Old Person', 'old@example.com', 'hello', false, '2020-01-01', false) RETURNING id`, [product.id])
