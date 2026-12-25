@@ -35,6 +35,7 @@ export async function send(target: Target, _previous: FormState, form: FormData)
   if (body.passed !== undefined) return { done: body.passed ? `Passed with ${body.scoreBps / 100}%. Your certificate is ready.` : `You got ${body.scoreBps / 100}%. Read the lessons again and retry.` }
   if (body.contact_email) return { done: [body.contact_name, body.contact_email, body.contact_phone, body.website].filter(Boolean).join(', ') }
   if (body.accountNumber) return { done: 'This view was recorded', secret: [body.accountNumber, body.routing].filter(Boolean).join(', ') }
+  if (body.url) redirect(body.url)
   return { done: fill(target.done ?? 'Saved'), link: body.customerToken ? `/pay/${body.customerToken}` : body.link, secret: body.key ?? body.secret }
 }
 

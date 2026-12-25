@@ -1,3 +1,4 @@
+import { gateway } from './gateways.ts'
 import type { Row, Tx } from '@app/db'
 import { addDays, calculateCommission, formatMoney, type Share, splitCommission, splitPayment, splitRefund, type Trigger, withCampaignRate } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
@@ -93,10 +94,10 @@ export class PaymentsService {
   /** Records a refund, or money the customer's bank took back, and recovers each party's part of it. A bank's chargeback fee is the platform's cost. */
   async refund(actor: Actor, invoiceId: string, amountMinor: bigint, reason: string, chargeback?: { feeMinor: bigint }): Promise<void> {
     const now = this.clock.now()
-    await this.db.system(async (tx) => {
+    const sendBack = await this.db.system(async (tx) => {
       const inv = await must(tx.row(`SELECT i.*, o.entity_id, o.opportunity_id FROM core.invoices i JOIN core.orders o ON o.id = i.order_id WHERE i.id = $1 FOR UPDATE OF i`, [invoiceId]), 'Invoice')
       if (inv.status !== 'paid' && inv.status !== 'part_refunded') throw new RuleError('Only a paid invoice can be refunded')
-      const payment = await must(tx.row(`SELECT id FROM core.payments WHERE invoice_id = $1 AND applied`, [invoiceId]), 'Payment')
+      const payment = await must(tx.row(`SELECT id, provider, provider_ref FROM core.payments WHERE invoice_id = $1 AND applied`, [invoiceId]), 'Payment')
       const originals = await tx.rows(`SELECT * FROM core.payables WHERE payment_id = $1 AND reverses_id IS NULL ORDER BY kind, id FOR UPDATE`, [payment.id])
       const partners = originals.filter((o) => o.kind === 'commission')
       const supplier = originals.find((o) => o.kind === 'supplier')
@@ -134,6 +135,19 @@ export class PaymentsService {
       await post(tx, { entityId: inv.entity_id, currency: inv.currency, kind: 'refund', sourceId: refund.id, at: now }, entries)
       await tx.rows(`UPDATE core.invoices SET refunded_minor = refunded_minor + $2, status = $3 WHERE id = $1`, [invoiceId, amountMinor, full ? 'refunded' : 'part_refunded'])
       await recordEvent(tx, actor, { type: 'payment.refunded', subject: ['invoice', invoiceId], opportunityId: inv.opportunity_id, visibleTo: ['partner'], summary: chargeback ? `Payment for ${inv.ref} was reversed by the bank` : `${full ? 'Full' : 'Partial'} refund on ${inv.ref}`, details: { amountMinor, chargebackFee: chargeback?.feeMinor, reason, ...back } })
+      // Money taken through a gateway goes back through it, once these records are saved.
+      if (chargeback || !gateway(payment.provider)) return undefined
+      await tx.rows(`INSERT INTO core.gateway_refunds (refund_id, state, at) VALUES ($1, 'sending', $2)`, [refund.id, now])
+      return { provider: payment.provider as string, providerRef: payment.provider_ref as string, refundId: refund.id as string, amountMinor, currency: inv.currency as string, reason, ref: inv.ref as string, opportunityId: inv.opportunity_id as string }
+    })
+    if (sendBack) await this.throughGateway(sendBack)
+  }
+
+  private async throughGateway(r: { provider: string; providerRef: string; refundId: string; amountMinor: bigint; currency: string; reason: string; ref: string; opportunityId: string }): Promise<void> {
+    const out = await gateway(r.provider)!.refund(r).then((x) => ({ ...x, detail: null as string | null }), (e: Error) => ({ state: 'failed' as const, ref: null, detail: e.message.slice(0, 500) }))
+    await this.db.system(async (tx) => {
+      await tx.rows(`UPDATE core.gateway_refunds SET state = $2, ref = $3, detail = $4, at = $5 WHERE refund_id = $1`, [r.refundId, out.state, out.ref, out.detail, this.clock.now()])
+      if (out.state === 'failed') await openTask(tx, { key: `refund-send:${r.refundId}`, kind: 'customer_credit', title: `The gateway did not send back ${formatMoney(r.amountMinor, r.currency)} for ${r.ref}. Check it there, then send it by hand.`, opportunityId: r.opportunityId, dueAt: addDays(this.clock.now(), 2) })
     })
   }
 }

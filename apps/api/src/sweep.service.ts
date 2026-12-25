@@ -1,3 +1,4 @@
+import { CheckoutService } from './billing/checkout.service.ts'
 import type { Tx } from '@app/db'
 import { addDays } from '@app/domain'
 import { Inject, Injectable, Logger } from '@nestjs/common'
@@ -20,7 +21,7 @@ const jobTask = (name: string, since: Date) => `job:${name}:${since.getTime()}`
 @Injectable()
 export class SweepService {
   constructor(@Inject(CatalogueService) private catalogue: CatalogueService, @Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(OrdersService) private orders: OrdersService, @Inject(PayoutsService) private payouts: PayoutsService,
-    @Inject(QuotesService) private quotes: QuotesService, @Inject(DemosService) private demos: DemosService, @Inject(TicketsService) private tickets: TicketsService, @Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService) {}
+    @Inject(QuotesService) private quotes: QuotesService, @Inject(DemosService) private demos: DemosService, @Inject(TicketsService) private tickets: TicketsService, @Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService, @Inject(CheckoutService) private checkout: CheckoutService) {}
 
   private log = new Logger('Sweep')
 
@@ -48,6 +49,7 @@ export class SweepService {
     const invoices = await job('invoices', (tx) => this.orders.billDueOrders(tx))
     const released = await job('releases', (tx) => this.payouts.release(tx))
     const fees = await job('plan_fees', (tx) => this.payouts.chargePlans(tx))
+    await job('gateway_payments', () => this.checkout.recheck())
     await job('quotes', (tx) => this.quotes.expire(tx))
     await job('demo_reminders', (tx) => this.demos.remind(tx))
     const expired = await job('lead_expiry', (tx) => this.payouts.expireLeads(tx))

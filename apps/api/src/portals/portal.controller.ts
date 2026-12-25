@@ -3,7 +3,10 @@ import { Controller, Get, HttpCode, Inject, Ip, Post, Put, Res } from '@nestjs/c
 import type { Response } from 'express'
 import { z } from 'zod'
 import { priority, Upload } from '../account/account.controller.ts'
+import { CheckoutService } from '../billing/checkout.service.ts'
+import { waysToPay } from '../billing/gateways.ts'
 import { TestProvider } from '../billing/providers.ts'
+import { PayBy } from './customer.controller.ts'
 import { OrdersService } from '../billing/orders.service.ts'
 import { QuotesService } from '../billing/quotes.service.ts'
 import { ConversationsService, type CustomerWriter } from '../conversations/conversations.service.ts'
@@ -28,7 +31,7 @@ const Consent = z.object({ email: z.boolean().optional(), phone: z.boolean().opt
 @Public() @Controller('portal/:token')
 export class PortalController {
   constructor(@Inject(Db) private db: Db, @Inject(PortalService) private portal: PortalService, @Inject(QuotesService) private quotes: QuotesService, @Inject(DemosService) private demos: DemosService, @Inject(OrdersService) private orders: OrdersService,
-    @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService, @Inject(CrmService) private crm: CrmService, @Inject(TestProvider) private test: TestProvider, @Inject(ConversationsService) private talks: ConversationsService, @Inject(BookingService) private booking: BookingService) {}
+    @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService, @Inject(CrmService) private crm: CrmService, @Inject(CheckoutService) private checkout: CheckoutService, @Inject(TestProvider) private test: TestProvider, @Inject(ConversationsService) private talks: ConversationsService, @Inject(BookingService) private booking: BookingService) {}
 
   private view<T>(v: Visitor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'customer', ...v }, work) }
   /** The link and the record must belong together before anything is read or changed. */
@@ -86,9 +89,12 @@ export class PortalController {
     const { v, row } = await this.own(key, 'account_invoices', id, 'Invoice')
     // Ownership was checked above. The desk's reason for a refund is shown, as it is on the customer's own document.
     const credits = await this.db.system((tx) => tx.rows(`SELECT id, ref, currency, tax_minor, total_minor, reason, created_at FROM core.credit_notes WHERE invoice_id = $1 ORDER BY created_at`, [row.id]))
-    return { credits, invoice: row, order: await this.view(v, (tx) => tx.row(`SELECT o.*, d.customer_name FROM customer_api.account_orders o JOIN customer_api.deals d ON d.id = o.opportunity_id WHERE o.id = $1`, [row.order_id])), testPayments: this.test.enabled }
+    return { credits, ways: waysToPay(row.currency), invoice: row, order: await this.view(v, (tx) => tx.row(`SELECT o.*, d.customer_name FROM customer_api.account_orders o JOIN customer_api.deals d ON d.id = o.opportunity_id WHERE o.id = $1`, [row.order_id])), testPayments: this.test.enabled }
   }
-  @Post('invoices/:id/pay') @HttpCode(200) async pay(@Key() key: PortalKey, @Id() id: string) { return this.portal.pay((await this.own(key, 'account_invoices', id, 'Invoice')).row) }
+  @Post('invoices/:id/pay') @HttpCode(200) async pay(@Key() key: PortalKey, @Id() id: string, @Input(PayBy) b: z.infer<typeof PayBy>) {
+    const { row } = await this.own(key, 'account_invoices', id, 'Invoice')
+    return b.way ? this.checkout.start(row, b.way, b.back ?? '/') : this.portal.pay(row)
+  }
 
   @Get('demos/:id/calendar') async calendar(@Key() key: PortalKey, @Id() id: string, @Res() res: Response) { const { row } = await this.own(key, 'demos', id, 'Demo'); sendCalendar(res, await must(Promise.resolve(row.starts_at ? row : undefined), 'Scheduled demo')) }
   @Post('demos/:id/move') @HttpCode(204) async moveDemo(@Key() key: PortalKey, @Id() id: string, @Input(NewTime) b: z.infer<typeof NewTime>) { await this.own(key, 'demos', id, 'Meeting'); await this.booking.move('customer', id, b.startsAt, b.timeZone) }

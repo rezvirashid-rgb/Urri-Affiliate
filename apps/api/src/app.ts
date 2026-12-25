@@ -16,6 +16,7 @@ import { ApprovalsService } from './billing/approvals.service.ts'
 import { PaymentsService } from './billing/payments.service.ts'
 import { PayoutsService } from './billing/payouts.service.ts'
 import { QuotesService } from './billing/quotes.service.ts'
+import { CheckoutService } from './billing/checkout.service.ts'
 import { TestProvider } from './billing/providers.ts'
 import { CatalogueService } from './catalogue/catalogue.service.ts'
 import { AssistantService } from './assistant/assistant.service.ts'
@@ -66,7 +67,7 @@ import { SweepService } from './sweep.service.ts'
   imports: [DiscoveryModule],
   controllers: [ClosedController, ConnectionsController, IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
-    { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, ApprovalsService, PayoutsService,
+    { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, CheckoutService, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, ApprovalsService, PayoutsService,
     ConnectionsService, FilesService, OutboxService, AccountService, SharesService, OrganizationService, FraudService, GrowthService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, QualificationService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, AssistantService,
     { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter },
   ],

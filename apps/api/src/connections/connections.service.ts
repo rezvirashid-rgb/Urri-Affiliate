@@ -1,3 +1,4 @@
+import { gateway } from '../billing/gateways.ts'
 import { googleReady } from '../identity/google.ts'
 import { Inject, Injectable } from '@nestjs/common'
 import { createTransport } from 'nodemailer'
@@ -42,6 +43,24 @@ export const CONNECTIONS: Record<string, Connection> = {
     keys: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'], steps: 'In Google Cloud, create an OAuth web client and add your address followed by /auth/google/callback as a redirect address.',
     on: googleReady,
     test: async () => 'Settings are present. Press “Sign in with Google” in a private window to confirm.',
+  },
+  sslcommerz: {
+    name: 'Payments: SSLCOMMERZ', does: 'Customers pay invoices online by card, mobile wallet or bank.', provider: 'SSLCOMMERZ (Bangladesh)',
+    keys: ['SSLCOMMERZ_STORE_ID', 'SSLCOMMERZ_STORE_PASSWORD', 'SSLCOMMERZ_LIVE (yes for real money)'], steps: 'Apply for a merchant account and a sandbox store. Start with the sandbox settings. Set your web address (APP_URL) so the gateway can bring people back.',
+    on: () => !!gateway('sslcommerz'),
+    test: async () => 'Settings are present. Make one small sandbox payment to confirm.',
+  },
+  bkash: {
+    name: 'Payments: bKash', does: 'Customers pay taka invoices with bKash.', provider: 'bKash tokenized checkout',
+    keys: ['BKASH_APP_KEY', 'BKASH_APP_SECRET', 'BKASH_USERNAME', 'BKASH_PASSWORD', 'BKASH_LIVE (yes for real money)'], steps: 'Apply as a bKash merchant for checkout access. Sandbox details come first.',
+    on: () => !!gateway('bkash'),
+    test: async () => 'Settings are present. Make one small sandbox payment to confirm.',
+  },
+  stripe: {
+    name: 'Payments: Stripe', does: 'Customers outside Bangladesh pay by card.', provider: 'Stripe, through a company registered abroad',
+    keys: ['STRIPE_SECRET_KEY'], steps: 'Open the account with the foreign company. Optionally add your address followed by /payments/ as the return address.',
+    on: () => !!gateway('stripe'),
+    test: async () => 'Settings are present. Make one small sandbox payment to confirm.',
   },
   storage: {
     name: 'File storage', does: 'Uploaded files are kept outside the database.', provider: 'Any S3-compatible storage: AWS S3, Cloudflare R2 or one in Bangladesh',

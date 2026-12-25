@@ -2,6 +2,8 @@ import { QualificationService } from '../catalogue/qualification.service.ts'
 import { Controller, Get, HttpCode, Inject, Ip, Param, Post, type RawBodyRequest, Req, Res, HttpException } from '@nestjs/common'
 import type { Request, Response } from 'express'
 import { z } from 'zod'
+import { CheckoutService } from '../billing/checkout.service.ts'
+import { waysToPay } from '../billing/gateways.ts'
 import { TestProvider } from '../billing/providers.ts'
 import { filterChoices, Search, type SearchInput, searchProducts } from '../catalogue/search.ts'
 import { SignedMail } from '../conversations/mail.ts'
@@ -19,11 +21,14 @@ export const Enquiry = z.object({
   consent: z.literal(true, 'Please confirm that we may contact you'), referralCode: optionalText(20),
 })
 
+export const PayBy = z.object({ way: z.string().max(20).optional(), back: z.string().max(300).optional() })
+
 /** The public storefront and the page for one order. Reads use the app_customer role. */
 @Public() @Controller()
 export class CustomerController {
   constructor(@Inject(Db) private db: Db, @Inject(PortalService) private portal: PortalService, @Inject(CrmService) private crm: CrmService, @Inject(FilesService) private files: FilesService, @Inject(TestProvider) private test: TestProvider,
-    @Inject(MailroomService) private mail: MailroomService, @Inject(SignedMail) private signed: SignedMail, @Inject(QualificationService) private qualification: QualificationService) {}
+    @Inject(MailroomService) private mail: MailroomService, @Inject(SignedMail) private signed: SignedMail, @Inject(QualificationService) private qualification: QualificationService,
+    @Inject(CheckoutService) private checkout: CheckoutService) {}
   /** A certificate can be checked by anyone who has its code. */
   @Get('public/certificates/:ref') async certificate(@Ip() ip: string, @Param('ref') ref: string) { await limit(`cert:${ip}`, 30, 10); return this.qualification.check(ref.slice(0, 40)) }
 
@@ -81,15 +86,22 @@ export class CustomerController {
 
   @Get('pay/:token') async order(@Param('token') token: string) {
     const orderId = await this.orderFor(token)
-    return this.db.run({ as: 'customer', orderId }, async (tx) => ({
-      order: await must(tx.row(`SELECT * FROM customer_api.orders`), 'Order'), invoices: await tx.rows(`SELECT * FROM customer_api.invoices ORDER BY period_no DESC`), testPayments: this.test.enabled,
-    }))
+    return this.db.run({ as: 'customer', orderId }, async (tx) => {
+      const order = await must(tx.row(`SELECT * FROM customer_api.orders`), 'Order'), invoices = await tx.rows(`SELECT * FROM customer_api.invoices ORDER BY period_no DESC`)
+      return { order, invoices, testPayments: this.test.enabled, ways: waysToPay(invoices[0]?.currency ?? '') }
+    })
   }
-  @Post('pay/:token/invoices/:id') @HttpCode(200) async pay(@Param('token') token: string, @Id() id: string) {
+  @Post('pay/:token/invoices/:id') @HttpCode(200) async pay(@Param('token') token: string, @Id() id: string, @Input(PayBy) b: z.infer<typeof PayBy>) {
     const orderId = await this.orderFor(token)
-    return this.portal.pay(await must(this.db.run({ as: 'customer', orderId }, (tx) => tx.row(`SELECT * FROM customer_api.invoices WHERE id = $1`, [id])), 'Invoice'))
+    const invoice = await must(this.db.run({ as: 'customer', orderId }, (tx) => tx.row(`SELECT * FROM customer_api.invoices WHERE id = $1`, [id])), 'Invoice')
+    return b.way ? this.checkout.start(invoice, b.way, b.back ?? `/pay/${token}`) : this.portal.pay(invoice)
   }
   @Post('webhooks/email') @HttpCode(200) email(@Req() req: RawBodyRequest<Request>) { return this.mail.receive(this.signed, req.rawBody ?? Buffer.alloc(0), req.headers) }
+  /** Where a gateway's answer is brought. Nothing in it is believed: the gateway is asked directly. */
+  @Post('payments/:attempt') @HttpCode(200) async gatewayAnswer(@Param('attempt') attempt: string, @Input(z.record(z.string().max(100), z.string().max(2000))) seen: Record<string, string>) {
+    await limit(`payment:${attempt}`, 30, 15)
+    return this.checkout.confirm(attempt, seen)
+  }
   @Post('webhooks/test') @HttpCode(200) webhook(@Req() req: RawBodyRequest<Request>) { return this.portal.accept(req.rawBody ?? Buffer.alloc(0), req.headers) }
 
   private async orderFor(token: string): Promise<string> {
