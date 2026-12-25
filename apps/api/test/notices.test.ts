@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Harness, type Json } from './harness.ts'
+import { toPdf } from '../src/insights/pdf.ts'
+import { toXlsx } from '../src/insights/xlsx.ts'
 
 describe('notices, refusals, complaints, documents', () => {
   const h = new Harness()
@@ -42,5 +44,39 @@ describe('notices, refusals, complaints, documents', () => {
     await h.sweep(); await h.sweep()
     expect(await sql(`SELECT 1 FROM core.tasks WHERE kind = 'late_delivery'`)).toHaveLength(1)
     expect(await sql(`SELECT 1 FROM core.notifications WHERE title LIKE 'Setup is late%'`)).toHaveLength(1)
+  })
+})
+
+describe('reports and files', () => {
+  const h = new Harness()
+  beforeAll(async () => { await h.start('partner_platform_test_notices') })
+  afterAll(() => h.stop())
+
+  it('reads an Excel file as a list', async () => {
+    const partner = await h.org('partner')
+    const data = toXlsx([['email', 'role'], ['a@b.example', 'sales'], ['with, comma', 'x']]).toString('base64')
+    expect((await partner.ok('POST', '/account/excel', { data })).sheet).toBe('email,role\na@b.example,sales\n"with, comma",x')
+    expect(await partner.no('POST', '/account/excel', { data: Buffer.from('not a zip').toString('base64') })).toMatch(/not an Excel/)
+  })
+
+  it('shows totals for the chosen dates, adding up to the members', async () => {
+    const product = await h.product(), partner = await h.partnerFor(product.id)
+    await h.deal(partner, product.id)
+    const p = await partner.ok('GET', '/insights/performance')
+    const sum = (rows: Json[]) => rows.reduce((n, r) => n + r.referrals, 0)
+    expect(sum(p.totals)).toBe(sum(p.members))
+    expect(sum(p.teams)).toBe(sum(p.totals))
+    expect((await partner.ok('GET', '/insights')).funnel.leads).toBe(1)
+    expect((await partner.ok('GET', '/insights?from=2000-01-01&to=2000-01-31')).funnel.leads).toBe(0)
+  })
+
+  it('makes a real PDF, with Bangla text', async () => {
+    const pdf = await toPdf([['নাম', 'Amount'], ['রহিম ট্রেডার্স ৳ 100', 'x']], 'রিপোর্ট report')
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-')
+    expect(pdf.length).toBeGreaterThan(3000)
+    const partner = await h.org('partner')
+    const r = await partner.req('GET', '/insights/export/referrals?format=pdf')
+    expect(r.status).toBe(200)
+    expect(r.text.slice(0, 5)).toBe('%PDF-')
   })
 })

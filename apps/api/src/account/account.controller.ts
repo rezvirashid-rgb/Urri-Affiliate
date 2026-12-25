@@ -1,3 +1,5 @@
+import { RuleError } from '../shared/core.ts'
+import { fromXlsx } from '../insights/xlsx.ts'
 import { GrowthService } from './growth.service.ts'
 import type { Tx } from '@app/db'
 import { ORG_ROLES } from '@app/domain'
@@ -51,6 +53,10 @@ export class AccountController {
     }))
   }
   /** What stands in the way of closing the account. */
+  /** Turns an Excel file into text, so it is checked the same way as a pasted list. */
+  @Post('excel') @HttpCode(200) excel(@Input(z.object({ data: z.string().min(1).max(1_400_000, 'Keep the file under 1 MB') })) b: { data: string }) {
+    try { return { sheet: fromXlsx(Buffer.from(b.data, 'base64')) } } catch (e) { throw new RuleError((e as Error).message) }
+  }
   @Get('document-requests') @Can('account') documentRequests(@Me() me: Actor) { return this.db.system((tx) => tx.rows(`SELECT label, note, due_on::text, due_on < $2::date AS late FROM core.document_requests WHERE org_id = $1 AND done_at IS NULL ORDER BY due_on`, [me.orgId, this.clock.now()])) }
   @Get('blockers') @Can('account') blockers(@Me() me: Actor) {
     return this.read(me, async (tx, api) => ({

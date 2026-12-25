@@ -13,3 +13,11 @@ export async function checkInvites(sheet: string, send: boolean): Promise<Invite
   if (body.sent) revalidatePath('/', 'layout')
   return body
 }
+
+export async function readExcel(data: string): Promise<{ sheet?: string; error?: string }> {
+  const r = await api('/account/excel', { method: 'POST', body: { data } }).catch(() => null)
+  if (!r) return { error: 'The server cannot be reached. Try again in a moment.' }
+  if (r.status === 401) redirect('/login')
+  const body = await r.json()
+  return r.ok ? body : { error: String(body.message) }
+}

@@ -17,18 +17,21 @@ export class InsightsService {
   private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, work) }
   private since(): Date { const n = this.clock.now(); return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() - REVENUE_MONTHS + 1, 1)) }
 
-  async partner(me: Actor) {
-    const from = this.since(), now = this.clock.now()
+  async partner(me: Actor, range: Range = {}) {
+    const [from, to] = this.span(range), now = this.clock.now()
+    // Totals cover the chosen dates, or everything when none are chosen.
+    const all = [range.from ? from : new Date(0), to]
+    const made = 'WHERE submitted_at BETWEEN $1 AND $2'
     return this.read(me, async (tx) => {
       const open = await tx.rows(`SELECT d.id, d.ref, d.customer_name, d.product_name, d.currency, d.stage_type, d.expected_value_minor, d.expected_close, d.my_share_bps, d.last_activity_at, p.price_minor, p.components FROM partner_api.deals d LEFT JOIN partner_api.products p ON p.id = d.product_id WHERE d.stage_type NOT IN ('won', 'lost')`)
       return {
-        funnel: await tx.row(`SELECT (SELECT count(*)::int FROM partner_api.leads) AS leads, (SELECT count(*)::int FROM partner_api.leads WHERE status = 'accepted') AS accepted, (SELECT count(DISTINCT opportunity_id)::int FROM partner_api.demos WHERE status = 'completed' AND kind = 'demo') AS demos,
-          (SELECT count(DISTINCT opportunity_id)::int FROM partner_api.quotes WHERE ${SENT}) AS quotes, (SELECT count(*)::int FROM partner_api.deals WHERE stage_type = 'won') AS won, (SELECT count(*)::int FROM partner_api.deals WHERE stage_type = 'lost') AS lost`),
+        funnel: await tx.row(`SELECT (SELECT count(*)::int FROM partner_api.leads ${made}) AS leads, (SELECT count(*)::int FROM partner_api.leads ${made} AND status = 'accepted') AS accepted, (SELECT count(DISTINCT opportunity_id)::int FROM partner_api.demos WHERE status = 'completed' AND kind = 'demo' AND opportunity_id IN (SELECT id FROM partner_api.deals ${made})) AS demos,
+          (SELECT count(DISTINCT opportunity_id)::int FROM partner_api.quotes WHERE ${SENT} AND opportunity_id IN (SELECT id FROM partner_api.deals ${made})) AS quotes, (SELECT count(*)::int FROM partner_api.deals ${made} AND stage_type = 'won') AS won, (SELECT count(*)::int FROM partner_api.deals ${made} AND stage_type = 'lost') AS lost`, all),
         forecast: this.forecast(open, now),
-        revenue: await tx.rows(`SELECT to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, currency, sum(base_minor)::bigint AS amount FROM partner_api.sales WHERE paid_at >= $1 GROUP BY 1, 2 ORDER BY 1`, [from]),
-        commission: await tx.rows(`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, currency, sum(amount_minor)::bigint AS amount FROM partner_api.earnings WHERE kind <> 'fee' AND created_at >= $1 GROUP BY 1, 2 ORDER BY 1`, [from]),
-        lifetime: await tx.rows(`SELECT currency, sum(amount_minor)::bigint AS earned, coalesce(sum(amount_minor) FILTER (WHERE trigger IN ('recurring', 'renewal')), 0)::bigint AS recurring FROM partner_api.earnings WHERE kind <> 'fee' GROUP BY currency ORDER BY currency`),
-        products: await tx.rows(`SELECT d.product_name AS name, count(*)::int AS deals, count(*) FILTER (WHERE d.stage_type = 'won')::int AS won, d.currency, coalesce((SELECT sum(s.base_minor) FROM partner_api.sales s WHERE s.product_name = d.product_name AND s.currency = d.currency), 0)::bigint AS revenue FROM partner_api.deals d WHERE d.mine GROUP BY d.product_name, d.currency ORDER BY won DESC, deals DESC`),
+        revenue: await tx.rows(`SELECT to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, currency, sum(base_minor)::bigint AS amount FROM partner_api.sales WHERE paid_at BETWEEN $1 AND $2 GROUP BY 1, 2 ORDER BY 1`, [from, to]),
+        commission: await tx.rows(`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, currency, sum(amount_minor)::bigint AS amount FROM partner_api.earnings WHERE kind <> 'fee' AND created_at BETWEEN $1 AND $2 GROUP BY 1, 2 ORDER BY 1`, [from, to]),
+        lifetime: await tx.rows(`SELECT currency, sum(amount_minor)::bigint AS earned, coalesce(sum(amount_minor) FILTER (WHERE trigger IN ('recurring', 'renewal')), 0)::bigint AS recurring FROM partner_api.earnings WHERE kind <> 'fee' AND created_at BETWEEN $1 AND $2 GROUP BY currency ORDER BY currency`, all),
+        products: await tx.rows(`SELECT d.product_name AS name, count(*)::int AS deals, count(*) FILTER (WHERE d.stage_type = 'won')::int AS won, d.currency, coalesce((SELECT sum(s.base_minor) FROM partner_api.sales s WHERE s.product_name = d.product_name AND s.currency = d.currency AND s.paid_at BETWEEN $1 AND $2), 0)::bigint AS revenue FROM partner_api.deals d WHERE d.submitted_at BETWEEN $1 AND $2 AND d.mine GROUP BY d.product_name, d.currency ORDER BY won DESC, deals DESC`, all),
         renewals: await tx.rows(`SELECT o.opportunity_id, o.customer_name, o.product_name, o.renews_at, o.stars FROM partner_api.orders o WHERE o.status = 'active' AND o.billing = 'annual' AND o.renews_at < $1 ORDER BY o.renews_at`, [addDays(now, 90)]),
         retention: await tx.row(`SELECT count(*) FILTER (WHERE status = 'active')::int AS active, count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled FROM partner_api.orders WHERE billing <> 'one_time'`),
         training: await tx.row(`SELECT (SELECT count(*)::int FROM partner_api.courses c LEFT JOIN partner_api.products p ON p.id = c.product_id WHERE c.product_id IS NULL OR p.partnership_status = 'approved') AS courses, (SELECT count(DISTINCT course_id)::int FROM partner_api.course_results WHERE mine AND passed AND (expires_at IS NULL OR expires_at > now())) AS passed`),
@@ -137,6 +140,7 @@ export class InsightsService {
       links: await tx.rows(`SELECT link AS name, 'Link' AS kind, ${counts} ${within} AND link_id IS NOT NULL GROUP BY link_id, link
         UNION ALL SELECT campaign, 'Campaign', ${counts} ${within} AND campaign IS NOT NULL GROUP BY campaign ORDER BY won DESC, referrals DESC LIMIT 10`, v),
       members: await tx.rows(`SELECT member AS name, user_id, currency, ${counts}, sum(commission)::bigint AS commission ${within} GROUP BY user_id, member, currency ORDER BY referrals DESC, member`, v),
+      totals: await tx.rows(`SELECT currency, ${counts}, sum(commission)::bigint AS commission ${within} GROUP BY currency ORDER BY currency NULLS LAST`, v),
       teams: await tx.rows(`SELECT coalesce(team, 'Not in a unit') AS name, currency, ${counts}, sum(commission)::bigint AS commission ${within} GROUP BY team_id, team, currency ORDER BY referrals DESC, name`, v),
     }))
   }
