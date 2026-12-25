@@ -41,6 +41,33 @@ describe('adding users part-way through a period', () => {
   })
 })
 
+describe('adding users to an order that came from a quote', () => {
+  const h = new Harness()
+  const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params)) as Promise<any[]>
+  beforeAll(() => h.start('partner_platform_test_part_quote'))
+  afterAll(() => h.stop())
+
+  it('keeps the quoted unit price and discount for the new users', async () => {
+    const product = await h.product()
+    const partner = await h.partnerFor(product.id)
+    const sale = await h.win(await h.deal(partner, product.id))
+    await h.pay(sale.customerToken)
+    const [o] = await sql(`SELECT * FROM core.orders WHERE id = $1`, [sale.orderId])
+    const [q] = await sql(`INSERT INTO core.quotes (opportunity_id, version, offer_id, price_version_id, org_id, created_by, lines, currency, discount_bps, subtotal_minor, discount_minor, base_minor, recurring_base_minor, scope, terms, valid_until, status, tax_bps, accepted_at, accepted_name, accepted_hash)
+      SELECT $1, 1, $2, $3, m.org_id, m.user_id, $5::jsonb, $4, 1000, 10000, 1000, 9000, 9000, 'Plan', 'Monthly', current_date + 30, 'accepted', 0, now(), 'Hana', 'x' FROM core.memberships m LIMIT 1 RETURNING id`,
+      [o.opportunity_id, o.offer_id, o.price_version_id, o.currency, JSON.stringify([{ name: 'Plan', quantity: 2, unitPriceMinor: '5000', unitNetMinor: '2000', recurring: true }])])
+    await sql(`UPDATE core.orders SET quote_id = $2, quantity = 2 WHERE id = $1`, [o.id, q.id])
+    h.now = new Date(o.starts_at.getTime())
+    const [customer] = await sql(`SELECT customer_id FROM core.orders WHERE id = $1`, [o.id])
+    const token = (await h.db.system((tx) => portalLink(tx, customer.customer_id, partner.id, h.now))).split('/c/')[1]
+    const path = `/portal/${token}/orders/${o.id}/more`
+    const price = (await h.call('POST', `${path}/price`, { quantity: 3 })).body as Json
+    expect((await h.call('POST', path, { quantity: 3, expected: price.amount })).status).toBe(204)
+    const [added] = await sql(`SELECT i.base_minor::int AS base FROM core.orders x JOIN core.invoices i ON i.order_id = x.id WHERE x.added_to = $1`, [o.id])
+    expect(added.base).toBe(13500)
+  })
+})
+
 describe('cancellations and refunds', () => {
   const h = new Harness()
   const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params)) as Promise<any[]>
