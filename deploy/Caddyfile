@@ -1,6 +1,6 @@
 {$SITE_ADDRESS} {
 	# Outside services post here: customer email replies.
-	handle /webhooks/email {
+	handle /webhooks/email* {
 		reverse_proxy {
 			dynamic a api 4000
 			lb_try_duration 10s

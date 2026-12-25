@@ -27,7 +27,7 @@ export const CONNECTIONS: Record<string, Connection> = {
   },
   inbound: {
     name: 'Receiving email', does: 'A customer’s reply appears in Messages.', provider: 'Postmark, or Amazon SES with a small forwarder',
-    keys: ['INBOUND_ADDRESS', 'INBOUND_SECRET'], steps: 'Choose the address people reply to, and have the service post each message to /webhooks/email with the signature.',
+    keys: ['INBOUND_ADDRESS', 'INBOUND_SECRET'], steps: 'Choose the address people reply to, and have the service post each message to /webhooks/email with the signature, or for Postmark to https://any:YOUR_SECRET@your-address/webhooks/email/postmark.',
     on: () => set('INBOUND_ADDRESS', 'INBOUND_SECRET'),
     test: async () => 'Settings are present. Reply to a test conversation to confirm messages arrive.',
   },

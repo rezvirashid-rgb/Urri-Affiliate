@@ -6,7 +6,7 @@ import { CheckoutService } from '../billing/checkout.service.ts'
 import { waysToPay } from '../billing/gateways.ts'
 import { TestProvider } from '../billing/providers.ts'
 import { filterChoices, Search, type SearchInput, searchProducts } from '../catalogue/search.ts'
-import { SignedMail } from '../conversations/mail.ts'
+import { PostmarkMail, SignedMail } from '../conversations/mail.ts'
 import { MailroomService } from '../conversations/mailroom.service.ts'
 import { CrmService } from '../crm/crm.service.ts'
 import { PortalService } from '../customers/portal.service.ts'
@@ -28,7 +28,7 @@ export const PayBy = z.object({ way: z.string().max(20).optional(), back: z.stri
 export class CustomerController {
   constructor(@Inject(Db) private db: Db, @Inject(PortalService) private portal: PortalService, @Inject(CrmService) private crm: CrmService, @Inject(FilesService) private files: FilesService, @Inject(TestProvider) private test: TestProvider,
     @Inject(MailroomService) private mail: MailroomService, @Inject(SignedMail) private signed: SignedMail, @Inject(QualificationService) private qualification: QualificationService,
-    @Inject(CheckoutService) private checkout: CheckoutService) {}
+    @Inject(CheckoutService) private checkout: CheckoutService, @Inject(PostmarkMail) private postmark: PostmarkMail) {}
   /** A certificate can be checked by anyone who has its code. */
   @Get('public/certificates/:ref') async certificate(@Ip() ip: string, @Param('ref') ref: string) { await limit(`cert:${ip}`, 30, 10); return this.qualification.check(ref.slice(0, 40)) }
 
@@ -97,6 +97,7 @@ export class CustomerController {
     return b.way ? this.checkout.start(invoice, b.way, b.back ?? `/pay/${token}`) : this.portal.pay(invoice)
   }
   @Post('webhooks/email') @HttpCode(200) email(@Req() req: RawBodyRequest<Request>) { return this.mail.receive(this.signed, req.rawBody ?? Buffer.alloc(0), req.headers) }
+  @Post('webhooks/email/postmark') @HttpCode(200) postmarked(@Req() req: RawBodyRequest<Request>) { return this.mail.receive(this.postmark, req.rawBody ?? Buffer.alloc(0), req.headers) }
   /** Where a gateway's answer is brought. Nothing in it is believed: the gateway is asked directly. */
   @Post('payments/:attempt') @HttpCode(200) async gatewayAnswer(@Param('attempt') attempt: string, @Input(z.record(z.string().max(100), z.string().max(2000))) seen: Record<string, string>) {
     await limit(`payment:${attempt}`, 30, 15)

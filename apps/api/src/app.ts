@@ -51,7 +51,7 @@ import { CalendarController, PartnerMeetingsController, PublicBookingController 
 import { DeskMarketingController, MarketingController } from './portals/marketing.controller.ts'
 import { MarketingService } from './marketing/marketing.service.ts'
 import { ConversationsService } from './conversations/conversations.service.ts'
-import { SignedMail } from './conversations/mail.ts'
+import { PostmarkMail, SignedMail } from './conversations/mail.ts'
 import { MailroomService } from './conversations/mailroom.service.ts'
 import { MessagesController } from './portals/messages.controller.ts'
 import { MyController } from './portals/my.controller.ts'
@@ -68,7 +68,7 @@ import { SweepService } from './sweep.service.ts'
   controllers: [ClosedController, ConnectionsController, IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
     { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, CheckoutService, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, ApprovalsService, PayoutsService,
-    ConnectionsService, FilesService, OutboxService, AccountService, SharesService, OrganizationService, FraudService, GrowthService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, QualificationService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, AssistantService,
+    ConnectionsService, FilesService, OutboxService, AccountService, SharesService, OrganizationService, FraudService, GrowthService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, QualificationService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, PostmarkMail, AssistantService,
     { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter },
   ],
 })
