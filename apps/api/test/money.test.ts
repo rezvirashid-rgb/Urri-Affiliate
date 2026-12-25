@@ -370,3 +370,21 @@ describe('recovery after a fraud check', () => {
     expect(await h.db.system((tx) => bookFaults(tx))).toEqual([])
   })
 })
+
+describe('credit notes', () => {
+  const h = new Harness()
+  beforeAll(async () => { await h.start('partner_platform_test_credit') })
+  afterAll(() => h.stop())
+
+  it('numbers one for each refund, on the invoice it came from', async () => {
+    const product = await h.product(), partner = await h.partnerFor(product.id)
+    const { customerToken } = await h.win(await h.deal(partner, product.id))
+    await h.pay(customerToken)
+    const [{ id }] = await h.db.system((tx) => tx.rows(`SELECT id FROM core.invoices`)) as any
+    await h.admin.ok('POST', `/desk/invoices/${id}/refund`, { amount: '10', reason: 'Goodwill' })
+    await h.admin.ok('POST', `/desk/invoices/${id}/refund`, { amount: '5', reason: 'Again' })
+    const notes = await h.db.system((tx) => tx.rows(`SELECT ref, invoice_id, total_minor::text FROM core.credit_notes ORDER BY created_at, total_minor DESC`))
+    expect(notes).toHaveLength(2)
+    expect(notes.every((n) => /^CN-\d+$/.test(n.ref) && n.invoice_id === id)).toBe(true)
+  })
+})

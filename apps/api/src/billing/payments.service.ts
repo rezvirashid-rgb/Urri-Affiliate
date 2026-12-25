@@ -106,6 +106,7 @@ export class PaymentsService {
       const full = inv.refunded_minor + amountMinor === inv.total_minor
 
       const refund = await must(tx.row(`INSERT INTO core.refunds (payment_id, amount_minor, reason, created_by, created_at, kind, fee_minor) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [payment.id, amountMinor, reason, actor.userId, now, chargeback ? 'chargeback' : 'refund', chargeback?.feeMinor ?? 0n]), 'Refund')
+      await tx.rows(`INSERT INTO core.credit_notes (invoice_id, refund_id, currency, tax_minor, total_minor, reason, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [invoiceId, refund.id, inv.currency, back.taxMinor, amountMinor, chargeback ? 'Payment reversed by the bank' : reason, now])
       const entries: Entry[] = [credit('cash', amountMinor), debit('tax_payable', back.taxMinor), debit('platform_margin', back.marginMinor), ...(chargeback ? [debit('gateway_fees', chargeback.feeMinor), credit('cash', chargeback.feeMinor)] : [])]
       const changed = new Map<string, { was: bigint; back: bigint; currency: string }>()
       for (const [i, o] of partners.entries()) {

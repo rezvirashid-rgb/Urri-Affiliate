@@ -84,7 +84,9 @@ export class PortalController {
 
   @Get('invoices/:id') async invoice(@Key() key: PortalKey, @Id() id: string) {
     const { v, row } = await this.own(key, 'account_invoices', id, 'Invoice')
-    return { invoice: row, order: await this.view(v, (tx) => tx.row(`SELECT o.*, d.customer_name FROM customer_api.account_orders o JOIN customer_api.deals d ON d.id = o.opportunity_id WHERE o.id = $1`, [row.order_id])), testPayments: this.test.enabled }
+    // Ownership was checked above. The desk's reason for a refund is shown, as it is on the customer's own document.
+    const credits = await this.db.system((tx) => tx.rows(`SELECT id, ref, currency, tax_minor, total_minor, reason, created_at FROM core.credit_notes WHERE invoice_id = $1 ORDER BY created_at`, [row.id]))
+    return { credits, invoice: row, order: await this.view(v, (tx) => tx.row(`SELECT o.*, d.customer_name FROM customer_api.account_orders o JOIN customer_api.deals d ON d.id = o.opportunity_id WHERE o.id = $1`, [row.order_id])), testPayments: this.test.enabled }
   }
   @Post('invoices/:id/pay') @HttpCode(200) async pay(@Key() key: PortalKey, @Id() id: string) { return this.portal.pay((await this.own(key, 'account_invoices', id, 'Invoice')).row) }
 
