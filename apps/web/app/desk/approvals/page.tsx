@@ -4,7 +4,7 @@ import { Field, Form, Open } from '@/components/form.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
 export default async function Approvals() {
-  const { organizations, partnerships, conversions } = await load('/desk/approvals')
+  const [{ organizations, partnerships, conversions }, { transfers }] = await Promise.all([load('/desk/approvals'), load('/desk/transfers')])
   const reason = <Field label="Reason" wide><input name="reason" required /></Field>
   return <><Head title="Approvals" />
     <section><h2>Partner applications</h2>{partnerships.length === 0 ? <Empty>No applications yet.</Empty> : <ul className="review">{partnerships.map((p: Row) => <li key={p.id}>
@@ -17,6 +17,10 @@ export default async function Approvals() {
       <div className="title"><h3>{c.name}</h3><small>Asked by <Link href={`/desk/organizations/${c.org_id}`}>{c.person}</Link>, {countryName(c.country)}, {day(c.requested_at)}</small></div>
       <div className="inline"><Form to={{ path: `/desk/conversions/${c.id}`, done: 'Organization created' }} submit="Create organization"><input type="hidden" name="approve" value="yes" /></Form>
         <Open label="Decline"><Form to={{ path: `/desk/conversions/${c.id}`, done: 'Declined' }} submit="Send decision" quiet><input type="hidden" name="approve" value="no" /><Field label="Reason" wide><input name="note" required /></Field></Form></Open></div></li>)}</ul></section>}
+    {transfers.length > 0 && <section><h2>Members moving organization</h2><ul className="review">{transfers.map((t: Row) => <li key={t.id}>
+      <div className="title"><h3>{t.user_name}</h3><small>From {t.from_name} to {t.to_name}, {t.email}</small></div><p>{t.reason}</p>
+      <div className="inline"><Form to={{ path: `/desk/transfers/${t.id}`, done: 'Moved' }} submit={`Move ${t.user_name}`} confirm="Move this person now? Check the contracts first."><input type="hidden" name="approve:bool" value="true" /></Form>
+        <Open label="Decline"><Form to={{ path: `/desk/transfers/${t.id}`, done: 'Declined' }} submit="Send decision" quiet><input type="hidden" name="approve:bool" value="false" /><Field label="Reason" wide><input name="note" required /></Field></Form></Open></div></li>)}</ul></section>}
     <section><h2>Partner accounts</h2><ul className="review">{organizations.map((o: Row) => <li key={o.id}>
       <div className="title"><h3><Link href={`/desk/organizations/${o.id}`}>{o.name}</Link></h3><Status v={o.status} label={o.status === 'pending' ? 'To review' : undefined} /><small>{countryName(o.country)}, {o.contact}, {o.email}</small></div>
       {o.about && <p>{o.about}</p>}{o.verification === 'submitted' && <p><Link href={`/desk/organizations/${o.id}`}>Identity documents to check</Link></p>}

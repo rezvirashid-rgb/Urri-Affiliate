@@ -32,7 +32,7 @@ export function effective(kind: Actor | 'customer', role: string, e: Exceptions 
 export const STAFF_AREAS: Record<string, RegExp> = {
   supplier_manager: /^\/desk\/(suppliers(\/[^/]+(\/(files|offers))?)?$|products\/[^/]+\/cost$|import$)/,
   product_manager: /^\/desk\/(products|campaigns|content|courses|options|exclusivities|workflows|templates\/|categories|marketing|import)(\/|$)/,
-  compliance: /^\/desk\/(organizations\/[^/]+\/(approve|suspend|verification)$|conversions\/|partnerships\/|tickets\/|ticket-messages\/|held\/|files\/|leads\/[^/]+\/(clear-conflict|decision)$|fraud\/)/,
+  compliance: /^\/desk\/(organizations\/[^/]+\/(approve|suspend|verification)$|conversions\/|partnerships\/|tickets\/|ticket-messages\/|held\/|files\/|leads\/[^/]+\/(clear-conflict|decision)$|fraud\/|transfers\/)/,
 }
 /** Anyone on the team handles their own to-dos and messages. */
 export const STAFF_SHARED = /^\/(desk\/(tasks|messages)(\/|$)|insights\/)/

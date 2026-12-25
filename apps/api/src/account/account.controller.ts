@@ -1,3 +1,4 @@
+import { GrowthService } from './growth.service.ts'
 import type { Tx } from '@app/db'
 import { ORG_ROLES } from '@app/domain'
 import { Controller, Delete, Get, HttpCode, Inject, Post, Put, Res } from '@nestjs/common'
@@ -29,10 +30,19 @@ const optionalId = z.uuid().or(z.literal('')).optional().transform((v) => v || u
 const Group = z.object({ name: text(80), leaderId: optionalId, parentId: optionalId, kind: z.enum(['department', 'branch', 'team']).default('team') })
 const Permissions = z.array(z.string().max(20)).max(20).default([])
 const CustomRole = z.object({ name: text(60), actions: Permissions })
+const Incentive = z.object({ name: text(120), metric: z.enum(['referrals', 'wins']), target: z.coerce.number().int().min(1).max(100_000), reward: text(300), startsOn: z.iso.date('Choose a start date'), endsOn: z.iso.date('Choose an end date') })
 @Audience('partner') @Controller('account')
 export class AccountController {
-  constructor(@Inject(Db) private db: Db, @Inject(AccountService) private accounts: AccountService, @Inject(IdentityService) private identity: IdentityService, @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService, @Inject(Clock) private clock: Clock, @Inject(OrganizationService) private organization: OrganizationService) {}
+  constructor(@Inject(Db) private db: Db, @Inject(AccountService) private accounts: AccountService, @Inject(IdentityService) private identity: IdentityService, @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService, @Inject(Clock) private clock: Clock, @Inject(OrganizationService) private organization: OrganizationService, @Inject(GrowthService) private growth: GrowthService) {}
   private read<T>(me: Actor, work: (tx: Tx, api: string) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, (tx) => work(tx, 'partner_api')) }
+
+  @Get('incentives') incentives(@Me() me: Actor) { return this.growth.incentives(me) }
+  @Post('incentives') @HttpCode(204) addIncentive(@Me() me: Actor, @Input(Incentive) b: z.infer<typeof Incentive>) { return this.growth.addIncentive(me, b) }
+  @Delete('incentives/:id') @HttpCode(204) stopIncentive(@Me() me: Actor, @Id() id: string) { return this.growth.stopIncentive(me, id) }
+  @Get('transfers') transfers(@Me() me: Actor) { return this.growth.transfers(me) }
+  @Post('transfers') @HttpCode(204) askTransfer(@Me() me: Actor, @Input(z.object({ code: text(40), reason: text(500) })) b: { code: string; reason: string }) { return this.growth.askTransfer(me, b.code, b.reason) }
+  @Delete('transfers/:id') @HttpCode(204) withdrawTransfer(@Me() me: Actor, @Id() id: string) { return this.growth.withdrawTransfer(me, id) }
+  @Post('transfers/:id') @Can('team') @HttpCode(204) answerTransfer(@Me() me: Actor, @Id() id: string, @Input(z.object({ accept: z.boolean() })) b: { accept: boolean }) { return this.growth.answerTransfer(me, id, b.accept) }
 
   @Get() account(@Me() me: Actor) {
     return this.read(me, async (tx, api) => ({

@@ -23,7 +23,7 @@ const NAV: Record<Me['kind'], Entry[]> = {
     ['Planner', 'planner', [['/partner/tasks', 'Tasks', 'support'], ['/partner/meetings', 'Meetings', 'deals']]],
     ['Messages', 'messages', [['/partner/messages', 'Messages', 'deals']]],
     ['Reports', 'reports', [['/partner/insights', 'Reports', 'insights']]],
-    ['Team', 'team', [['/partner/team', 'People', 'people'], ['/partner/team/roles', 'Roles', 'team'], ['/partner/team/history', 'History', 'team']]],
+    ['Team', 'team', [['/partner/team', 'People', 'people'], ['/partner/team/roles', 'Roles', 'team'], ['/partner/team/history', 'History', 'team'], ['/partner/team/incentives', 'Incentives']]],
   ],
   customer: [
     ['Home', 'home', [['/my', 'Home']]],

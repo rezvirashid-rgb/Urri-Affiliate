@@ -1,2 +1,3 @@
 import { Profile } from '@/components/office.tsx'
-export default function Page() { return <Profile /> }
+import { MyTransfer } from '@/components/transfers.tsx'
+export default function Page() { return <><Profile /><MyTransfer /></> }

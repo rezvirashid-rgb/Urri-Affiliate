@@ -375,3 +375,33 @@ describe('fraud checks', () => {
     expect((await referrer())!.id).toBe(partner.id)
   })
 })
+
+describe('team growth', () => {
+  it('counts an incentive, moves a member with both sides agreeing, and reports a tracking outage', async () => {
+    const from = await h.org('partner'), to = await h.org('partner')
+    const email = 'mover@growth.test'
+    await from.ok('POST', '/account/team/invites', { email, role: 'member' })
+    const { body } = (await h.db.system((tx) => tx.row(`SELECT body FROM core.outbox WHERE recipient = $1 ORDER BY created_at DESC LIMIT 1`, [email])))!
+    await h.call('POST', `/auth/invites/${/\/join\/([\w-]+)/.exec(body)![1]}`, { name: 'Mover', password: PASSWORD })
+    const mover = await h.login(email), today = h.now.toISOString().slice(0, 10)
+
+    await from.ok('POST', '/account/incentives', { name: 'Autumn push', metric: 'referrals', target: 3, reward: 'A day off', startsOn: today, endsOn: today })
+    expect((await mover.ok('GET', '/account/incentives')).incentives[0].people).toEqual([expect.objectContaining({ name: 'Mover', done: 0 })])
+    expect(await mover.no('POST', '/account/incentives', { name: 'x', metric: 'wins', target: 1, reward: 'x', startsOn: today, endsOn: today })).toMatch(/owner or admin/)
+
+    const { code } = (await h.db.system((tx) => tx.row(`SELECT code FROM core.referral_codes WHERE org_id = $1 AND user_id IS NULL`, [to.id])))!
+    await mover.ok('POST', '/account/transfers', { code, reason: 'I moved city' })
+    const [asked] = (await to.ok('GET', '/account/transfers')).arriving
+    expect((await h.admin.ok('GET', '/desk/transfers')).transfers).toEqual([])
+    await to.ok('POST', `/account/transfers/${asked.id}`, { accept: true })
+    await h.admin.ok('POST', `/desk/transfers/${asked.id}`, { approve: true })
+    const again = await h.login(email)
+    expect((await again.ok('GET', '/auth/me')).accounts.map((a: Json) => a.id ?? a.orgId)).toEqual([to.id])
+
+    await h.admin.ok('POST', '/desk/incidents', { message: 'Link visits were not counted', startedOn: today })
+    const [incident] = (await from.ok('GET', '/partner/home')).incidents
+    expect(incident).toMatchObject({ message: 'Link visits were not counted', resolved_at: null })
+    await h.admin.ok('POST', `/desk/incidents/${incident.id}/resolve`)
+    expect((await from.ok('GET', '/partner/home')).incidents[0].resolved_at).not.toBeNull()
+  })
+})

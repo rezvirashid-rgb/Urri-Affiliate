@@ -1,3 +1,4 @@
+import { GrowthService } from '../account/growth.service.ts'
 import { FraudService } from '../support/fraud.service.ts'
 import { type AnnouncementInput, OrganizationService } from '../account/organization.service.ts'
 import type { Tx } from '@app/db'
@@ -49,9 +50,14 @@ const Campaign = z.object({ productId: uuid, title: text(120), terms: text(4000)
 export class DeskController {
   constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
     @Inject(PipelineService) private pipeline: PipelineService, @Inject(OrdersService) private orders: OrdersService, @Inject(PaymentsService) private payments: PaymentsService, @Inject(PayoutsService) private payouts: PayoutsService,
-    @Inject(QuotesService) private quotes: QuotesService, @Inject(CrmService) private crm: CrmService, @Inject(FraudService) private fraud: FraudService) {}
+    @Inject(QuotesService) private quotes: QuotesService, @Inject(CrmService) private crm: CrmService, @Inject(FraudService) private fraud: FraudService, @Inject(GrowthService) private growth: GrowthService) {}
   private read<T>(work: (tx: Tx) => Promise<T>) { return this.db.system(work) }
 
+  @Get('transfers') waitingTransfers() { return this.growth.waitingTransfers().then((transfers) => ({ transfers })) }
+  @Post('transfers/:id') @Roles() @HttpCode(204) decideTransfer(@Me() me: Actor, @Id() id: string, @Input(z.object({ approve: z.boolean(), note: optionalText(500) })) b: { approve: boolean; note?: string }) { return this.growth.decideTransfer(me, id, b.approve, b.note) }
+  @Get('incidents') incidents() { return this.growth.incidents().then((incidents) => ({ incidents })) }
+  @Post('incidents') @Roles() @HttpCode(204) reportIncident(@Me() me: Actor, @Input(z.object({ message: text(300), startedOn: z.iso.date('Choose the day it started') })) b: { message: string; startedOn: string }) { return this.growth.reportIncident(me, b.message, b.startedOn) }
+  @Post('incidents/:id/resolve') @Roles() @HttpCode(204) resolveIncident(@Me() me: Actor, @Id() id: string) { return this.growth.resolveIncident(me, id) }
   @Get('fraud') fraudView() { return this.fraud.overview() }
   @Post('fraud/cases') @Roles('finance') openCase(@Me() me: Actor, @Input(z.object({ orgId: uuid, subject: text(300) })) b: { orgId: string; subject: string }) { return this.fraud.open(me, b.orgId, b.subject) }
   @Post('fraud/cases/:id/notes') @Roles('finance') @HttpCode(204) caseNote(@Me() me: Actor, @Id() id: string, @Input(z.object({ body: text(2000) })) b: { body: string }) { return this.fraud.note(me, id, b.body) }

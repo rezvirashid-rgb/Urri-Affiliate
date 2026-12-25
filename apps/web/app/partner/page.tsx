@@ -1,14 +1,15 @@
 import Link from 'next/link'
-import { Head, Timeline, Todo, Totals, many } from '@/components/ui.tsx'
+import { day, Head, Timeline, Todo, Totals, many } from '@/components/ui.tsx'
 import { load, me, type Row } from '@/lib/api.ts'
 import { Field, Form } from '@/components/form.tsx'
 
 export default async function Today() {
-  const [{ tasks, counts, earnings, events, announcements }, user] = await Promise.all([load('/partner/home'), me().then((u) => u!)])
+  const [{ tasks, counts, earnings, events, announcements, incidents }, user] = await Promise.all([load('/partner/home'), me().then((u) => u!)])
   const sells = user.can.includes('leads'), goal = sells ? await load('/insights/target') : null
   const monthName = (m: string) => new Date(m).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
   return <>
     <Head title="Today">{counts.products === 0 && user.can.includes('catalogue') ? <>Start by <Link href="/partner/products">choosing a product to sell</Link>.</> : `${many(counts.active_deals, 'active deal')}, ${counts.won_deals} won, ${many(counts.open_leads, 'lead', ' being checked')}`}</Head>
+    {incidents.map((i: Row) => <section key={i.id} className="notice"><h2>{i.resolved_at ? 'Referral tracking problem, now fixed' : 'Referral tracking problem'}</h2><p>{i.message}</p><p className="muted">Affected from {day(i.started_at)} {i.resolved_at ? `to ${day(i.resolved_at)}` : 'until now'}.</p></section>)}
     {announcements.map((a: Row) => <section key={a.id} className="notice"><h2>{a.title}</h2><p className="pre">{a.body}</p></section>)}
     <div className="split">
       <div><section><h2>To do</h2><Todo tasks={tasks} base="/account/tasks" hrefOf={(t) => (t.opportunity_id ? `/partner/deals/${t.opportunity_id}` : t.kind === 'add_payout_account' ? '/partner/account' : t.prospect_id ? `/partner/customers/${t.prospect_id}` : '/partner/leads')} /></section>

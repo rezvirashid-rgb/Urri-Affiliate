@@ -1,3 +1,4 @@
+import { GrowthService } from '../account/growth.service.ts'
 import { OrganizationService } from '../account/organization.service.ts'
 import type { Tx } from '@app/db'
 import { Controller, Delete, Get, HttpCode, Inject, Param, Post, Put } from '@nestjs/common'
@@ -43,7 +44,7 @@ const ReferralLink = z.object({ productId: uuid, campaign: text(80), headline: o
 /** Reads run as the app_partner database role, which can only open the partner_api views. */
 @Audience('partner') @Controller('partner')
 export class PartnerController {
-  constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
+  constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(GrowthService) private growth: GrowthService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
     @Inject(EnablementService) private enablement: EnablementService, @Inject(CrmService) private crm: CrmService, @Inject(ConversationsService) private talks: ConversationsService,
     @Inject(SharesService) private shares: SharesService) {}
   private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, work) }
@@ -54,7 +55,7 @@ export class PartnerController {
   @Get('home') async home(@Me() me: Actor) {
     const announcements = await this.organization.current(me.orgId)
     return this.read(me, async (tx) => ({
-      announcements,
+      announcements, incidents: await this.growth.recentIncidents(),
       tasks: await tx.rows(`SELECT * FROM partner_api.tasks ORDER BY due_at`),
       counts: await tx.row(`SELECT (SELECT count(*)::int FROM partner_api.leads WHERE status IN ('submitted', 'info_requested')) AS open_leads, (SELECT count(*)::int FROM partner_api.deals WHERE stage_type NOT IN ('won', 'lost')) AS active_deals,
         (SELECT count(*)::int FROM partner_api.deals WHERE stage_type = 'won') AS won_deals, (SELECT count(*)::int FROM partner_api.products WHERE partnership_status = 'approved') AS products`),
