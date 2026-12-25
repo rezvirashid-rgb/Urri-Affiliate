@@ -70,7 +70,8 @@ export class AppModule implements OnApplicationBootstrap, OnApplicationShutdown 
   onApplicationBootstrap(): void {
     if (process.env.SWEEP === 'off') return
     const log = new Logger('Sweep')
-    this.timer = setInterval(() => { this.sweep.run().then(() => this.outbox.deliver()).catch((e) => log.error(e)) }, 60_000)
+    // Sending does not wait for the other jobs, and does not stop when one of them fails.
+    this.timer = setInterval(() => { this.sweep.run().catch((e) => log.error(e)); this.outbox.deliver().catch((e) => log.error(e)) }, 60_000)
   }
   onApplicationShutdown(): void { clearInterval(this.timer) }
 }

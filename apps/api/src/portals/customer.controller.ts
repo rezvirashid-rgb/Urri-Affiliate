@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Inject, Ip, Param, Post, type RawBodyRequest, Req, Res } from '@nestjs/common'
+import { Controller, Get, HttpCode, Inject, Ip, Param, Post, type RawBodyRequest, Req, Res, HttpException } from '@nestjs/common'
 import type { Request, Response } from 'express'
 import { z } from 'zod'
 import { TestProvider } from '../billing/providers.ts'
@@ -23,7 +23,12 @@ export class CustomerController {
   constructor(@Inject(Db) private db: Db, @Inject(PortalService) private portal: PortalService, @Inject(CrmService) private crm: CrmService, @Inject(FilesService) private files: FilesService, @Inject(TestProvider) private test: TestProvider,
     @Inject(MailroomService) private mail: MailroomService, @Inject(SignedMail) private signed: SignedMail) {}
 
-  @Get('health') async health() { await this.db.system((tx) => tx.row('SELECT 1')); return { ok: true } }
+  /** For an outside monitor. It answers 503 when the database is down or a timed job is failing or has stopped. */
+  @Get('health') async health() {
+    const late = await this.db.system((tx) => tx.row(`SELECT 1 FROM core.job_runs WHERE failures >= 3 OR ($1 AND last_run < now() - interval '15 minutes') LIMIT 1`, [process.env.SWEEP !== 'off']))
+    if (late) throw new HttpException({ message: 'A timed job is failing or has stopped' }, 503)
+    return { ok: true }
+  }
 
   @Get('public/products') products(@Query(Search) q: SearchInput) { return this.db.run({ as: 'customer' }, async (tx) => ({ products: await searchProducts(tx, 'customer_api.products', q), ...(await filterChoices(tx, 'customer_api.products')) })) }
   @Get('public/products/:slug') product(@Param('slug') slug: string) {

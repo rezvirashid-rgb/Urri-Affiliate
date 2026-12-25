@@ -1,6 +1,6 @@
 import type { Tx } from '@app/db'
 import { addDays } from '@app/domain'
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Logger } from '@nestjs/common'
 import { OrdersService } from './billing/orders.service.ts'
 import { PayoutsService } from './billing/payouts.service.ts'
 import { QuotesService } from './billing/quotes.service.ts'
@@ -8,32 +8,68 @@ import { CatalogueService } from './catalogue/catalogue.service.ts'
 import { AccountsService } from './customers/accounts.service.ts'
 import { portalLink } from './customers/links.ts'
 import { DemosService } from './pipeline/demos.service.ts'
-import { Clock, Db, must, notify, openTask, queueEmail, setting } from './shared/core.ts'
+import { Clock, closeTask, Db, must, notify, notifyDesk, openTask, queueEmail, setting } from './shared/core.ts'
 import { TicketsService } from './support/tickets.service.ts'
 import { OrganizationService } from './account/organization.service.ts'
 
 /** Everything that happens because time passed. Runs every minute; running it twice changes nothing. */
+const ALERT_AFTER = 3
+const jobTask = (name: string, since: Date) => `job:${name}:${since.getTime()}`
+
 @Injectable()
 export class SweepService {
   constructor(@Inject(CatalogueService) private catalogue: CatalogueService, @Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(OrdersService) private orders: OrdersService, @Inject(PayoutsService) private payouts: PayoutsService,
     @Inject(QuotesService) private quotes: QuotesService, @Inject(DemosService) private demos: DemosService, @Inject(TicketsService) private tickets: TicketsService, @Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService) {}
 
-  async run(): Promise<{ invoices: number; released: number; expired: number; escalated: number; fees: number } | null> {
-    return this.db.system(async (tx) => {
-      const { free } = await must(tx.row(`SELECT pg_try_advisory_xact_lock(hashtext('sweep')) AS free`), 'Lock')
-      if (!free) return null
-      const invoices = await this.orders.billDueOrders(tx), released = await this.payouts.release(tx), fees = await this.payouts.chargePlans(tx)
-      await this.quotes.expire(tx)
-      await this.demos.remind(tx)
-      const expired = await this.payouts.expireLeads(tx)
-      await this.followUps(tx)
-      await this.renewals(tx)
-      await this.catalogue.campaignEndings(tx, this.clock.now())
-      await this.accounts.checkIns(tx)
-      await this.tickets.escalate(tx)
-      await this.organization.documentWarnings(tx)
-      await this.organization.publish(tx)
-      return { invoices, released, expired, escalated: await this.payouts.escalate(tx), fees }
+  private log = new Logger('Sweep')
+
+  /** Each job has its own transaction and lock, so a fault in one leaves the others finished. */
+  async run(): Promise<{ invoices: number; released: number; expired: number; escalated: number; fees: number; failed: string[] }> {
+    const failed: string[] = []
+    const job = async (name: string, work: (tx: Tx) => Promise<unknown>): Promise<number> => {
+      try {
+        return await this.db.system(async (tx) => {
+          const { free } = await must(tx.row(`SELECT pg_try_advisory_xact_lock(hashtext($1)) AS free`, [`sweep:${name}`]), 'Lock')
+          if (!free) return 0
+          const n = await work(tx)
+          const before = await tx.row(`SELECT failed_since FROM core.job_runs WHERE name = $1`, [name])
+          if (before?.failed_since) await closeTask(tx, jobTask(name, before.failed_since))
+          await tx.rows(`INSERT INTO core.job_runs (name, last_run, last_ok) VALUES ($1, now(), now()) ON CONFLICT (name) DO UPDATE SET last_run = now(), last_ok = now(), failures = 0, failed_since = NULL, error = NULL`, [name])
+          return typeof n === 'number' ? n : 0
+        })
+      } catch (e) {
+        failed.push(name)
+        this.log.error(`${name}: ${e instanceof Error ? e.stack : String(e)}`)
+        await this.failure(name, e).catch((other) => this.log.error(other))
+        return 0
+      }
+    }
+    const invoices = await job('invoices', (tx) => this.orders.billDueOrders(tx))
+    const released = await job('releases', (tx) => this.payouts.release(tx))
+    const fees = await job('plan_fees', (tx) => this.payouts.chargePlans(tx))
+    await job('quotes', (tx) => this.quotes.expire(tx))
+    await job('demo_reminders', (tx) => this.demos.remind(tx))
+    const expired = await job('lead_expiry', (tx) => this.payouts.expireLeads(tx))
+    await job('follow_ups', (tx) => this.followUps(tx))
+    await job('renewals', (tx) => this.renewals(tx))
+    await job('campaigns', (tx) => this.catalogue.campaignEndings(tx, this.clock.now()))
+    await job('check_ins', (tx) => this.accounts.checkIns(tx))
+    await job('support_deadlines', (tx) => this.tickets.escalate(tx))
+    await job('document_expiry', (tx) => this.organization.documentWarnings(tx))
+    await job('organization_accounts', (tx) => this.organization.publish(tx))
+    const escalated = await job('overdue_tasks', (tx) => this.payouts.escalate(tx))
+    return { invoices, released, expired, escalated, fees, failed }
+  }
+
+  /** The third failure in a row asks for a person. One slip often passes by itself. */
+  private async failure(name: string, error: unknown): Promise<void> {
+    await this.db.system(async (tx) => {
+      const r = await must(tx.row(`INSERT INTO core.job_runs AS j (name, last_run, failures, failed_since, error) VALUES ($1, now(), 1, now(), $2)
+        ON CONFLICT (name) DO UPDATE SET last_run = now(), failures = j.failures + 1, failed_since = coalesce(j.failed_since, now()), error = $2 RETURNING failures, failed_since`, [name, String((error as Error).message).slice(0, 300)]), 'Job')
+      if (r.failures !== ALERT_AFTER) return
+      const title = `The "${name.replaceAll('_', ' ')}" job keeps failing`
+      await openTask(tx, { key: jobTask(name, r.failed_since), kind: 'system', title, dueAt: this.clock.now() })
+      await notifyDesk(tx, { title, place: 'records', email: true, category: 'security' })
     })
   }
 

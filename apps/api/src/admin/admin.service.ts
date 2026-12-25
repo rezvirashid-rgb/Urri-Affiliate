@@ -66,6 +66,7 @@ export class AdminService {
     })
   }
   async retry(outboxId: string): Promise<void> {
+    await this.db.system((tx) => tx.rows(`UPDATE core.tasks SET status = 'done', done_at = now() WHERE status = 'open' AND dedupe_key LIKE 'outbox:' || $1 || ':%'`, [outboxId]))
     await must(this.db.system((tx) => tx.row(`UPDATE core.outbox SET status = 'queued', attempts = 0, next_try_at = now() WHERE id = $1 AND status = 'failed' RETURNING id`, [outboxId])), 'Failed message')
   }
 }

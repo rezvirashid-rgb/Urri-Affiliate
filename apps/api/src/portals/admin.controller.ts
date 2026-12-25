@@ -109,5 +109,6 @@ export class AdminController {
   }
   @Get('settings') settings() { return this.read((tx) => tx.rows(`SELECT * FROM core.settings ORDER BY position`)) }
   @Put('settings') @Roles() @HttpCode(204) setSetting(@Me() me: Actor, @Input(z.object({ key: text(60), value: z.number().int().min(0).max(100_000) })) b: { key: string; value: number }) { return this.catalogue.changeSetting(me, b.key, b.value) }
+  @Get('jobs') jobs() { return this.read((tx) => tx.rows(`SELECT name, last_run, last_ok, failures, error FROM core.job_runs ORDER BY failures DESC, name`)) }
   @Post('sweep') @Roles() @HttpCode(200) sweep() { return this.sweeper.run() }
 }

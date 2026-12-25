@@ -4,7 +4,7 @@ import { request } from 'node:https'
 import { BlockList, isIP } from 'node:net'
 import { Inject, Injectable } from '@nestjs/common'
 import { createTransport, type Transporter } from 'nodemailer'
-import { Db } from '../shared/core.ts'
+import { Db, openTask } from '../shared/core.ts'
 
 const MAX_ATTEMPTS = 6
 
@@ -42,7 +42,11 @@ export class OutboxService {
         return true
       } catch (e) {
         const last = m.attempts >= MAX_ATTEMPTS
-        await this.db.system((tx) => tx.rows(`UPDATE core.outbox SET status = $2, error = $3 WHERE id = $1`, [m.id, last ? 'failed' : 'queued', String((e as Error).message).slice(0, 300)]))
+        await this.db.system(async (tx) => {
+          await tx.rows(`UPDATE core.outbox SET status = $2, error = $3 WHERE id = $1`, [m.id, last ? 'failed' : 'queued', String((e as Error).message).slice(0, 300)])
+          // A task only. A notice by email about email that cannot be sent would go round in circles.
+          if (last) await openTask(tx, { key: `outbox:${m.id}:${Date.now()}`, kind: 'system', title: m.channel === 'email' ? `An email to ${m.recipient} could not be sent` : `A webhook to ${m.recipient} could not be delivered`, dueAt: new Date() })
+        })
         return false
       }
     }))
