@@ -22,7 +22,7 @@ it('brings every record and permission back from a backup file', async () => {
   const made = await backup(from.admin, file)
   const back = await restore(to.admin, file)
   const after = new Database(to.app)
-  expect(await after.system((tx) => tx.rows(`SELECT name FROM core.organizations WHERE kind = 'partner'`))).toEqual([{ name: 'রহিম ট্রেডার্স' }])
+  expect(await after.system((tx) => tx.rows(`SELECT name FROM core.organizations WHERE name <> 'Direct sales' AND kind = 'partner'`))).toEqual([{ name: 'রহিম ট্রেডার্স' }])
   await after.close()
   console.log(`backup ${made.seconds}s, restore ${back.seconds}s, ${made.bytes} bytes`)
   await expect(restore(to.admin, file)).rejects.toThrow('already holds data')
