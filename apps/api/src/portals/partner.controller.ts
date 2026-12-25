@@ -1,3 +1,4 @@
+import { QualificationService } from '../catalogue/qualification.service.ts'
 import { GrowthService } from '../account/growth.service.ts'
 import { OrganizationService } from '../account/organization.service.ts'
 import type { Tx } from '@app/db'
@@ -46,7 +47,7 @@ const ReferralLink = z.object({ productId: uuid, campaign: text(80), headline: o
 export class PartnerController {
   constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(GrowthService) private growth: GrowthService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
     @Inject(EnablementService) private enablement: EnablementService, @Inject(CrmService) private crm: CrmService, @Inject(ConversationsService) private talks: ConversationsService,
-    @Inject(SharesService) private shares: SharesService) {}
+    @Inject(SharesService) private shares: SharesService, @Inject(QualificationService) private qualify: QualificationService) {}
   private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, work) }
 
   @Post('leads/sheet') @Can('leads') @HttpCode(200) leadSheet(@Me() me: Actor, @Input(z.object({ sheet: z.string().min(1, 'Choose a file or paste the cells').max(200_000, 'The sheet is too large'), submit: z.boolean().default(false) })) b: { sheet: string; submit: boolean }) {
@@ -132,6 +133,11 @@ export class PartnerController {
   @Get('courses/:id') course(@Me() me: Actor, @Id() id: string) {
     return this.read(me, async (tx) => ({ course: await must(tx.row(`SELECT * FROM partner_api.courses WHERE id = $1`, [id]), 'Course'), results: await tx.rows(`SELECT * FROM partner_api.course_results WHERE course_id = $1 AND mine ORDER BY taken_at DESC`, [id]) }))
   }
+  @Get('courses/:id/paper') paper(@Me() me: Actor, @Id() id: string) { return this.enablement.paper(me, id) }
+  @Get('path') path(@Me() me: Actor) { return this.qualify.path(me) }
+  @Get('assignments') assignments(@Me() me: Actor) { return this.qualify.assignments(me) }
+  @Post('assignments') @HttpCode(204) assign(@Me() me: Actor, @Input(z.object({ courseId: uuid, userId: uuid, dueOn: z.iso.date() })) b: { courseId: string; userId: string; dueOn: string }) { return this.qualify.assign(me, b.courseId, b.userId, b.dueOn) }
+  @Post('commitments') @HttpCode(204) commit(@Me() me: Actor, @Input(z.object({ productId: uuid, name: text(120), accept: z.literal(true, { message: 'Tick the box to sign' }) })) b: { productId: string; name: string }) { return this.qualify.commit(me, b.productId, b.name) }
   @Post('courses/:id/lessons') @HttpCode(204) lesson(@Me() me: Actor, @Id() id: string, @Input(z.object({ lesson: z.number().int().min(0).max(200) })) b: { lesson: number }) { return this.enablement.finishLesson(me, id, b.lesson) }
   @Post('courses/:id/test') @HttpCode(200) test(@Me() me: Actor, @Id() id: string, @Input(z.object({ answers: z.array(z.number().int().min(0).max(20)).max(100) })) b: { answers: number[] }) { return this.enablement.takeTest(me, id, b.answers) }
 

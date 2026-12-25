@@ -31,7 +31,7 @@ export function effective(kind: Actor | 'customer', role: string, e: Exceptions 
 /** What a specialist on the platform team may change. Everyone on the team can read; other changes need a Super admin, Operations or Finance. */
 export const STAFF_AREAS: Record<string, RegExp> = {
   supplier_manager: /^\/desk\/(suppliers(\/[^/]+(\/(files|offers))?)?$|products\/[^/]+\/cost$|import$)/,
-  product_manager: /^\/desk\/(products|campaigns|content|courses|options|exclusivities|workflows|templates\/|categories|marketing|import)(\/|$)/,
+  product_manager: /^\/desk\/(products|campaigns|content|courses|qualification|training-report|options|exclusivities|workflows|templates\/|categories|marketing|import)(\/|$)/,
   compliance: /^\/desk\/(organizations\/[^/]+\/(approve|suspend|verification)$|conversions\/|partnerships\/|tickets\/|ticket-messages\/|held\/|files\/|leads\/[^/]+\/(clear-conflict|decision)$|fraud\/|transfers\/)/,
 }
 /** Anyone on the team handles their own to-dos and messages. */

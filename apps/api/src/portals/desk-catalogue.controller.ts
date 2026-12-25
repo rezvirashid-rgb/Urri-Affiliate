@@ -1,9 +1,10 @@
 import type { Tx } from '@app/db'
 import { matchPartner, STAGE_TYPES } from '@app/domain'
-import { Controller, Delete, Get, HttpCode, Inject, Post, Put } from '@nestjs/common'
+import { Controller, Delete, Get, HttpCode, Inject, Post, Put, Query } from '@nestjs/common'
 import { z } from 'zod'
 import { Upload } from '../account/account.controller.ts'
 import { CONTENT_KINDS, EnablementService } from '../catalogue/enablement.service.ts'
+import { QualificationService } from '../catalogue/qualification.service.ts'
 import { ListingService } from '../catalogue/listing.service.ts'
 import { type Actor, Db, must } from '../shared/core.ts'
 import { amount, Audience, bps, country, Id, Input, link, Me, optionalText, tags, text, uuid, when } from '../shared/http.ts'
@@ -18,15 +19,16 @@ const Listing = z.object({
 const Option = z.object({ name: text(200), description: optionalText(500), unitPrice: amount, unitNet: amount.optional(), recurring: z.boolean().default(false) })
 const Course = z.object({
   id: uuid.optional(), productId: uuid.optional(), title: text(200), summary: text(500), passBps: bps.min(1).default(8000), validMonths: z.number().int().min(1).max(60).optional(),
-  lessons: z.array(z.object({ title: text(200), body: text(20_000), link: link.optional() })).min(1, 'Add at least one lesson').max(50),
-  questions: z.array(z.object({ prompt: text(500), options: z.array(text(300)).min(2).max(6), answer: z.number().int().min(0).max(5) })).max(50).default([]),
+  titleBn: optionalText(200), basic: z.boolean().default(false), ask: z.number().int().min(1).max(50).optional(), again: z.iso.date().optional(),
+  lessons: z.array(z.object({ title: text(200), body: text(20_000), link: link.optional(), titleBn: optionalText(200), bodyBn: optionalText(20_000), contentId: uuid.optional() })).min(1, 'Add at least one lesson').max(50),
+  questions: z.array(z.object({ prompt: text(500), options: z.array(text(300)).min(2).max(6), answer: z.number().int().min(0).max(5), promptBn: optionalText(500), optionsBn: z.array(text(300)).max(6).optional() })).max(50).default([]),
 })
 const Workflow = z.object({ name: text(60), steps: z.array(z.object({ label: text(60), type: z.enum(STAGE_TYPES), requires: tags.max(6).default([]) })).min(1).max(12) })
 
 /** Everything about a listing beyond its price: details, options, sales material, training, and who may sell it. */
 @Audience('platform') @Controller('desk')
 export class DeskCatalogueController {
-  constructor(@Inject(Db) private db: Db, @Inject(ListingService) private listing: ListingService, @Inject(EnablementService) private enablement: EnablementService) {}
+  constructor(@Inject(Db) private db: Db, @Inject(ListingService) private listing: ListingService, @Inject(EnablementService) private enablement: EnablementService, @Inject(QualificationService) private qualify: QualificationService) {}
   private read<T>(work: (tx: Tx) => Promise<T>) { return this.db.system(work) }
 
   @Get('products/:id') product(@Id() id: string) {
@@ -53,6 +55,12 @@ export class DeskCatalogueController {
   @Post('products/:id/invitations') @HttpCode(204) invite(@Me() me: Actor, @Id() id: string, @Input(z.object({ partnerOrgId: uuid })) b: { partnerOrgId: string }) { return this.listing.invitePartner(me, id, b.partnerOrgId) }
   @Put('products/:id/featured') @HttpCode(204) feature(@Me() me: Actor, @Id() id: string, @Input(z.object({ until: when.nullable() })) b: { until: string | null }) { return this.listing.feature(me, id, b.until) }
   @Post('workflows') workflow(@Me() me: Actor, @Input(Workflow) b: z.infer<typeof Workflow>) { return this.listing.addWorkflow(me, b.name, b.steps) }
+
+  // Who is qualified
+  @Get('qualification') qualification() { return this.qualify.overview() }
+  @Get('training-report') trainingReport(@Query('product') product?: string) { return this.qualify.report(product ? uuid.parse(product) : undefined) }
+  @Post('qualification/exceptions') @HttpCode(204) exception(@Me() me: Actor, @Input(z.object({ userId: uuid, courseId: uuid, days: z.number().int().min(1).max(365), reason: text(300) })) b: { userId: string; courseId: string; days: number; reason: string }) { return this.qualify.allow(me, b.userId, b.courseId, b.days, b.reason) }
+  @Post('qualification/:id/withdraw') @HttpCode(204) withdraw(@Me() me: Actor, @Id() id: string, @Input(z.object({ reason: text(300) })) b: { reason: string }) { return this.qualify.withdraw(me, id, b.reason) }
 
   // Sales material and training
   @Get('content') content() {

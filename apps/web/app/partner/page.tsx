@@ -5,11 +5,12 @@ import { load, me, type Row } from '@/lib/api.ts'
 import { Field, Form } from '@/components/form.tsx'
 
 export default async function Today() {
-  const [{ tasks, counts, earnings, events, announcements, incidents }, user] = await Promise.all([load('/partner/home'), me().then((u) => u!)])
+  const [{ tasks, counts, earnings, events, announcements, incidents }, user, late] = await Promise.all([load('/partner/home'), me().then((u) => u!), load('/partner/assignments')])
   const t = await translator(), sells = user.can.includes('leads'), goal = sells ? await load('/insights/target') : null
   const monthName = (m: string) => new Date(m).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
   return <>
     <Head title="Today">{counts.products === 0 && user.can.includes('catalogue') ? <>Start by <Link href="/partner/products">choosing a product to sell</Link>.</> : `${many(counts.active_deals, 'active deal')}, ${counts.won_deals} won, ${many(counts.open_leads, 'lead', ' being checked')}`}</Head>
+    {late.list.some((a: Row) => a.late) && <section className="notice"><h2>Training is late</h2><p>{late.list.filter((a: Row) => a.late).map((a: Row) => `${a.person}: ${a.title}`).join(', ')}. <Link href="/partner/training">Open Training</Link></p></section>}
     {incidents.map((i: Row) => <section key={i.id} className="notice"><h2>{i.resolved_at ? 'Referral tracking problem, now fixed' : 'Referral tracking problem'}</h2><p>{i.message}</p><p className="muted">Affected from {day(i.started_at)} {i.resolved_at ? `to ${day(i.resolved_at)}` : 'until now'}.</p></section>)}
     {announcements.map((a: Row) => <section key={a.id} className="notice"><h2>{a.title}</h2><p className="pre">{a.body}</p></section>)}
     <div className="split">

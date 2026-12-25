@@ -16,6 +16,7 @@ import { TestProvider } from './billing/providers.ts'
 import { CatalogueService } from './catalogue/catalogue.service.ts'
 import { AssistantService } from './assistant/assistant.service.ts'
 import { EnablementService } from './catalogue/enablement.service.ts'
+import { QualificationService } from './catalogue/qualification.service.ts'
 import { ListingService } from './catalogue/listing.service.ts'
 import { InsightsService } from './insights/insights.service.ts'
 import { CrmService } from './crm/crm.service.ts'
@@ -61,7 +62,7 @@ import { SweepService } from './sweep.service.ts'
   controllers: [IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
     { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, ApprovalsService, PayoutsService,
-    FilesService, OutboxService, AccountService, SharesService, OrganizationService, FraudService, GrowthService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, AssistantService,
+    FilesService, OutboxService, AccountService, SharesService, OrganizationService, FraudService, GrowthService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, QualificationService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, AssistantService,
     { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter },
   ],
 })

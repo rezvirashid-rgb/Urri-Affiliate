@@ -7,7 +7,8 @@ import { load, type Row } from '@/lib/api.ts'
 
 const LEAD: Record<string, string> = { shared: 'You and our team share the work', partner_led: 'You lead the sale', supplier_led: 'Our team leads the sale after your introduction' }
 export default async function Product({ params }: { params: Promise<{ slug: string }> }) {
-  const [{ product: p, agreement, options, content, courses }, assistant] = await Promise.all([load(`/partner/products/${encodeURIComponent((await params).slug)}`), load('/partner/assistant')])
+  const [{ product: p, agreement, options, content, courses }, assistant, path] = await Promise.all([load(`/partner/products/${encodeURIComponent((await params).slug)}`), load('/partner/assistant'), load('/partner/path')])
+  const next = path.find((x: Row) => x.id === p.id)
   const sells = p.partnership_status === 'approved', apply = !p.partnership_status || p.partnership_status === 'invited' || p.partnership_status === 'rejected'
   return <>
     <Head title={p.name}>{p.summary}</Head>
@@ -15,7 +16,7 @@ export default async function Product({ params }: { params: Promise<{ slug: stri
     <div className="split">
       <div>
         {sells && !p.team_open && <p className="notice">Your team does not promote this product.</p>}
-        {sells && p.training_required && !p.certified && <p className="notice">Pass the training before you register a lead for this product. {courses[0] && <Link href={`/partner/training/${courses[0].id}`}>Start the course</Link>}</p>}
+        {sells && next && next.step !== 'sell' && <p className="notice">{next.step === 'learn' ? <>Pass the training before you sell this product. <Link href={`/partner/training/${next.missing[0].id}`}>Start the course</Link></> : <>{next.step === 'owner' ? 'The owner of your organization has to sign the seller commitment.' : 'Sign the seller commitment before you sell this product.'} <Link href="/partner/training">Open Training</Link></>}</p>}
         <About p={p}>
           {options.length > 0 && <section><h2>Options</h2><ul className="notes">{options.map((o: Row) => <li key={o.id}><strong>{o.name}</strong>, {amountOf(o.unit_price_minor, p.currency)} {o.recurring ? billing(p.billing) : 'once'}{o.description && <p>{o.description}</p>}</li>)}</ul></section>}
           {(p.delivery_steps.length > 0 || p.delivery_days) && <section><h2>After the order</h2>{p.delivery_days && <p>Delivery usually takes about {p.delivery_days} {p.delivery_days === 1 ? 'day' : 'days'}.</p>}{p.delivery_steps.length > 0 && <ol className="notes">{p.delivery_steps.map((x: string) => <li key={x}>{x}</li>)}</ol>}</section>}

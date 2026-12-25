@@ -38,7 +38,7 @@ export class Harness {
     this.provider = this.app.get(TestProvider)
     await loadReference(this.db, { name: 'Desk Admin', email: 'admin@platform.test', password: PASSWORD }, 'Platform')
     // Test accounts have no authenticator and tests act as one person. operations.test.ts turns both rules back on.
-    await this.db.system((tx) => tx.rows(`UPDATE core.settings SET value = 0 WHERE key IN ('require_two_step', 'second_person', 'training_needs_course')`))
+    await this.db.system((tx) => tx.rows(`UPDATE core.settings SET value = 0 WHERE key IN ('require_two_step', 'second_person', 'training_needs_course', 'commitment_needed')`))
     this.admin = await this.login('admin@platform.test')
     // Most tests pay without first setting up bank accounts. The payout tests turn this back on.
     await this.admin.ok('PUT', '/desk/settings', { key: 'payout_needs_account', value: 0 })

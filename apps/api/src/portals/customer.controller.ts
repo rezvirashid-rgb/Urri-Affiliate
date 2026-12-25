@@ -1,3 +1,4 @@
+import { QualificationService } from '../catalogue/qualification.service.ts'
 import { Controller, Get, HttpCode, Inject, Ip, Param, Post, type RawBodyRequest, Req, Res, HttpException } from '@nestjs/common'
 import type { Request, Response } from 'express'
 import { z } from 'zod'
@@ -22,7 +23,9 @@ export const Enquiry = z.object({
 @Public() @Controller()
 export class CustomerController {
   constructor(@Inject(Db) private db: Db, @Inject(PortalService) private portal: PortalService, @Inject(CrmService) private crm: CrmService, @Inject(FilesService) private files: FilesService, @Inject(TestProvider) private test: TestProvider,
-    @Inject(MailroomService) private mail: MailroomService, @Inject(SignedMail) private signed: SignedMail) {}
+    @Inject(MailroomService) private mail: MailroomService, @Inject(SignedMail) private signed: SignedMail, @Inject(QualificationService) private qualification: QualificationService) {}
+  /** A certificate can be checked by anyone who has its code. */
+  @Get('public/certificates/:ref') async certificate(@Ip() ip: string, @Param('ref') ref: string) { await limit(`cert:${ip}`, 30, 10); return this.qualification.check(ref.slice(0, 40)) }
 
   /** For an outside monitor. It answers 503 when the database is down or a timed job is failing or has stopped. */
   @Get('health') async health() {

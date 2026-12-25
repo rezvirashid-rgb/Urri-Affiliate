@@ -60,6 +60,7 @@ export class SweepService {
     await job('organization_accounts', (tx) => this.organization.publish(tx))
     await job('data_retention', (tx) => this.retention(tx))
     await job('books_check', (tx) => this.checkBooks(tx))
+    await job('training_reminders', (tx) => this.trainingReminders(tx))
     await job('old_limits', (tx) => tx.rows(`DELETE FROM core.rate_limits WHERE until < now() - interval '1 day'`))
     const escalated = await job('overdue_tasks', (tx) => this.payouts.escalate(tx))
     return { invoices, released, expired, escalated, fees, failed }
@@ -94,6 +95,27 @@ export class SweepService {
     await tx.rows(`UPDATE core.demos d SET contact_name = 'Removed', contact_email = 'removed@example.invalid' ${lost} AND o.id = d.opportunity_id AND d.contact_name <> 'Removed'`, [before])
     await tx.rows(`UPDATE core.leads l SET ${gone}, notes = NULL, website = NULL ${lost} AND o.lead_id = l.id AND l.contact_name <> 'Removed'`, [before])
     await tx.rows(`DELETE FROM core.prospect_contacts c USING core.prospects p WHERE p.id = c.prospect_id AND p.status = 'not_now' AND p.created_at < $1`, [before])
+  }
+
+  /** Tells a seller 30, 7 and 1 days before selling stops: the changeover period ending, or a certificate running out. */
+  private async trainingReminders(tx: Tx): Promise<void> {
+    const now = this.clock.now()
+    const due = await tx.rows(`WITH sellers AS (
+        SELECT DISTINCT m.user_id, m.org_id, c.id AS course_id, c.title, c.published_at + interval '30 days' AS grace_ends, c.published_at, m.joined_at, ps.applied_at
+        FROM core.memberships m JOIN core.partnerships ps ON ps.partner_org_id = m.org_id AND ps.status = 'approved'
+        JOIN core.products p ON p.id = ps.product_id JOIN core.courses c ON c.status = 'published' AND (c.basic OR (c.product_id = p.id AND p.training_required))
+        WHERE m.status = 'active'),
+      stops AS (
+        SELECT s.user_id, s.org_id, s.course_id, s.title,
+          coalesce((SELECT max(r.expires_at) FROM core.course_results r WHERE r.user_id = s.user_id AND r.course_id = s.course_id AND r.passed AND NOT EXISTS (SELECT 1 FROM core.certificate_withdrawals w WHERE w.result_id = r.id)),
+            CASE WHEN s.joined_at < s.published_at AND s.applied_at < s.published_at THEN s.grace_ends END) AS stops_at
+        FROM sellers s)
+      SELECT user_id, org_id, course_id, title, stops_at::date::text AS stops_on, ceil(extract(epoch FROM stops_at - $1) / 86400)::int AS left_days FROM stops WHERE stops_at > $1 AND stops_at <= $1 + interval '30 days'`, [now])
+    for (const d of due) {
+      const days = d.left_days <= 1 ? 1 : d.left_days <= 7 ? 7 : 30
+      const first = await tx.row(`INSERT INTO core.training_reminders (user_id, course_id, stops_on, days) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING days`, [d.user_id, d.course_id, d.stops_on, days])
+      if (first) await notify(tx, { orgId: d.org_id, userId: d.user_id, title: `Pass "${d.title}" by ${d.stops_on} to keep selling`, place: 'training', email: true })
+    }
   }
 
   /** The third failure in a row asks for a person. One slip often passes by itself. */
