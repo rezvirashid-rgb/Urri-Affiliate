@@ -1,5 +1,5 @@
 import type { Row, Tx } from '@app/db'
-import { addBusinessDays, addDays, canMoveLead, type CustomerKeys, customerKeys, type LeadStatus, matchCustomer, protectionUntil, type Workflow } from '@app/domain'
+import { addBusinessDays, addDays, canMoveLead, type CustomerKeys, customerKeys, domainKey, leadRisks, type LeadStatus, matchCustomer, protectionUntil, scoreLead, type Workflow } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { assertHidden } from '../catalogue/catalogue.service.ts'
 import { money } from '../catalogue/policy.ts'
@@ -16,6 +16,7 @@ export async function entityFor(tx: Tx, country: string, currency: string): Prom
 export interface LeadInput {
   productId: string; companyName: string; country: string; website?: string; regNo?: string
   contactName: string; contactEmail: string; contactPhone?: string; requirement: string; expectedValue?: string; consent: boolean
+  industry?: string; companySize?: string; origin?: string; expectedClose?: string; notes?: string; prospectId?: string; channels?: Array<'email' | 'phone' | 'whatsapp'>
 }
 const keysOf = (r: Row): CustomerKeys => ({ nameKey: r.name_key, country: r.country, domain: r.domain, regNo: r.reg_no, email: r.email })
 
@@ -29,14 +30,18 @@ export class LeadsService {
     return this.db.system(async (tx) => {
       await requireActive(tx, actor)
       const product = await must(tx.row(
-        `SELECT p.*, c.regulated, pol.id AS policy_id, s.supplier_org_id, so.country AS supplier_country, ps.status AS partnership, ps.agreement_version
+        `SELECT p.*, c.regulated, pr.price_minor, pol.id AS policy_id, s.supplier_org_id, so.country AS supplier_country, ps.status AS partnership, ps.agreement_version
          FROM core.products p JOIN core.categories c ON c.id = p.category_id
-         JOIN core.current_policies pol ON pol.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id JOIN core.organizations so ON so.id = s.supplier_org_id
+         JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_policies pol ON pol.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id JOIN core.organizations so ON so.id = s.supplier_org_id
          LEFT JOIN core.partnerships ps ON ps.product_id = p.id AND ps.partner_org_id = $2 WHERE p.id = $1 AND p.status = 'published'`, [input.productId, actor.orgId]), 'Product')
       if (product.partnership !== 'approved') throw new RuleError('You need approval to sell this product first')
       if (!input.consent) throw new RuleError('Confirm that the customer agreed to be contacted')
       await entityFor(tx, input.country, product.currency)
       if (product.regulated && !(await tx.row(`SELECT 1 FROM core.category_countries WHERE category_id = $1 AND country = $2`, [product.category_id, input.country]))) throw new RuleError(`This product cannot be sold in ${input.country} yet`)
+
+      if (product.countries.length && !product.countries.includes(input.country)) throw new RuleError(`This product is not sold in ${input.country}`)
+      if (product.training_required && (await tx.row(`SELECT 1 FROM core.courses c WHERE c.product_id = $1 AND c.status = 'published' AND NOT EXISTS (SELECT 1 FROM core.certified x WHERE x.course_id = c.id AND x.org_id = $2 AND (x.expires_at IS NULL OR x.expires_at > $3))`, [product.id, actor.orgId, now]))) throw new RuleError('Finish the training for this product first')
+      const prospect = input.prospectId ? await must(tx.row(`SELECT p.id, e.id AS enquiry_id FROM core.prospects p LEFT JOIN core.enquiries e ON e.prospect_id = p.id WHERE p.id = $1 AND p.partner_org_id = $2 LIMIT 1`, [input.prospectId, actor.orgId]), 'Customer') : undefined
 
       // One registration at a time, so two partners submitting together are still compared with each other.
       await tx.rows(`SELECT pg_advisory_xact_lock(hashtext('lead-registration'))`)
@@ -55,20 +60,51 @@ export class LeadsService {
       const exact = (r: Row) => matches.some((m) => m.level === 'exact' && m.id === r.customer_id)
       if (rivals.some((r) => r.partner_org_id === actor.orgId && exact(r))) throw new RuleError('You have already registered this customer for this product')
       const others = rivals.filter((r) => r.partner_org_id !== actor.orgId)
-      const level = others.some(exact) ? 'exact' : others.length ? 'similar' : 'none'
+      const risks = await this.risks(tx, actor, input, product, keys, now)
+      // Another partner's exclusive area or earlier referral is a question for the desk. The partner gets the usual answer.
+      const claims = await this.claims(tx, actor, input, product, keys, now)
+      const level = others.some(exact) ? 'exact' : others.length || claims.length ? 'similar' : 'none'
+      const expected = input.expectedValue ? money(input.expectedValue, product.currency) : null
+      const { score, reasons } = scoreLead({
+        website: !!input.website, regNo: !!input.regNo, phone: !!input.contactPhone, companyMail: !!keys.domain && !!keys.email?.endsWith(`@${keys.domain}`), requirement: input.requirement, expectedMinor: expected, priceMinor: product.price_minor,
+        buyInDays: input.expectedClose ? Math.round((new Date(input.expectedClose).getTime() - now.getTime()) / 86_400_000) : null, industryFits: !!input.industry && product.industries.some((i: string) => i.toLowerCase() === input.industry!.toLowerCase()),
+      })
 
       const days = await setting(tx, 'lead_protection_days')
       const lead = await must(tx.row(
         `INSERT INTO core.leads (partner_org_id, created_by, product_id, customer_id, policy_id, agreement_version, company_name, country, website, reg_no, contact_name, contact_email, contact_phone, requirement,
-           expected_value_minor, consent_confirmed, conflict_level, conflict_lead_ids, submitted_at, last_activity_at, protected_until)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, true, $16, $17, $18, $18, $19) RETURNING id, ref`,
+           expected_value_minor, consent_confirmed, conflict_level, conflict_lead_ids, submitted_at, last_activity_at, protected_until,
+           prospect_id, enquiry_id, industry, company_size, origin, expected_close, notes, score, score_reasons, risks)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, true, $16, $17, $18, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29) RETURNING id, ref`,
         [actor.orgId, actor.userId, product.id, customerId, product.policy_id, product.agreement_version, input.companyName, input.country, input.website ?? null, input.regNo ?? null, input.contactName, keys.email, input.contactPhone ?? null, input.requirement,
-          input.expectedValue ? money(input.expectedValue, product.currency) : null, level, others.map((o) => o.id), now, addDays(now, days)]), 'Lead')
+          expected, level, others.map((o) => o.id), now, addDays(now, days),
+          prospect?.id ?? null, prospect?.enquiry_id ?? null, input.industry ?? null, input.companySize ?? null, input.origin ?? null, input.expectedClose ?? null, input.notes ?? null, score, reasons, [...claims, ...risks]]), 'Lead')
+      if (prospect) await tx.rows(`UPDATE core.prospects SET status = 'registered' WHERE id = $1`, [prospect.id])
+      // What the customer has said themselves is never overwritten by a partner.
+      for (const channel of input.channels ?? (input.contactPhone ? ['email', 'phone'] : ['email'])) {
+        await tx.rows(`INSERT INTO core.consents (customer_id, partner_org_id, channel, allowed, given_by, at) SELECT $1, $2, $3, true, 'partner', $4 WHERE NOT EXISTS (SELECT 1 FROM core.consents WHERE customer_id = $1 AND partner_org_id = $2 AND channel = $3 AND given_by = 'customer')`, [customerId, actor.orgId, channel, now])
+      }
       await recordEvent(tx, actor, { type: 'lead.registered', subject: ['lead', lead.id], partnerOrgId: actor.orgId, supplierOrgId: product.supplier_org_id, summary: `Lead ${lead.ref} registered`, details: { conflict: level, with: others.map((o) => o.ref) } })
       if (level === 'none') await this.askSupplier(tx, lead, product.supplier_org_id, product.supplier_country, now)
       else await openTask(tx, { key: `conflict:${lead.id}`, kind: 'resolve_conflict', title: `Possible duplicate: ${lead.ref}`, leadId: lead.id, dueAt: addDays(now, 2) })
       return { id: lead.id, ref: lead.ref, status: 'submitted' as const }
     })
+  }
+
+  private async claims(tx: Tx, actor: Actor, input: LeadInput, product: Row, keys: CustomerKeys, now: Date): Promise<string[]> {
+    const exclusive = await tx.rows(`SELECT o.name FROM core.exclusivities e JOIN core.organizations o ON o.id = e.partner_org_id WHERE e.product_id = $1 AND e.partner_org_id <> $2 AND e.ends_at > $3 AND (e.country IS NULL OR e.country = $4) AND (e.industry IS NULL OR lower(e.industry) = lower($5))`,
+      [product.id, actor.orgId, now, input.country, input.industry ?? ''])
+    const touches = product.attribution === 'lead_owner' ? [] : await tx.rows(`SELECT e.ref, e.partner_org_id, o.name FROM core.enquiries e JOIN core.organizations o ON o.id = e.partner_org_id WHERE e.product_id = $1 AND (e.contact_email = $2 OR ($3::text IS NOT NULL AND e.contact_email LIKE '%@' || $3)) ORDER BY e.created_at`, [product.id, keys.email, keys.domain])
+    const touch = product.attribution === 'first_touch' ? touches[0] : touches.at(-1)
+    return [...exclusive.map((x) => `${x.name} has exclusivity here`), ...(touch && touch.partner_org_id !== actor.orgId ? [`${touch.name} brought the ${product.attribution === 'first_touch' ? 'first' : 'latest'} enquiry (${touch.ref})`] : [])]
+  }
+  private async risks(tx: Tx, actor: Actor, input: LeadInput, product: Row, keys: CustomerKeys, now: Date): Promise<string[]> {
+    const r = await must(tx.row(
+      `SELECT (SELECT array_agg(u.email) FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1) AS emails, (SELECT website FROM core.organizations WHERE id = $1) AS website,
+        (SELECT count(*)::int FROM core.leads WHERE partner_org_id = $1 AND contact_phone = $2 AND contact_email <> $3) AS same_phone,
+        (SELECT count(*)::int FROM core.leads WHERE partner_org_id = $1 AND status = 'rejected' AND decided_at > $4) AS rejected, (SELECT count(*)::int FROM core.leads WHERE partner_org_id = $1 AND submitted_at > $5) AS today`,
+      [actor.orgId, input.contactPhone ?? '', keys.email, addDays(now, -90), addDays(now, -1)]), 'Partner')
+    return leadRisks({ contactEmail: keys.email ?? '', contactPhone: input.contactPhone ?? null, partnerEmails: r.emails ?? [], partnerDomain: domainKey(r.website), samePhoneLeads: r.same_phone, rejectedLast90: r.rejected, leadsLast24h: r.today })
   }
 
   private async askSupplier(tx: Tx, lead: Row, supplierOrgId: string, country: string, now: Date): Promise<void> {
@@ -123,10 +159,13 @@ export class LeadsService {
         const p = await must(tx.row(`SELECT p.workflow, s.supplier_org_id FROM core.products p JOIN core.current_sources s ON s.product_id = p.id WHERE p.id = $1`, [lead.product_id]), 'Product')
         const first = (p.workflow as Workflow)[0]!
         const deal = await must(tx.row(
-          `INSERT INTO core.opportunities (lead_id, product_id, customer_id, partner_org_id, supplier_org_id, workflow, stage_key, stage_type) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, ref`,
-          [leadId, lead.product_id, lead.customer_id, lead.partner_org_id, p.supplier_org_id, JSON.stringify(p.workflow), first.key, first.type]), 'Deal')
+          `INSERT INTO core.opportunities (lead_id, product_id, customer_id, partner_org_id, supplier_org_id, workflow, stage_key, stage_type, partner_user_id, last_activity_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, ref`,
+          [leadId, lead.product_id, lead.customer_id, lead.partner_org_id, p.supplier_org_id, JSON.stringify(p.workflow), first.key, first.type, lead.created_by, this.clock.now()]), 'Deal')
         dealId = deal.id
-        await tx.rows(`INSERT INTO core.opportunity_shares (opportunity_id, partner_org_id, role, share_bps) VALUES ($1, $2, 'Lead owner', 10000)`, [deal.id, lead.partner_org_id])
+        // One level only: whoever brought this partner in may earn a part of the partner's own commission.
+        const above = await tx.row(`SELECT o.lead_partner_id, o.override_bps FROM core.organizations o JOIN core.organizations l ON l.id = o.lead_partner_id AND l.status = 'active' JOIN core.products p ON p.id = $2 AND p.allow_sub_partners WHERE o.id = $1 AND o.override_bps > 0`, [lead.partner_org_id, lead.product_id])
+        await tx.rows(`INSERT INTO core.opportunity_shares (opportunity_id, partner_org_id, role, share_bps) VALUES ($1, $2, 'Lead owner', $3)`, [deal.id, lead.partner_org_id, 10_000 - (above?.override_bps ?? 0)])
+        if (above) await tx.rows(`INSERT INTO core.opportunity_shares (opportunity_id, partner_org_id, role, share_bps) VALUES ($1, $2, 'Lead partner', $3)`, [deal.id, above.lead_partner_id, above.override_bps])
         await this.touch(tx, leadId)
         await recordEvent(tx, actor, { type: 'deal.opened', subject: ['deal', deal.id], opportunityId: deal.id, partnerOrgId: lead.partner_org_id, supplierOrgId: p.supplier_org_id, visibleTo: ['partner', 'supplier'], summary: `Lead ${lead.ref} accepted, deal ${deal.ref} opened` })
       } else {

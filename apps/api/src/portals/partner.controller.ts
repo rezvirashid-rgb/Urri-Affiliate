@@ -1,26 +1,40 @@
 import type { Tx } from '@app/db'
-import { Controller, Get, HttpCode, Inject, Param, Post } from '@nestjs/common'
+import { Controller, Delete, Get, HttpCode, Inject, Param, Post, Put } from '@nestjs/common'
 import { z } from 'zod'
 import { CatalogueService } from '../catalogue/catalogue.service.ts'
+import { EnablementService } from '../catalogue/enablement.service.ts'
+import { filterChoices, Search, type SearchInput, searchProducts } from '../catalogue/search.ts'
+import { CrmService } from '../crm/crm.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
 import { type Actor, Db, must } from '../shared/core.ts'
-import { amount, Audience, country, Id, Input, Me, optionalText, text } from '../shared/http.ts'
+import { amount, Audience, Can, country, day, email, Id, Input, Me, optionalText, Query, text, uuid } from '../shared/http.ts'
 
-export const Stage = z.object({ to: text(60), evidence: z.record(z.string(), z.string().max(2000)).default({}) })
-export const Activity = z.object({ kind: z.enum(['call', 'email', 'whatsapp', 'meeting', 'demo', 'visit', 'note']), summary: text(), nextStep: optionalText(500), occurredAt: z.iso.datetime({ offset: true }).optional() })
+export const Stage = z.object({ to: text(60), evidence: z.record(z.string(), z.string().max(2000)).default({}), exceptionReason: optionalText(500) })
+export const Activity = z.object({ kind: z.enum(['call', 'email', 'whatsapp', 'meeting', 'demo', 'visit', 'proposal', 'feedback', 'negotiation', 'objection', 'note']), summary: text(), nextStep: optionalText(500), occurredAt: z.iso.datetime({ offset: true }).optional() })
 export const Message = z.object({ body: text(5000) })
 const Apply = z.object({ agreementVersion: z.number().int(), pitch: optionalText() })
 const Lead = z.object({
-  productId: z.uuid(), companyName: text(200), country, website: optionalText(200), regNo: optionalText(60), contactName: text(120),
-  contactEmail: z.string().trim().toLowerCase().pipe(z.email('Enter a valid email')), contactPhone: optionalText(40), requirement: text(), expectedValue: amount.optional(), consent: z.boolean(),
+  productId: uuid, companyName: text(200), country, website: optionalText(200), regNo: optionalText(60), contactName: text(120),
+  contactEmail: email, contactPhone: optionalText(40), requirement: text(), expectedValue: amount.optional(), consent: z.boolean(),
+  industry: optionalText(60), companySize: optionalText(40), origin: optionalText(80), expectedClose: day.optional(), notes: optionalText(), prospectId: uuid.optional(), channels: z.array(z.enum(['email', 'phone', 'whatsapp'])).max(3).optional(),
 })
+const Prospect = z.object({
+  name: text(200), country, website: optionalText(200), regNo: optionalText(60), industry: optionalText(60), size: optionalText(40), city: optionalText(80), requirement: optionalText(), budget: optionalText(80), timeline: optionalText(80),
+  origin: optionalText(80), productId: uuid.optional(), notes: optionalText(), ownerId: uuid.optional(),
+})
+const Contact = z.object({
+  id: uuid.optional(), name: text(120), title: optionalText(120), email: email.optional(), phone: optionalText(40), buyingRole: z.enum(['decision_maker', 'influencer', 'technical', 'finance', 'user', 'unknown']).default('unknown'),
+  preferredChannel: z.enum(['email', 'phone', 'whatsapp', 'meeting']).optional(), consent: z.boolean().default(false),
+})
+const ReferralLink = z.object({ productId: uuid, campaign: text(80), headline: optionalText(120), message: optionalText(500) })
 
 /** Reads run as the app_partner database role, which can only open the partner_api views. */
 @Audience('partner') @Controller('partner')
 export class PartnerController {
-  constructor(@Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService) {}
-  private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId }, work) }
+  constructor(@Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
+    @Inject(EnablementService) private enablement: EnablementService, @Inject(CrmService) private crm: CrmService) {}
+  private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, work) }
 
   @Get('home') home(@Me() me: Actor) {
     return this.read(me, async (tx) => ({
@@ -36,15 +50,60 @@ export class PartnerController {
       coalesce(sum(amount_minor) FILTER (WHERE status IN ('paid', 'clawed_back')), 0)::bigint AS paid, coalesce(sum(amount_minor) FILTER (WHERE status IN ('on_hold', 'disputed')), 0)::bigint AS on_hold FROM partner_api.earnings GROUP BY currency ORDER BY currency`)
   }
 
-  @Get('products') products(@Me() me: Actor) { return this.read(me, (tx) => tx.rows(`SELECT * FROM partner_api.products ORDER BY name`)) }
-  @Get('products/:slug') product(@Me() me: Actor, @Param('slug') slug: string) {
-    return this.read(me, async (tx) => ({ product: await must(tx.row(`SELECT * FROM partner_api.products WHERE slug = $1`, [slug]), 'Product'), agreement: await tx.row(`SELECT * FROM partner_api.agreement`) }))
+  @Get('products') products(@Me() me: Actor, @Query(Search) q: SearchInput) {
+    return this.read(me, async (tx) => ({ products: await searchProducts(tx, 'partner_api.products', q), ...(await filterChoices(tx, 'partner_api.products')) }))
   }
-  @Post('products/:id/apply') @HttpCode(204) apply(@Me() me: Actor, @Id() id: string, @Input(Apply) b: z.infer<typeof Apply>) { return this.catalogue.apply(me, id, b.agreementVersion, b.pitch) }
+  @Get('products/:slug') product(@Me() me: Actor, @Param('slug') slug: string) {
+    return this.read(me, async (tx) => {
+      const product = await must(tx.row(`SELECT * FROM partner_api.products WHERE slug = $1`, [slug]), 'Product')
+      return {
+        product, agreement: await tx.row(`SELECT * FROM partner_api.agreement`), options: await tx.rows(`SELECT * FROM partner_api.product_options WHERE product_id = $1 ORDER BY name`, [product.id]),
+        content: await tx.rows(`SELECT * FROM partner_api.content WHERE product_id = $1 ORDER BY kind, title`, [product.id]), slots: await tx.rows(`SELECT * FROM partner_api.demo_slots WHERE product_id = $1 AND starts_at > now() ORDER BY starts_at LIMIT 20`, [product.id]),
+        courses: await tx.rows(`SELECT id, title, summary, jsonb_array_length(lessons) AS lessons, coalesce(cardinality(lessons_done), 0) AS done, EXISTS (SELECT 1 FROM partner_api.course_results r WHERE r.course_id = c.id AND r.mine AND r.passed AND (r.expires_at IS NULL OR r.expires_at > now())) AS passed FROM partner_api.courses c WHERE product_id = $1`, [product.id]),
+      }
+    })
+  }
+  @Post('products/:id/apply') @Can('catalogue') @HttpCode(200) apply(@Me() me: Actor, @Id() id: string, @Input(Apply) b: z.infer<typeof Apply>) { return this.catalogue.apply(me, id, b.agreementVersion, b.pitch) }
+
+  // Own customers and referral links
+  @Get('prospects') prospects(@Me() me: Actor) {
+    return this.read(me, async (tx) => ({
+      prospects: await tx.rows(`SELECT p.*, (SELECT count(*)::int FROM partner_api.prospect_contacts c WHERE c.prospect_id = p.id) AS contacts FROM partner_api.prospects p ORDER BY p.status = 'new' DESC, p.created_at DESC LIMIT 500`),
+      links: await tx.rows(`SELECT * FROM partner_api.referral_links ORDER BY active DESC, created_at DESC`), products: await tx.rows(`SELECT id, name, slug FROM partner_api.products WHERE partnership_status = 'approved' ORDER BY name`), team: await tx.rows(`SELECT id, name FROM partner_api.team ORDER BY name`),
+    }))
+  }
+  @Get('prospects/:id') prospect(@Me() me: Actor, @Id() id: string) {
+    return this.read(me, async (tx) => ({
+      prospect: await must(tx.row(`SELECT * FROM partner_api.prospects WHERE id = $1`, [id]), 'Customer'), contacts: await tx.rows(`SELECT * FROM partner_api.prospect_contacts WHERE prospect_id = $1 ORDER BY name`, [id]),
+      leads: await tx.rows(`SELECT * FROM partner_api.leads WHERE prospect_id = $1 ORDER BY submitted_at DESC`, [id]), tasks: await tx.rows(`SELECT * FROM partner_api.tasks WHERE prospect_id = $1 ORDER BY due_at`, [id]),
+      products: await tx.rows(`SELECT id, name, currency, countries FROM partner_api.products WHERE partnership_status = 'approved' ORDER BY name`), team: await tx.rows(`SELECT id, name FROM partner_api.team ORDER BY name`),
+    }))
+  }
+  @Post('prospects') @Can('leads') addProspect(@Me() me: Actor, @Input(Prospect) b: z.infer<typeof Prospect>) { return this.crm.saveProspect(me, b) }
+  @Post('prospects/import') @Can('leads') @HttpCode(200) importProspects(@Me() me: Actor, @Input(z.object({ rows: z.array(Prospect).min(1, 'The list is empty').max(1000, 'Add up to 1,000 at a time') })) b: { rows: Array<z.infer<typeof Prospect>> }) { return this.crm.importProspects(me, b.rows) }
+  @Put('prospects/:id') @Can('leads') editProspect(@Me() me: Actor, @Id() id: string, @Input(Prospect) b: z.infer<typeof Prospect>) { return this.crm.saveProspect(me, b, id) }
+  @Put('prospects/:id/status') @Can('leads') @HttpCode(204) prospectStatus(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['new', 'contacted', 'interested', 'not_now']) })) b: { status: string }) { return this.crm.setProspectStatus(me, id, b.status) }
+  @Post('prospects/:id/contacts') @Can('leads') @HttpCode(204) contact(@Me() me: Actor, @Id() id: string, @Input(Contact) b: z.infer<typeof Contact>) { return this.crm.saveContact(me, id, b, b.id) }
+  @Delete('contacts/:id') @Can('leads') @HttpCode(204) removeContact(@Me() me: Actor, @Id() id: string) { return this.crm.removeContact(me, id) }
+  @Post('links') @Can('leads') link(@Me() me: Actor, @Input(ReferralLink) b: z.infer<typeof ReferralLink>) { return this.crm.createLink(me, b) }
+  @Put('links/:id') @Can('leads') @HttpCode(204) setLink(@Me() me: Actor, @Id() id: string, @Input(z.object({ active: z.boolean() })) b: { active: boolean }) { return this.crm.setLink(me, id, b.active) }
+
+  // Training
+  @Get('training') training(@Me() me: Actor) {
+    return this.read(me, async (tx) => ({
+      courses: await tx.rows(`SELECT id, title, summary, product_id, product_name, jsonb_array_length(lessons) AS lessons, coalesce(cardinality(lessons_done), 0) AS done FROM partner_api.courses ORDER BY product_name NULLS FIRST, title`), results: await tx.rows(`SELECT * FROM partner_api.course_results ORDER BY taken_at DESC LIMIT 200`),
+      content: await tx.rows(`SELECT c.*, p.name AS product_name, p.slug AS product_slug FROM partner_api.content c JOIN partner_api.products p ON p.id = c.product_id WHERE p.partnership_status = 'approved' ORDER BY p.name, c.kind, c.title`),
+    }))
+  }
+  @Get('courses/:id') course(@Me() me: Actor, @Id() id: string) {
+    return this.read(me, async (tx) => ({ course: await must(tx.row(`SELECT * FROM partner_api.courses WHERE id = $1`, [id]), 'Course'), results: await tx.rows(`SELECT * FROM partner_api.course_results WHERE course_id = $1 AND mine ORDER BY taken_at DESC`, [id]) }))
+  }
+  @Post('courses/:id/lessons') @HttpCode(204) lesson(@Me() me: Actor, @Id() id: string, @Input(z.object({ lesson: z.number().int().min(0).max(200) })) b: { lesson: number }) { return this.enablement.finishLesson(me, id, b.lesson) }
+  @Post('courses/:id/test') @HttpCode(200) test(@Me() me: Actor, @Id() id: string, @Input(z.object({ answers: z.array(z.number().int().min(0).max(20)).max(100) })) b: { answers: number[] }) { return this.enablement.takeTest(me, id, b.answers) }
 
   @Get('leads') leads(@Me() me: Actor) { return this.read(me, (tx) => tx.rows(`SELECT * FROM partner_api.leads ORDER BY submitted_at DESC`)) }
-  @Post('leads') register(@Me() me: Actor, @Input(Lead) b: z.infer<typeof Lead>) { return this.leadsService.register(me, b) }
-  @Post('leads/:id/info') @HttpCode(204) info(@Me() me: Actor, @Id() id: string, @Input(z.object({ requirement: text() })) b: { requirement: string }) { return this.leadsService.addInfo(me, id, b.requirement) }
+  @Post('leads') @Can('leads') register(@Me() me: Actor, @Input(Lead) b: z.infer<typeof Lead>) { return this.leadsService.register(me, b) }
+  @Post('leads/:id/info') @Can('leads') @HttpCode(204) info(@Me() me: Actor, @Id() id: string, @Input(z.object({ requirement: text() })) b: { requirement: string }) { return this.leadsService.addInfo(me, id, b.requirement) }
 
   @Get('deals') deals(@Me() me: Actor) { return this.read(me, (tx) => tx.rows(`SELECT * FROM partner_api.deals ORDER BY created_at DESC`)) }
   @Get('deals/:id') deal(@Me() me: Actor, @Id() id: string) {
@@ -55,13 +114,24 @@ export class PartnerController {
       activities: await tx.rows(`SELECT * FROM partner_api.activities WHERE opportunity_id = $1 ORDER BY occurred_at DESC`, [id]),
       orders: await tx.rows(`SELECT * FROM partner_api.orders WHERE opportunity_id = $1 ORDER BY ref`, [id]),
       earnings: await tx.rows(`SELECT * FROM partner_api.earnings WHERE opportunity_id = $1 ORDER BY created_at DESC`, [id]),
+      demos: await tx.rows(`SELECT * FROM partner_api.demos WHERE opportunity_id = $1 ORDER BY created_at DESC`, [id]),
+      quotes: await tx.rows(`SELECT * FROM partner_api.quotes WHERE opportunity_id = $1 ORDER BY version DESC`, [id]),
+      files: await tx.rows(`SELECT * FROM partner_api.files WHERE opportunity_id = $1 ORDER BY created_at DESC`, [id]),
+      comments: await tx.rows(`SELECT * FROM partner_api.comments WHERE opportunity_id = $1 ORDER BY created_at`, [id]),
+      consents: await tx.rows(`SELECT * FROM partner_api.consents WHERE opportunity_id = $1`, [id]),
+      entitlement: await tx.row(`SELECT * FROM partner_api.entitlements WHERE opportunity_id = $1`, [id]),
+      tasks: await tx.rows(`SELECT * FROM partner_api.tasks WHERE opportunity_id = $1 ORDER BY due_at`, [id]),
+      team: await tx.rows(`SELECT id, name FROM partner_api.team ORDER BY name`),
+      offer: await tx.row(`SELECT p.price_minor, p.billing, p.currency, p.max_discount_bps, p.volume_breaks, p.slug FROM partner_api.products p JOIN partner_api.deals d ON d.product_id = p.id WHERE d.id = $1`, [id]),
+      options: await tx.rows(`SELECT o.* FROM partner_api.product_options o JOIN partner_api.deals d ON d.product_id = o.product_id WHERE d.id = $1 ORDER BY o.name`, [id]),
+      slots: await tx.rows(`SELECT s.* FROM partner_api.demo_slots s JOIN partner_api.deals d ON d.product_id = s.product_id WHERE d.id = $1 AND s.starts_at > now() ORDER BY s.starts_at LIMIT 20`, [id]),
     }))
   }
-  @Post('deals/:id/stage') @HttpCode(204) stage(@Me() me: Actor, @Id() id: string, @Input(Stage) b: z.infer<typeof Stage>) { return this.pipeline.moveStage(me, id, b.to, b.evidence) }
-  @Post('deals/:id/activities') @HttpCode(204) activity(@Me() me: Actor, @Id() id: string, @Input(Activity) b: z.infer<typeof Activity>) { return this.pipeline.addActivity(me, id, b) }
-  @Post('deals/:id/messages') message(@Me() me: Actor, @Id() id: string, @Input(Message) b: z.infer<typeof Message>) { return this.pipeline.sendMessage(me, id, b.body) }
+  @Post('deals/:id/stage') @Can('deals') @HttpCode(204) stage(@Me() me: Actor, @Id() id: string, @Input(Stage) b: z.infer<typeof Stage>) { return this.pipeline.moveStage(me, id, b.to, b.evidence) }
+  @Post('deals/:id/activities') @Can('deals') @HttpCode(204) activity(@Me() me: Actor, @Id() id: string, @Input(Activity) b: z.infer<typeof Activity>) { return this.pipeline.addActivity(me, id, b) }
+  @Post('deals/:id/messages') @Can('deals') message(@Me() me: Actor, @Id() id: string, @Input(Message) b: z.infer<typeof Message>) { return this.pipeline.sendMessage(me, id, b.body) }
 
-  @Get('earnings') earnings(@Me() me: Actor) {
+  @Get('earnings') @Can('money') earnings(@Me() me: Actor) {
     return this.read(me, async (tx) => ({ totals: await this.totals(tx), items: await tx.rows(`SELECT * FROM partner_api.earnings ORDER BY created_at DESC, id LIMIT 500`), payouts: await tx.rows(`SELECT * FROM partner_api.payouts ORDER BY created_at DESC`) }))
   }
 }

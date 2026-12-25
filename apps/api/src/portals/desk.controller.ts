@@ -5,20 +5,21 @@ import { z } from 'zod'
 import { OrdersService } from '../billing/orders.service.ts'
 import { PaymentsService } from '../billing/payments.service.ts'
 import { PayoutsService } from '../billing/payouts.service.ts'
+import { QuotesService } from '../billing/quotes.service.ts'
 import { CatalogueService } from '../catalogue/catalogue.service.ts'
 import { money, PolicyInput } from '../catalogue/policy.ts'
+import { CrmService } from '../crm/crm.service.ts'
 import { IdentityService } from '../identity/identity.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
 import { type Actor, Db, must } from '../shared/core.ts'
-import { SweepService } from '../sweep.service.ts'
-import { amount, Audience, bps, country, Id, Input, Me, optionalText, Roles, text } from '../shared/http.ts'
+import { amount, Audience, bps, Id, Input, Me, optionalText, Roles, text, uuid } from '../shared/http.ts'
 import { Activity, Message, Stage } from './partner.controller.ts'
 
 const Reason = z.object({ reason: text() })
 const Product = z.object({
   offerId: z.uuid(), name: text(120), summary: text(300), description: text(5000), brandMode: z.enum(['platform', 'supplier']), salesControl: z.enum(['shared', 'partner_led', 'supplier_led']),
-  workflow: z.enum(['subscription', 'project', 'goods', 'referral']), price: amount.optional(), commission: PolicyInput, overrideReason: optionalText(500),
+  workflow: text(60), productType: z.enum(['saas', 'software', 'hardware', 'goods', 'service', 'training']).optional(), price: amount.optional(), commission: PolicyInput, overrideReason: optionalText(500),
 })
 const Checklist = z.object({ filesRebranded: z.boolean(), metadataRemoved: z.boolean(), neutralDemoAddress: z.boolean(), noCompanyLinks: z.boolean() }).partial().transform((c) => ({ filesRebranded: false, metadataRemoved: false, neutralDemoAddress: false, noCompanyLinks: false, ...c }))
 const LeadDecision = z.object({ decision: z.enum(['accepted', 'rejected', 'info_requested']), partnerMessage: optionalText(), internalNote: optionalText() })
@@ -28,16 +29,20 @@ const MoreOrder = Win.extend({ productId: z.uuid(), kind: z.enum(['upsell', 'cro
 const Manual = z.object({ amount, bankReference: text(120), fee: amount.default('0') })
 const Settle = z.discriminatedUnion('status', [z.object({ status: z.literal('paid'), bankReference: text(120) }), z.object({ status: z.literal('failed'), note: text() })])
 
+const QuoteDecision = z.discriminatedUnion('status', [z.object({ status: z.literal('approved'), taxBps: bps.optional(), note: optionalText(500) }), z.object({ status: z.literal('rejected'), note: text(500) })])
+
 /** The platform team's workspace. Everything here sees both sides. */
 @Audience('platform') @Controller('desk')
 export class DeskController {
   constructor(@Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
-    @Inject(PipelineService) private pipeline: PipelineService, @Inject(OrdersService) private orders: OrdersService, @Inject(PaymentsService) private payments: PaymentsService, @Inject(PayoutsService) private payouts: PayoutsService, @Inject(SweepService) private sweeper: SweepService) {}
+    @Inject(PipelineService) private pipeline: PipelineService, @Inject(OrdersService) private orders: OrdersService, @Inject(PaymentsService) private payments: PaymentsService, @Inject(PayoutsService) private payouts: PayoutsService,
+    @Inject(QuotesService) private quotes: QuotesService, @Inject(CrmService) private crm: CrmService) {}
   private read<T>(work: (tx: Tx) => Promise<T>) { return this.db.system(work) }
 
   @Get('home') home() {
     return this.read(async (tx) => ({
-      tasks: await tx.rows(`SELECT * FROM core.tasks WHERE status = 'open' AND org_id IS NULL ORDER BY due_at`),
+      tasks: await tx.rows(`SELECT t.*, u.name AS assignee FROM core.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id WHERE t.status = 'open' AND t.org_id IS NULL ORDER BY t.priority = 'high' DESC, t.due_at`),
+      team: await tx.rows(`SELECT u.id, u.name FROM core.memberships m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id WHERE o.kind = 'platform' ORDER BY u.name`),
       counts: await tx.row(`SELECT (SELECT count(*)::int FROM core.organizations WHERE status = 'pending') AS pending_orgs, (SELECT count(*)::int FROM core.supplier_offers WHERE status = 'submitted') AS pending_offers,
         (SELECT count(*)::int FROM core.partnerships WHERE status = 'applied') AS pending_partnerships, (SELECT count(*)::int FROM core.leads WHERE status IN ('submitted', 'info_requested')) AS open_leads,
         (SELECT count(*)::int FROM core.messages WHERE status = 'held') AS held_messages, (SELECT count(*)::int FROM core.opportunities WHERE stage_type NOT IN ('won', 'lost')) AS active_deals`),
@@ -56,9 +61,9 @@ export class DeskController {
   // Approvals
   @Get('approvals') approvals() {
     return this.read(async (tx) => ({
-      organizations: await tx.rows(`SELECT o.id, o.ref, o.kind, o.name, o.country, o.website, o.industries, o.about, o.status, o.created_at, u.name AS contact, u.email FROM core.organizations o JOIN LATERAL (SELECT u.name, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = o.id ORDER BY m.role = 'admin' DESC, m.joined_at LIMIT 1) u ON true WHERE o.kind <> 'platform' ORDER BY o.status = 'pending' DESC, o.created_at DESC`),
+      organizations: await tx.rows(`SELECT o.id, o.ref, o.kind, o.name, o.country, o.website, o.industries, o.about, o.status, o.created_at, o.partner_type, o.verification, u.name AS contact, u.email FROM core.organizations o JOIN LATERAL (SELECT u.name, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = o.id ORDER BY m.role = 'admin' DESC, m.joined_at LIMIT 1) u ON true WHERE o.kind <> 'platform' ORDER BY o.status = 'pending' DESC, o.created_at DESC`),
       offers: await tx.rows(`SELECT f.*, o.name AS supplier_name, c.name AS category, c.must_disclose_supplier, EXISTS (SELECT 1 FROM core.current_sources s WHERE s.offer_id = f.id) AS in_use FROM core.supplier_offers f JOIN core.organizations o ON o.id = f.supplier_org_id JOIN core.categories c ON c.id = f.category_id ORDER BY f.status = 'submitted' DESC, f.created_at DESC`),
-      partnerships: await tx.rows(`SELECT ps.id, ps.status, ps.pitch, ps.applied_at, ps.agreement_version, o.name AS partner_name, o.country, o.industries, p.name AS product_name FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id JOIN core.products p ON p.id = ps.product_id ORDER BY ps.status = 'applied' DESC, ps.applied_at DESC`),
+      partnerships: await tx.rows(`SELECT ps.id, ps.status, ps.pitch, ps.applied_at, ps.agreement_version, ps.supplier_opinion, ps.supplier_note, ps.flags, o.id AS partner_org_id, o.name AS partner_name, o.country, o.industries, p.name AS product_name FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id JOIN core.products p ON p.id = ps.product_id ORDER BY ps.status = 'applied' DESC, ps.applied_at DESC`),
     }))
   }
   @Post('organizations/:id/approve') @Roles() @HttpCode(204) approveOrg(@Me() me: Actor, @Id() id: string) { return this.identity.setOrgStatus(me, id, 'active') }
@@ -72,7 +77,7 @@ export class DeskController {
     return this.read(async (tx) => ({
       products: await tx.rows(`SELECT p.*, c.name AS category, pr.price_minor, pr.version AS price_version, pol.components, pol.version AS policy_version, f.id AS offer_id, f.ref AS offer_ref, f.pricing_model, f.net_price_minor, f.total_commission_bps, o.name AS supplier_name
         FROM core.products p JOIN core.categories c ON c.id = p.category_id JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_policies pol ON pol.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id JOIN core.supplier_offers f ON f.id = s.offer_id JOIN core.organizations o ON o.id = f.supplier_org_id ORDER BY p.created_at DESC`),
-      workflows: Object.entries(WORKFLOW_TEMPLATES).map(([key, w]) => ({ key, name: w.name })),
+      workflows: [...Object.entries(WORKFLOW_TEMPLATES).map(([key, w]) => ({ key, name: w.name })), ...(await tx.rows<{ key: string; name: string }>(`SELECT key, name FROM core.workflow_templates ORDER BY name`))],
       categories: await tx.rows(`SELECT c.*, coalesce(array_agg(cc.country::text) FILTER (WHERE cc.country IS NOT NULL), '{}') AS countries FROM core.categories c LEFT JOIN core.category_countries cc ON cc.category_id = c.id GROUP BY c.id ORDER BY c.name`),
     }))
   }
@@ -82,7 +87,6 @@ export class DeskController {
   @Put('products/:id/price') @HttpCode(204) price(@Me() me: Actor, @Id() id: string, @Input(z.object({ price: amount, overrideReason: optionalText(500) })) b: { price: string; overrideReason?: string }) { return this.catalogue.changePrice(me, id, b.price, b.overrideReason) }
   @Put('products/:id/commission') @HttpCode(204) commission(@Me() me: Actor, @Id() id: string, @Input(z.object({ commission: PolicyInput, overrideReason: optionalText(500) })) b: { commission: z.infer<typeof PolicyInput>; overrideReason?: string }) { return this.catalogue.changeCommission(me, id, b.commission, b.overrideReason) }
   @Put('products/:id/supplier') @HttpCode(204) supplier(@Me() me: Actor, @Id() id: string, @Input(z.object({ offerId: z.uuid(), moveExisting: z.boolean(), reason: text(), overrideReason: optionalText(500) })) b: { offerId: string; moveExisting: boolean; reason: string; overrideReason?: string }) { return this.catalogue.replaceSupplier(me, id, b.offerId, b) }
-  @Post('categories/:id/countries') @Roles() @HttpCode(204) allow(@Me() me: Actor, @Id() id: string, @Input(z.object({ country, legalNote: text() })) b: { country: string; legalNote: string }) { return this.catalogue.allowCountry(me, id, b.country, b.legalNote) }
 
   // Leads
   @Get('leads') leads() {
@@ -111,14 +115,43 @@ export class DeskController {
       orders: await tx.rows(`SELECT o.id, o.ref, o.kind, o.billing, o.currency, o.quantity, o.tax_bps, o.status, o.delivered_at, o.periods_billed, o.cancel_reason, p.name AS product_name, e.name AS entity_name FROM core.orders o JOIN core.products p ON p.id = o.product_id JOIN core.legal_entities e ON e.id = o.entity_id WHERE opportunity_id = $1 ORDER BY o.created_at`, [id]),
       invoices: await tx.rows(`SELECT i.*, o.ref AS order_ref FROM core.invoices i JOIN core.orders o ON o.id = i.order_id WHERE o.opportunity_id = $1 ORDER BY i.created_at DESC`, [id]),
       payables: await tx.rows(`SELECT y.*, g.name AS org_name, i.ref AS invoice_ref FROM core.payables y JOIN core.organizations g ON g.id = y.org_id LEFT JOIN core.invoices i ON i.id = y.invoice_id LEFT JOIN core.orders o ON o.id = y.order_id WHERE coalesce(o.opportunity_id, y.opportunity_id) = $1 ORDER BY y.created_at DESC, y.kind`, [id]),
+      demos: await tx.rows(`SELECT m.*, u.name AS presenter FROM core.demos m LEFT JOIN core.users u ON u.id = m.presenter_id WHERE m.opportunity_id = $1 ORDER BY m.created_at DESC`, [id]),
+      quotes: await tx.rows(`SELECT q.*, u.name AS author FROM core.quotes q JOIN core.users u ON u.id = q.created_by WHERE q.opportunity_id = $1 ORDER BY q.version DESC`, [id]),
+      files: await tx.rows(`SELECT f.id, f.purpose, f.label, f.mime, f.size, f.status, f.visible_to, f.created_at, coalesce(o.name, 'Customer') AS org_name FROM core.files f LEFT JOIN core.organizations o ON o.id = f.org_id WHERE f.opportunity_id = $1 ORDER BY f.created_at DESC`, [id]),
+      steps: await tx.rows(`SELECT s.* FROM core.onboarding_steps s JOIN core.orders o ON o.id = s.order_id WHERE o.opportunity_id = $1 ORDER BY s.order_id, s.position`, [id]),
+      comments: await tx.rows(`SELECT c.id, c.body, c.created_at, u.name AS author FROM core.comments c JOIN core.users u ON u.id = c.user_id JOIN core.organizations o ON o.id = c.org_id WHERE c.opportunity_id = $1 AND o.kind = 'platform' ORDER BY c.created_at`, [id]),
+      tasks: await tx.rows(`SELECT id, kind, title, due_at, dedupe_key FROM core.tasks WHERE opportunity_id = $1 AND org_id IS NULL AND status = 'open' ORDER BY due_at`, [id]),
+      milestones: await tx.rows(`SELECT component_key, status, amount_minor, currency FROM core.payables WHERE opportunity_id = $1 AND kind = 'milestone' AND amount_minor > 0`, [id]),
+      offer: await tx.row(`SELECT pr.price_minor, p.billing, p.currency, p.max_discount_bps, p.volume_breaks, p.slug, f.pricing_model FROM core.opportunities d JOIN core.products p ON p.id = d.product_id JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id JOIN core.supplier_offers f ON f.id = s.offer_id WHERE d.id = $1`, [id]),
+      options: await tx.rows(`SELECT o.* FROM core.product_options o JOIN core.opportunities d ON d.product_id = o.product_id WHERE d.id = $1 AND o.active ORDER BY o.name`, [id]),
     }))
   }
-  @Post('deals/:id/stage') @HttpCode(204) stage(@Me() me: Actor, @Id() id: string, @Input(Stage) b: z.infer<typeof Stage>) { return this.pipeline.moveStage(me, id, b.to, b.evidence) }
+  @Post('deals/:id/stage') @HttpCode(204) stage(@Me() me: Actor, @Id() id: string, @Input(Stage) b: z.infer<typeof Stage>) { return this.pipeline.moveStage(me, id, b.to, b.evidence, b.exceptionReason) }
   @Post('deals/:id/activities') @HttpCode(204) activity(@Me() me: Actor, @Id() id: string, @Input(Activity) b: z.infer<typeof Activity>) { return this.pipeline.addActivity(me, id, b) }
   @Post('deals/:id/messages') message(@Me() me: Actor, @Id() id: string, @Input(Message) b: z.infer<typeof Message>) { return this.pipeline.sendMessage(me, id, b.body) }
   @Put('deals/:id/shares') @HttpCode(204) shares(@Me() me: Actor, @Id() id: string, @Input(Shares) b: z.infer<typeof Shares>) { return this.pipeline.setShares(me, id, b.shares, b.reason) }
   @Post('deals/:id/win') win(@Me() me: Actor, @Id() id: string, @Input(Win) b: z.infer<typeof Win>) { return this.orders.win(me, id, b) }
   @Post('deals/:id/orders') addOrder(@Me() me: Actor, @Id() id: string, @Input(MoreOrder) b: z.infer<typeof MoreOrder>) { return this.orders.addOrder(me, id, b) }
+
+  @Post('deals/:id/milestones') @HttpCode(204) milestone(@Me() me: Actor, @Id() id: string, @Input(z.object({ key: text(60) })) b: { key: string }) { return this.payouts.confirmMilestone(me, id, b.key) }
+
+  // Demos, quotes and enquiries across all deals
+  @Get('demos') demos() {
+    return this.read((tx) => tx.rows(`SELECT m.id, m.ref, m.opportunity_id, m.status, m.mode, m.starts_at, m.minutes, m.preferred_times, m.focus, m.attendees, m.rating, m.created_at, d.ref AS deal_ref, p.name AS product_name, p.brand_mode, l.company_name AS customer_name, po.name AS partner_name, so.name AS supplier_name FROM core.demos m JOIN core.opportunities d ON d.id = m.opportunity_id
+      JOIN core.products p ON p.id = d.product_id JOIN core.leads l ON l.id = d.lead_id JOIN core.organizations po ON po.id = d.partner_org_id JOIN core.organizations so ON so.id = d.supplier_org_id ORDER BY m.status IN ('completed', 'cancelled', 'no_show'), coalesce(m.starts_at, m.created_at) LIMIT 200`))
+  }
+  @Get('quotes') quoteList() {
+    return this.read((tx) => tx.rows(`SELECT q.id, q.ref, q.version, q.opportunity_id, q.status, q.currency, q.base_minor, q.discount_bps, q.tax_bps, q.approval_reasons, q.lines, q.scope, q.terms, q.valid_until, q.created_at, q.accepted_name, q.accepted_at, q.decline_reason, l.company_name AS customer_name, l.country, p.name AS product_name, o.name AS org_name, u.name AS author, (SELECT rate_bps FROM core.tax_rates t WHERE t.country = l.country) AS usual_tax_bps
+      FROM core.quotes q JOIN core.opportunities d ON d.id = q.opportunity_id JOIN core.leads l ON l.id = d.lead_id JOIN core.products p ON p.id = d.product_id JOIN core.organizations o ON o.id = q.org_id JOIN core.users u ON u.id = q.created_by ORDER BY q.status = 'waiting_approval' DESC, q.created_at DESC LIMIT 200`))
+  }
+  @Post('quotes/:id/decision') @HttpCode(204) decideQuote(@Me() me: Actor, @Id() id: string, @Input(QuoteDecision) b: z.infer<typeof QuoteDecision>) { return this.quotes.decide(me, id, b) }
+  @Get('enquiries') enquiries() {
+    return this.read(async (tx) => ({
+      enquiries: await tx.rows(`SELECT e.*, p.name AS product_name, o.name AS partner_name, c.name AS referred_by, l.campaign FROM core.enquiries e JOIN core.products p ON p.id = e.product_id LEFT JOIN core.organizations o ON o.id = e.partner_org_id LEFT JOIN core.customers c ON c.id = e.referred_by_customer_id LEFT JOIN core.referral_links l ON l.id = e.link_id ORDER BY e.partner_org_id IS NULL DESC, e.created_at DESC LIMIT 200`),
+      partners: await tx.rows(`SELECT ps.product_id, o.id, o.name, o.country, o.coverage, st.won FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id JOIN core.partner_stats st ON st.partner_org_id = o.id WHERE ps.status = 'approved' AND o.status = 'active' ORDER BY st.won DESC, o.name`),
+    }))
+  }
+  @Post('enquiries/:id/partner') @HttpCode(204) assignEnquiry(@Me() me: Actor, @Id() id: string, @Input(z.object({ partnerOrgId: uuid })) b: { partnerOrgId: string }) { return this.crm.assignEnquiry(me, id, b.partnerOrgId) }
 
   // Held messages
   @Get('messages') held() {
@@ -138,6 +171,11 @@ export class DeskController {
   @Post('invoices/:id/refund') @Roles('finance') @HttpCode(204) async refund(@Me() me: Actor, @Id() id: string, @Input(z.object({ amount, reason: text() })) b: { amount: string; reason: string }) {
     await this.payments.refund(me, id, money(b.amount, (await this.invoice(id)).currency), b.reason)
   }
+  /** The customer's bank took the money back. Works like a refund, plus the bank's own fee. */
+  @Post('invoices/:id/chargeback') @Roles('finance') @HttpCode(204) async chargeback(@Me() me: Actor, @Id() id: string, @Input(z.object({ amount, fee: amount.default('0'), reason: text() })) b: { amount: string; fee: string; reason: string }) {
+    const { currency } = await this.invoice(id)
+    await this.payments.refund(me, id, money(b.amount, currency), b.reason, { feeMinor: money(b.fee, currency) })
+  }
   private invoice(id: string) { return must(this.read((tx) => tx.row(`SELECT currency FROM core.invoices WHERE id = $1`, [id])), 'Invoice') }
 
   @Get('money') money() {
@@ -152,12 +190,4 @@ export class DeskController {
   @Post('payouts') @Roles('finance') batch(@Me() me: Actor) { return this.payouts.createBatch(me) }
   @Post('payouts/:id/settle') @Roles('finance') @HttpCode(204) settle(@Me() me: Actor, @Id() id: string, @Input(Settle) b: z.infer<typeof Settle>) { return this.payouts.settle(me, id, b) }
 
-  // Administration
-  @Get('audit') audit() {
-    return this.read((tx) => tx.rows(`SELECT e.id, e.at, e.type, e.summary, e.details, e.subject_type, e.opportunity_id, coalesce(u.name, initcap(e.actor_kind)) AS actor, o.name AS actor_org FROM core.domain_events e LEFT JOIN core.users u ON u.id = e.actor_user_id LEFT JOIN core.organizations o ON o.id = e.actor_org_id ORDER BY e.id DESC LIMIT 200`))
-  }
-  @Get('settings') settings() { return this.read((tx) => tx.rows(`SELECT * FROM core.settings ORDER BY position`)) }
-  @Put('settings') @Roles() @HttpCode(204) setSetting(@Me() me: Actor, @Input(z.object({ key: text(60), value: z.number().int().min(0).max(100_000) })) b: { key: string; value: number }) { return this.catalogue.changeSetting(me, b.key, b.value) }
-  @Post('tasks/:id/done') @HttpCode(204) async done(@Id() id: string) { await must(this.read((tx) => tx.row(`UPDATE core.tasks SET status = 'done' WHERE id = $1 AND org_id IS NULL RETURNING id`, [id])), 'Task') }
-  @Post('sweep') @Roles() @HttpCode(200) sweep() { return this.sweeper.run() }
 }

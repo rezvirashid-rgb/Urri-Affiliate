@@ -1,18 +1,68 @@
-import { Controller, Get, HttpCode, Inject, Param, Post, type RawBodyRequest, Req } from '@nestjs/common'
-import type { Request } from 'express'
-import { PaymentsService } from '../billing/payments.service.ts'
+import { Controller, Get, HttpCode, Inject, Ip, Param, Post, type RawBodyRequest, Req, Res } from '@nestjs/common'
+import type { Request, Response } from 'express'
+import { z } from 'zod'
 import { TestProvider } from '../billing/providers.ts'
+import { filterChoices, Search, type SearchInput, searchProducts } from '../catalogue/search.ts'
+import { CrmService } from '../crm/crm.service.ts'
+import { PortalService } from '../customers/portal.service.ts'
+import { FilesService } from '../files/files.service.ts'
 import { hashToken } from '../identity/identity.service.ts'
-import { Db, must, NotFound, RuleError } from '../shared/core.ts'
-import { Id, Public } from '../shared/http.ts'
+import { Db, must, NotFound } from '../shared/core.ts'
+import { country, email, Id, Input, limit, optionalText, Public, Query, text } from '../shared/http.ts'
 
-/** The public storefront and the customer's private order page. Reads use the app_customer role. */
+export const Enquiry = z.object({
+  product: text(120), companyName: text(200), country, website: optionalText(200), contactName: text(120), contactEmail: email, contactPhone: optionalText(40), message: text(), wantsDemo: z.boolean().default(false),
+  consent: z.literal(true, 'Please confirm that we may contact you'),
+})
+
+/** The public storefront and the page for one order. Reads use the app_customer role. */
 @Public() @Controller()
 export class CustomerController {
-  constructor(@Inject(Db) private db: Db, @Inject(PaymentsService) private payments: PaymentsService, @Inject(TestProvider) private test: TestProvider) {}
+  constructor(@Inject(Db) private db: Db, @Inject(PortalService) private portal: PortalService, @Inject(CrmService) private crm: CrmService, @Inject(FilesService) private files: FilesService, @Inject(TestProvider) private test: TestProvider) {}
 
   @Get('health') async health() { await this.db.system((tx) => tx.row('SELECT 1')); return { ok: true } }
-  @Get('public/products') products() { return this.db.run({ as: 'customer' }, (tx) => tx.rows(`SELECT * FROM customer_api.products ORDER BY name`)) }
+
+  @Get('public/products') products(@Query(Search) q: SearchInput) { return this.db.run({ as: 'customer' }, async (tx) => ({ products: await searchProducts(tx, 'customer_api.products', q), ...(await filterChoices(tx, 'customer_api.products')) })) }
+  @Get('public/products/:slug') product(@Param('slug') slug: string) {
+    return this.db.run({ as: 'customer' }, async (tx) => {
+      const product = await must(tx.row(`SELECT * FROM customer_api.products WHERE slug = $1`, [slug]), 'Product')
+      return {
+        product, content: await tx.rows(`SELECT * FROM customer_api.content WHERE product_id = $1 ORDER BY kind, title`, [product.id]),
+        company: product.brand_name && await tx.row(`SELECT ref, name FROM customer_api.companies WHERE name = $1`, [product.brand_name]),
+        similar: await tx.rows(`SELECT slug, name, summary, category, brand_name, currency, billing, price_minor, price_on_request, product_type, stars, ratings, details FROM customer_api.products WHERE category = $1 AND id <> $2 ORDER BY featured DESC, stars DESC NULLS LAST, name LIMIT 4`, [product.category, product.id]),
+      }
+    })
+  }
+  @Get('public/companies/:ref') company(@Param('ref') ref: string) {
+    return this.db.run({ as: 'customer' }, async (tx) => {
+      const company = await must(tx.row(`SELECT * FROM customer_api.companies WHERE ref = $1`, [ref]), 'Company')
+      return { company, products: await tx.rows(`SELECT * FROM customer_api.products WHERE brand_name = $1 ORDER BY name`, [company.name]) }
+    })
+  }
+  @Get('public/partners') partners(@Query(z.object({ country: z.string().max(2).optional(), industry: z.string().max(60).optional() })) q: { country?: string; industry?: string }) {
+    return this.db.run({ as: 'customer' }, async (tx) => ({
+      partners: await tx.rows(`SELECT * FROM customer_api.partners WHERE ($1::text IS NULL OR country = $1 OR $1 = ANY (coverage)) AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM unnest(industries) i WHERE lower(i) = lower($2))) ORDER BY verified DESC, stars DESC NULLS LAST, won DESC, name LIMIT 200`, [q.country || null, q.industry || null]),
+      industries: (await tx.rows(`SELECT DISTINCT i FROM customer_api.partners, unnest(industries) i ORDER BY i`)).map((r) => r.i),
+    }))
+  }
+  @Get('public/partners/:ref') partner(@Param('ref') ref: string) { return must(this.db.run({ as: 'customer' }, (tx) => tx.row(`SELECT * FROM customer_api.partners WHERE ref = $1`, [ref])), 'Partner') }
+  @Get('public/links/:code') async link(@Param('code') code: string, @Ip() ip: string) {
+    const page = await this.db.run({ as: 'customer' }, async (tx) => {
+      const l = await must(tx.row(`SELECT * FROM customer_api.referral_pages WHERE code = $1`, [code]), 'Page')
+      const product = await must(tx.row(`SELECT * FROM customer_api.products WHERE slug = $1`, [l.slug]), 'Product')
+      return { page: l, product, content: await tx.rows(`SELECT * FROM customer_api.content WHERE product_id = $1 ORDER BY kind, title`, [product.id]) }
+    })
+    // Reloading the page many times counts only a few visits.
+    try { limit(`visit:${ip}:${code}`, 5, 60); await this.crm.visited(code) } catch { /* a visit that is not counted still shows the page */ }
+    return page
+  }
+  @Post('public/enquiries') enquire(@Ip() ip: string, @Input(Enquiry.extend({ code: optionalText(40) })) b: z.infer<typeof Enquiry> & { code?: string }) { limit(`enquiry:${ip}`, 10, 60); return this.crm.enquire(b.product, b, { code: b.code }) }
+  /** Product pictures and published brochures only. */
+  @Get('public/files/:id') async file(@Id() id: string, @Res() res: Response) {
+    const f = await this.files.open(id, () => this.db.run({ as: 'customer' }, (tx) => tx.row(`SELECT 1 AS ok WHERE EXISTS (SELECT 1 FROM customer_api.products WHERE image_file_id = $1) OR EXISTS (SELECT 1 FROM customer_api.content WHERE file_id = $1)`, [id])))
+    res.set('cache-control', 'public, max-age=3600')
+    this.files.send(res, f)
+  }
 
   @Get('pay/:token') async order(@Param('token') token: string) {
     const orderId = await this.orderFor(token)
@@ -20,21 +70,12 @@ export class CustomerController {
       order: await must(tx.row(`SELECT * FROM customer_api.orders`), 'Order'), invoices: await tx.rows(`SELECT * FROM customer_api.invoices ORDER BY period_no DESC`), testPayments: this.test.enabled,
     }))
   }
-
   @Post('pay/:token/invoices/:id') @HttpCode(200) async pay(@Param('token') token: string, @Id() id: string) {
     const orderId = await this.orderFor(token)
-    if (!this.test.enabled) throw new RuleError('Online payment is not available yet. Please pay by bank transfer.')
-    const invoice = await must(this.db.run({ as: 'customer', orderId }, (tx) => tx.row(`SELECT * FROM customer_api.invoices WHERE id = $1`, [id])), 'Invoice')
-    if (invoice.status !== 'open') throw new RuleError('This invoice does not need a payment')
-    const { body, signature } = this.test.charge(invoice.id, invoice.total_minor, invoice.currency)
-    return this.accept(body, { 'x-signature': signature })
+    return this.portal.pay(await must(this.db.run({ as: 'customer', orderId }, (tx) => tx.row(`SELECT * FROM customer_api.invoices WHERE id = $1`, [id])), 'Invoice'))
   }
+  @Post('webhooks/test') @HttpCode(200) webhook(@Req() req: RawBodyRequest<Request>) { return this.portal.accept(req.rawBody ?? Buffer.alloc(0), req.headers) }
 
-  @Post('webhooks/test') @HttpCode(200) webhook(@Req() req: RawBodyRequest<Request>) { return this.accept(req.rawBody ?? Buffer.alloc(0), req.headers) }
-
-  private async accept(body: Buffer, headers: Record<string, string | string[] | undefined>) {
-    return { result: await this.payments.receive({ provider: this.test.name, ...this.test.readWebhook(body, headers) }, 'customer') }
-  }
   private async orderFor(token: string): Promise<string> {
     const o = await this.db.system((tx) => tx.row(`SELECT id FROM core.orders WHERE customer_token_hash = $1`, [hashToken(token)]))
     if (!o) throw new NotFound('Order')

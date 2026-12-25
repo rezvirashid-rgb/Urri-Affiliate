@@ -2,6 +2,7 @@ import 'reflect-metadata'
 import { type INestApplication, Module, type OnApplicationBootstrap, type OnApplicationShutdown, Inject, Logger } from '@nestjs/common'
 import { APP_FILTER, APP_GUARD, NestFactory } from '@nestjs/core'
 import type { NestExpressApplication } from '@nestjs/platform-express'
+import { AdminService } from './admin/admin.service.ts'
 import { AccountController } from './account/account.controller.ts'
 import { AccountService } from './account/account.service.ts'
 import { OrdersService } from './billing/orders.service.ts'
@@ -10,7 +11,12 @@ import { PayoutsService } from './billing/payouts.service.ts'
 import { QuotesService } from './billing/quotes.service.ts'
 import { TestProvider } from './billing/providers.ts'
 import { CatalogueService } from './catalogue/catalogue.service.ts'
+import { AssistantService } from './assistant/assistant.service.ts'
+import { EnablementService } from './catalogue/enablement.service.ts'
 import { ListingService } from './catalogue/listing.service.ts'
+import { InsightsService } from './insights/insights.service.ts'
+import { CrmService } from './crm/crm.service.ts'
+import { PortalService } from './customers/portal.service.ts'
 import { FilesService } from './files/files.service.ts'
 import { IdentityController } from './identity/identity.controller.ts'
 import { IdentityService } from './identity/identity.service.ts'
@@ -19,19 +25,24 @@ import { OutboxService } from './outbox/outbox.service.ts'
 import { DemosService } from './pipeline/demos.service.ts'
 import { PipelineService } from './pipeline/pipeline.service.ts'
 import { CustomerController } from './portals/customer.controller.ts'
+import { AdminController } from './portals/admin.controller.ts'
+import { DeskCatalogueController } from './portals/desk-catalogue.controller.ts'
 import { DeskController } from './portals/desk.controller.ts'
 import { PartnerController } from './portals/partner.controller.ts'
+import { AssistantController, InsightsController } from './portals/insights.controller.ts'
+import { PortalController } from './portals/portal.controller.ts'
 import { SupplierController } from './portals/supplier.controller.ts'
+import { WorkController } from './portals/work.controller.ts'
 import { Clock, Db } from './shared/core.ts'
 import { AuthGuard, ErrorFilter } from './shared/http.ts'
 import { TicketsService } from './support/tickets.service.ts'
 import { SweepService } from './sweep.service.ts'
 
 @Module({
-  controllers: [IdentityController, AccountController, CustomerController, PartnerController, SupplierController, DeskController],
+  controllers: [IdentityController, AccountController, CustomerController, PortalController, PartnerController, SupplierController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
     { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, PayoutsService,
-    FilesService, OutboxService, AccountService, TicketsService, ListingService, QuotesService, DemosService, SweepService,
+    FilesService, OutboxService, AccountService, TicketsService, ListingService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, AssistantService,
     { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter },
   ],
 })

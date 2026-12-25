@@ -31,7 +31,7 @@ describe('a hidden company stays hidden', () => {
     await product.supplier.ok('POST', `/supplier/orders/${won.orderId}/delivered`, { note: 'Delivered by Orbit Systems' })
     h.advance(31); await h.payout()
 
-    const slug = (await partner.ok('GET', '/partner/products'))[0].slug
+    const slug = (await partner.ok('GET', '/partner/products')).products[0].slug
     for (const p of ['/partner/home', '/partner/products', `/partner/products/${slug}`, '/partner/leads', '/partner/deals', `/partner/deals/${deal}`, '/partner/earnings', '/auth/me']) await look(p, partner.req('GET', p))
     await look('apply again', partner.req('POST', `/partner/products/${product.id}/apply`, { agreementVersion: 1 }))
     await look('bad stage', partner.req('POST', `/partner/deals/${deal}/stage`, { to: 'nowhere' }))

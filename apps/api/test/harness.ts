@@ -47,7 +47,7 @@ export class Harness {
   async call(method: string, path: string, body?: unknown, token?: string, headers: Record<string, string> = {}): Promise<Reply> {
     const res = await fetch(this.url + path, { method, headers: { ...(body !== undefined && { 'content-type': 'application/json' }), ...(token && { authorization: `Bearer ${token}` }), ...headers }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) })
     const text = await res.text()
-    return { status: res.status, text, body: text ? JSON.parse(text) : undefined }
+    return { status: res.status, text, body: text && res.headers.get('content-type')?.includes('json') ? JSON.parse(text) : undefined }
   }
   async login(email: string) { return new Client(this, (await this.call('POST', '/auth/login', { email, password: PASSWORD })).body.token) }
   async org(kind: 'partner' | 'supplier', over: Record<string, unknown> = {}): Promise<Client & { id: string }> {
