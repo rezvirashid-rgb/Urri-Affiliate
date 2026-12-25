@@ -41,3 +41,8 @@ export const me = cache(async (): Promise<Me | null> => {
 export const homeOf = (kind: string) => ({ platform: '/desk', customer: '/my' }[kind] ?? `/${kind}`)
 /** The referral link this visitor came through, if any. */
 export const refCode = async () => (await cookies()).get('ref')?.value
+/** The address visitors use, for links that leave the platform. */
+export async function siteUrl(): Promise<string> {
+  const h = await headers()
+  return process.env.APP_URL?.replace(/\/$/, '') ?? `${h.get('x-forwarded-proto') ?? 'http'}://${h.get('host')}`
+}

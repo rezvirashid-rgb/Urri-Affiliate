@@ -23,6 +23,7 @@ flowchart LR
 | `apps/api/catalogue` | Suppliers, purchase prices, products, spreadsheet import, prices, commission policies, partnerships, supplier replacement, listing details, options, exclusivity, sales material, courses |
 | `apps/api/crm` | A partner's own customers, contacts, referral links, enquiries |
 | `apps/api/booking` | Team hours, free times, bookings, moving, cancelling, calendar files |
+| `apps/api/marketing` | Brand kits, templates, partners' posts and flyers |
 | `apps/api/conversations` | Messages between customer, partner and desk, held texts, arriving email |
 | `apps/api/leads` | Registration, duplicate check, score, warnings, decision |
 | `apps/api/pipeline` | Stages, activities, shares, demo requests and results |
@@ -84,3 +85,9 @@ Implement `PaymentProvider` in `apps/api/src/billing/providers.ts`, which verifi
 A booking works the times out again, waits its turn, and goes to the free person with the fewest meetings ahead. The database refuses an overlap in any case. The booker gets an email in their own time zone with a calendar file, and a link that moves or cancels this one meeting. A later calendar file has the same id and a higher number, so calendar apps replace the entry.
 
 To sync with Google or Microsoft later, add their busy times to `busy` in `BookingService.free` and write the meeting out in `ready` and `tell`. Nothing else needs to know.
+
+## Marketing pictures
+
+`apps/web/components/paint.ts` draws a piece on a canvas in the partner's browser. Previews and downloads use the same code, so they cannot differ. The browser shapes the letters, which is why Bangla comes out right without a font engine on the server. The server keeps words, size and choices only, never the finished picture.
+
+Each piece owns one referral link. Visits, enquiries and sales are counted through that link, so a post, a flyer and a plain link are measured the same way.

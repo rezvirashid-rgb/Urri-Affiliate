@@ -5,7 +5,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { hiddenNames } from '../catalogue/catalogue.service.ts'
 import { type Actor, Clock, Db, must, RuleError } from '../shared/core.ts'
 
-export const PURPOSES = ['email', 'answer', 'objection', 'next_step', 'proposal', 'summary'] as const
+export const PURPOSES = ['email', 'answer', 'objection', 'next_step', 'proposal', 'summary', 'caption'] as const
 export type Purpose = (typeof PURPOSES)[number]
 export interface Ask { purpose: Purpose; productId?: string; dealId?: string; question?: string; language?: string }
 
@@ -17,6 +17,7 @@ const TASKS: Record<Purpose, string> = {
   objection: 'Help the salesperson answer the customer objection. Give two or three honest points and one question to ask next.',
   next_step: 'Recommend the single most useful next step for this deal and why, then up to two alternatives.',
   proposal: 'Draft the scope section of a proposal: the need, what is included, and what the customer should expect. Do not invent prices or dates.',
+  caption: 'Write one social media caption about the product for the salesperson\'s own page. Two to four short sentences and up to three hashtags. Say what problem it solves and for whom. Do not add a link, the salesperson adds it.',
   summary: 'Summarize the deal so far: what the customer needs, what has happened, what is open.',
 }
 // The wording never changes, so it stays first in every request.

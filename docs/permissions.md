@@ -15,6 +15,7 @@
 | Write to a customer | Own deals and enquiries | ✓ | ✓ | ✓ |
 | Read and join every conversation | | ✓ | ✓ | ✓ |
 | Keep own booking hours and time off | | ✓ | ✓ | ✓ |
+| Set the brand, add and take down marketing templates | | ✓ | ✓ | ✓ |
 | Review held messages, unplaced emails and files | | ✓ | ✓ | ✓ |
 | Record payments, refunds, holds and payouts | | | ✓ | ✓ |
 | Change rules, allow a regulated country | | | | ✓ |

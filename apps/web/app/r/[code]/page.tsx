@@ -1,10 +1,17 @@
+import type { Metadata } from 'next'
 import Link from 'next/link'
 import { About, Enquire, Front, Material, placesOf, priceOf } from '@/components/front.tsx'
 import { DealFacts, Head, Stars } from '@/components/ui.tsx'
 import { load } from '@/lib/api.ts'
 
+type Props = { params: Promise<{ code: string }> }
+/** What a social site shows when someone posts this link. Reading it does not count as a visit. */
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { page, product: p } = await load(`/public/links/${encodeURIComponent((await params).code)}?preview=1`), title = page.headline ?? p.name
+  return { title, description: p.summary, openGraph: { title, description: p.summary, ...(p.image_file_id && process.env.APP_URL && { images: [`${process.env.APP_URL.replace(/\/$/, '')}/download/public/files/${p.image_file_id}`] }) } }
+}
 /** A partner's own page for one product. An enquiry sent here belongs to that partner. */
-export default async function Referral({ params }: { params: Promise<{ code: string }> }) {
+export default async function Referral({ params }: Props) {
   const { code } = await params
   const { page, product: p, content } = await load(`/public/links/${encodeURIComponent(code)}`)
   return <Front plain><Head title={page.headline ?? p.name}>{page.headline ? `${p.name}. ${p.summary}` : p.summary}</Head>

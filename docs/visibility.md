@@ -29,7 +29,8 @@ Suppliers see nothing, because they have no account.
 6. **Checks on files.** A partner's file for a customer waits for the desk when the supplier is hidden. Only the desk adds sales material, and its text is checked.
 7. **The assistant reads as the partner.** It uses the partner's own views, and its draft is checked for the supplier's name before it is shown.
 8. **Publishing checklist.** Rebranded files, clean file details, neutral demo address, no links to the supplier.
-9. **Tests.** The API tests search every partner and customer response in a full deal for the supplier's name. The browser tests search every page a partner or visitor can reach by links.
+9. **Marketing words.** Templates and what partners write on posts are checked for the hidden name before they are saved.
+10. **Tests.** The API tests search every partner and customer response in a full deal for the supplier's name. The browser tests search every page a partner or visitor can reach by links.
 
 ## What this cannot cover
 

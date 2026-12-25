@@ -13,6 +13,7 @@ export interface ProspectInput {
 }
 export interface ContactInput { name: string; title?: string; email?: string; phone?: string; buyingRole: string; preferredChannel?: string; consent: boolean }
 export interface EnquiryInput { companyName: string; country: string; website?: string; contactName: string; contactEmail: string; contactPhone?: string; message: string; wantsDemo: boolean; wantsQuote?: boolean }
+interface LinkInput { productId: string; campaign: string; headline?: string; message?: string }
 /** Where an enquiry came from. `quiet`: another email already tells the customer. */
 export interface EnquirySource { code?: string; customerId?: string; partnerOrgId?: string; accountId?: string; conversationId?: string; quiet?: boolean }
 
@@ -62,14 +63,12 @@ export class CrmService {
   }
 
   // Referral links ----------------------------------------------------------------------
-  async createLink(me: Actor, l: { productId: string; campaign: string; headline?: string; message?: string }): Promise<{ code: string }> {
-    return this.db.system(async (tx) => {
-      await requireActive(tx, me)
-      await this.assertSells(tx, me, l.productId)
-      const code = randomBytes(6).toString('base64url').replace(/[-_]/g, 'x')
-      await tx.rows(`INSERT INTO core.referral_links (code, partner_org_id, product_id, campaign, headline, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [code, me.orgId, l.productId, l.campaign, l.headline ?? null, l.message ?? null, this.clock.now()])
-      return { code }
-    })
+  async createLink(me: Actor, l: LinkInput): Promise<{ code: string }> { return { code: (await this.db.system((tx) => this.addLink(tx, me, l))).code } }
+  async addLink(tx: Tx, me: Actor, l: LinkInput): Promise<{ id: string; code: string }> {
+    await requireActive(tx, me)
+    await this.assertSells(tx, me, l.productId)
+    const code = randomBytes(6).toString('base64url').replace(/[-_]/g, 'x')
+    return must(tx.row(`INSERT INTO core.referral_links (code, partner_org_id, product_id, campaign, headline, message, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, code`, [code, me.orgId, l.productId, l.campaign, l.headline ?? null, l.message ?? null, this.clock.now()]), 'Link') as Promise<{ id: string; code: string }>
   }
   async setLink(me: Actor, id: string, active: boolean): Promise<void> {
     await must(this.db.system((tx) => tx.row(`UPDATE core.referral_links SET active = $3 WHERE id = $1 AND partner_org_id = $2 RETURNING id`, [id, me.orgId, active])), 'Link')

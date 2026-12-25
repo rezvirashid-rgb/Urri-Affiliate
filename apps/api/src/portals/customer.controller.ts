@@ -42,12 +42,13 @@ export class CustomerController {
     }))
   }
   @Get('public/partners/:ref') partner(@Param('ref') ref: string) { return must(this.db.run({ as: 'customer' }, (tx) => tx.row(`SELECT * FROM customer_api.partners WHERE ref = $1`, [ref])), 'Partner') }
-  @Get('public/links/:code') async link(@Param('code') code: string, @Ip() ip: string) {
+  @Get('public/links/:code') async link(@Param('code') code: string, @Ip() ip: string, @Query(z.object({ preview: z.string().optional() })) q: { preview?: string }) {
     const page = await this.db.run({ as: 'customer' }, async (tx) => {
       const l = await must(tx.row(`SELECT * FROM customer_api.referral_pages WHERE code = $1`, [code]), 'Page')
       const product = await must(tx.row(`SELECT * FROM customer_api.products WHERE slug = $1`, [l.slug]), 'Product')
       return { page: l, product, content: await tx.rows(`SELECT * FROM customer_api.content WHERE product_id = $1 ORDER BY kind, title`, [product.id]) }
     })
+    if (q.preview) return page
     // Reloading the page many times counts only a few visits.
     try { limit(`visit:${ip}:${code}`, 5, 60); await this.crm.visited(code) } catch { /* a visit that is not counted still shows the page */ }
     return page

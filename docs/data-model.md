@@ -56,6 +56,9 @@ erDiagram
   courses ||--o{ course_results : gives
   opportunities |o--o{ demos : has
   enquiries |o--o{ demos : "is booked as"
+  organizations ||--o| brand_kits : "looks like"
+  design_templates ||--o{ designs : "is used for"
+  referral_links ||--o| designs : measures
   users ||--o| staff_calendars : keeps
   staff_calendars ||--o{ staff_hours : "is open in"
   users ||--o{ time_off : takes

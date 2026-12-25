@@ -29,7 +29,7 @@ The platform is always the seller or authorised reseller. The owner adds every p
 | 7 Commission and payouts | Every commission type in the brief, shares, ledger, statements, tax kept back, limits, requests, chargebacks | Real gateways, automatic bank payouts, bank statement matching |
 | 8 Customer portal | Account with a team and saved products, or a private link without one. Questions, quotes, orders, invoices, onboarding, demos, support, documents, ratings, contact choices, referring others | |
 | 9 Communication | One inbox each for customers, partners and the desk, answers by email, screened messages, notes with mentions, notifications, email texts, webhooks, click to email, call or WhatsApp | A real receiving mail service, attachments by email, automatic WhatsApp and SMS, video calls |
-| 10 Enablement | Sales material with a hidden-name check, courses, tests, certificates, referral pages, QR codes | Video hosting |
+| 10 Enablement | Searchable library, sales material with a hidden-name check, courses, tests, certificates, referral pages, QR codes, branded and co-branded posts and flyers with results per campaign | Video hosting |
 | 11 Analytics | Results for the owner and partners, forecast, renewals, customer health, demand, winning patterns, spreadsheets | Prediction by machine learning |
 | 12 Governance | Verification, plans, tax rates, categories, disputes, one appeal, fraud signs, held messages, audit log | |
 

@@ -10,10 +10,10 @@ import { NavLink } from './nav.tsx'
 
 type Item = [href: string, label: string, needs?: string]
 const NAV: Record<Me['kind'], Item[][]> = {
-  partner: [[['/partner', 'Today'], ['/partner/tasks', 'Tasks'], ['/partner/messages', 'Messages', 'deals']], [['/partner/products', 'Products'], ['/partner/training', 'Training']], [['/partner/customers', 'My customers', 'leads'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals'], ['/partner/meetings', 'Meetings']],
+  partner: [[['/partner', 'Today'], ['/partner/tasks', 'Tasks'], ['/partner/messages', 'Messages', 'deals']], [['/partner/products', 'Products'], ['/partner/training', 'Training'], ['/partner/library', 'Library'], ['/partner/marketing', 'Marketing', 'leads']], [['/partner/customers', 'My customers', 'leads'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals'], ['/partner/meetings', 'Meetings']],
     [['/partner/earnings', 'Earnings', 'money'], ['/partner/insights', 'Results', 'insights']], [['/partner/support', 'Support', 'support'], ['/partner/team', 'Team'], ['/partner/account', 'Account']]],
   customer: [[['/my', 'Overview'], ['/my/messages', 'Messages'], ['/my/ask', 'Ask or get a quote']], [['/#products', 'All products'], ['/my/saved', 'Saved products']], [['/my/company', 'Company and team']]],
-  platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/training', 'Training']], [['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Meetings'], ['/desk/quotes', 'Quotes']],
+  platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training']], [['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Meetings'], ['/desk/quotes', 'Quotes']],
     [['/desk/messages', 'Messages'], ['/desk/support', 'Support']], [['/desk/sales', 'Sales and profit'], ['/desk/money', 'Money'], ['/desk/insights', 'Results']], [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
 }
 

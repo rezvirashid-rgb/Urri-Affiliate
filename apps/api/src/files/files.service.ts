@@ -53,7 +53,7 @@ export class FilesService {
   }
 
   /** Looks for a hidden company's name in the raw file and its label. It cannot read text inside pictures or compressed parts, so a person still opens the file. */
-  async assertClean(tx: Tx, fileId: string, productId: string): Promise<void> {
+  async assertClean(tx: Tx, fileId: string, productId: string | null): Promise<void> {
     const names = await hiddenNames(tx, productId)
     if (!names.length) return
     const f = await must(tx.row(`SELECT label, bytes FROM core.files WHERE id = $1`, [fileId]), 'File')

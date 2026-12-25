@@ -1,15 +1,13 @@
 import Link from 'next/link'
-import { headers } from 'next/headers'
 import QRCode from 'qrcode'
 import { Copy, Field, Form, Open, SheetInput } from '@/components/form.tsx'
 import { PROSPECT, ProspectFields } from '@/components/prospect.tsx'
 import { countryName, day, Empty, Head, Status, Table, many } from '@/components/ui.tsx'
-import { load, type Row } from '@/lib/api.ts'
+import { load, siteUrl, type Row } from '@/lib/api.ts'
 
 const COLUMNS = { name: ['name', 'company', 'company name'], country: ['country', 'country code'], website: ['website', 'site'], industry: ['industry'], size: ['size', 'company size'], city: ['city'], requirement: ['requirement', 'need', 'needs'], notes: ['notes', 'note'], origin: ['origin', 'source'] }
 export default async function Customers() {
-  const [{ prospects, links, products, team }, h] = await Promise.all([load('/partner/prospects'), headers()])
-  const site = process.env.APP_URL?.replace(/\/$/, '') ?? `${h.get('x-forwarded-proto') ?? 'http'}://${h.get('host')}`
+  const [{ prospects, links, products, team }, site] = await Promise.all([load('/partner/prospects'), siteUrl()])
   const codes = await Promise.all(links.map((l: Row) => QRCode.toString(`${site}/r/${l.code}`, { type: 'svg', margin: 0, color: { dark: '#211a1a', light: '#0000' } })))
   return <><Head title="My customers">Businesses you know. Nobody else sees this list.</Head>
     <Table cols={['Company', 'Interested in', 'Status', 'People', 'Added']} empty="Add the first business you want to help." rows={prospects.map((p: Row) => [<><Link href={`/partner/customers/${p.id}`}>{p.name}</Link><small>{[countryName(p.country), p.industry, p.enquiry_ref && `asked through your link, ${p.enquiry_ref}`].filter(Boolean).join(', ')}</small></>, p.product_name ?? '', <Status key="s" v={p.status} label={PROSPECT.find(([k]) => k === p.status)?.[1]} />, p.contacts, day(p.created_at)])} />

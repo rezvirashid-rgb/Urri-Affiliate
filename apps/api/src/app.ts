@@ -36,6 +36,8 @@ import { SuppliersService } from './catalogue/suppliers.service.ts'
 import { SuppliersController } from './portals/suppliers.controller.ts'
 import { BookingService } from './booking/booking.service.ts'
 import { CalendarController, PartnerMeetingsController, PublicBookingController } from './portals/booking.controller.ts'
+import { DeskMarketingController, MarketingController } from './portals/marketing.controller.ts'
+import { MarketingService } from './marketing/marketing.service.ts'
 import { ConversationsService } from './conversations/conversations.service.ts'
 import { SignedMail } from './conversations/mail.ts'
 import { MailroomService } from './conversations/mailroom.service.ts'
@@ -50,10 +52,10 @@ import { TicketsService } from './support/tickets.service.ts'
 import { SweepService } from './sweep.service.ts'
 
 @Module({
-  controllers: [IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, SalesController, MessagesController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
+  controllers: [IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
     { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, PayoutsService,
-    FilesService, OutboxService, AccountService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, SalesService, BookingService, ConversationsService, MailroomService, SignedMail, AssistantService,
+    FilesService, OutboxService, AccountService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, SalesService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, AssistantService,
     { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter },
   ],
 })

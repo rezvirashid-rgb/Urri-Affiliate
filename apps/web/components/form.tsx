@@ -2,14 +2,14 @@
 import { type ReactNode, startTransition, useActionState, useEffect, useRef, useState } from 'react'
 import { type FormState, send, type SignIn, signIn, type Target } from '@/lib/actions.ts'
 
-type Props = { children?: ReactNode; submit: string; quiet?: boolean; danger?: boolean; className?: string; linkLabel?: string } & ({ to: Target; auth?: never } | { auth: SignIn; to?: never })
+type Props = { children?: ReactNode; submit: string; /** Leaves the fields as they are after saving. */ keep?: boolean; quiet?: boolean; danger?: boolean; className?: string; linkLabel?: string } & ({ to: Target; auth?: never } | { auth: SignIn; to?: never })
 
 /** Submits to the API, keeps what was typed if it is refused, and says what happened. */
-export function Form({ children, submit, quiet, danger, className, linkLabel = 'Customer page, shown once', ...rest }: Props) {
+export function Form({ children, submit, keep, quiet, danger, className, linkLabel = 'Customer page, shown once', ...rest }: Props) {
   const ref = useRef<HTMLFormElement>(null)
   const action = rest.auth ? signIn.bind(null, rest.auth) : send.bind(null, rest.to!)
   const [state, run, pending] = useActionState<FormState, FormData>(action, {})
-  useEffect(() => { if (state.done && !state.text) ref.current?.reset() }, [state])
+  useEffect(() => { if (state.done && !state.text && !keep) ref.current?.reset() }, [state, keep])
   return (
     <form ref={ref} className={`form ${className ?? ''}`} onSubmit={(e) => { e.preventDefault(); const data = new FormData(e.currentTarget); startTransition(() => run(data)) }}>
       {children}
