@@ -99,3 +99,7 @@ An organization may pass part of its commission to its own people. This is a sec
 ## Campaign rates
 
 A campaign may set a percentage for referrals made inside its dates. The campaign and its rate are fixed on the referral when it is made, so later changes do not touch it. It replaces a lower percentage in the product's terms and never lowers one; tiered and fixed parts are unchanged. Of several campaigns, the highest rate wins. The margin check counts it, both when the campaign is saved and when a price or terms change.
+
+## Cases under review
+
+While a fraud case is open, the partner is left out of payout batches and cannot ask for a withdrawal. Commission is still recorded. Closing the case releases it. Amounts found to be abusive are put on hold one by one; money already paid is recovered by hand.

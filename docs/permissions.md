@@ -30,7 +30,7 @@ Three specialist staff roles can read what the team reads and change only their 
 |---|---|
 | Supplier relationship manager | Suppliers, their files and offers, purchase costs, the product spreadsheet import |
 | Product manager | Products, prices and commission, campaigns, sales material, training, categories, marketing templates |
-| Compliance manager | Account approval, suspension and verification, partner applications, organization requests, support and disputes, held messages and files, lead conflicts and decisions |
+| Compliance manager | Account approval, suspension and verification, partner applications, organization requests, fraud cases, support and disputes, held messages and files, lead conflicts and decisions |
 
 Money actions and supplier payout accounts stay with finance and the super admin. All specialists handle to-dos and messages. The areas are listed in `packages/domain/src/permissions.ts` and enforced by the API.
 
@@ -52,6 +52,8 @@ An owner can also make custom roles from the list of permissions, and add or rem
 Units (departments, branches, teams) can sit inside one another. A team leader sees their unit and everything inside it. A unit can be limited to chosen products; the nearest list above a person applies. Handing a lead to a colleague changes who looks after it, never who registered it.
 
 Member shares are set by owners and admins (Team), recorded as paid by owners, admins and finance (Pay), and each member sees only their own.
+
+Owners and admins set incentives; each other member sees only their own progress. A member moves to another organization only when that organization's owner or admin accepts and the platform's super admin approves. Money still owed to them blocks the move.
 
 The last owner cannot be removed, demoted or suspended. A suspended member can sign in to nothing in that organization. What a person may see is enforced in the `partner_api` views, not only hidden on screen.
 

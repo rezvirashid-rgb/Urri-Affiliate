@@ -33,12 +33,12 @@ export function SideNav({ sections }: { sections: Section[] }) {
 }
 
 /** On a phone the four most used items sit at the bottom, and the rest open from More. */
-export function BottomNav({ sections, children }: { sections: Section[]; children: ReactNode }) {
+export function BottomNav({ sections, more: label, children }: { sections: Section[]; more: string; children: ReactNode }) {
   const { section: here, path } = useCurrent(sections), more = useRef<HTMLDetailsElement>(null)
   useEffect(() => { if (more.current) more.current.open = false }, [path])
   const first = sections.slice(0, 4), rest = sections.slice(4)
   return <nav className="bottom" aria-label="Main, short">{first.map((s) => <Entry key={s.label} section={s} on={s === here} />)}
-    <details ref={more}><summary aria-current={here && rest.includes(here) ? 'page' : undefined}><Menu aria-hidden="true" /><span>More</span></summary>
+    <details ref={more}><summary aria-current={here && rest.includes(here) ? 'page' : undefined}><Menu aria-hidden="true" /><span>{label}</span></summary>
       <div className="sheet">{rest.map((s) => <Entry key={s.label} section={s} on={s === here} />)}{children}</div></details>
   </nav>
 }

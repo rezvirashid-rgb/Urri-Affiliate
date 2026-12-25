@@ -71,7 +71,13 @@ Built: member shares, levels, leader incentive and member payments; departments,
 
 Limits: an upload takes CSV or pasted cells, not an Excel file; a report becomes a PDF through the browser's print button.
 
-Later: fraud detection, more languages, supplier connections, incentives and deeper results.
+## Partner platform, phase 3
+
+Built: fraud checks (flagged referrals, unusual traffic, failed codes, related accounts) and cases that pause payouts; a referral kept across devices by confirmed email; incentives inside an organization; moving a member to another organization; tracking outage notices; Bangla for menus, page titles and the partner home page.
+
+Limits: money already paid out is recovered by hand; related accounts are matched by bank account, phone and website, not by device; most page text is still English, and the Bangla wording needs a check by a native speaker.
+
+Not built, because each needs an outside provider: codes by SMS and sign-in with Google. Later: supplier connections and deeper results.
 
 ## Deliberate limits
 

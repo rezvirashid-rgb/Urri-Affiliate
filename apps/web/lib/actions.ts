@@ -64,3 +64,8 @@ export async function signOut(): Promise<void> {
   ;(await cookies()).delete(SESSION)
   redirect('/login')
 }
+
+export async function setLanguage(form: FormData): Promise<void> {
+  ;(await cookies()).set('lang', form.get('lang') === 'bn' ? 'bn' : 'en', { sameSite: 'lax', path: '/', maxAge: 365 * 86_400 })
+  revalidatePath('/', 'layout')
+}

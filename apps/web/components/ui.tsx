@@ -5,6 +5,7 @@ import type { Me, Row } from '@/lib/api.ts'
 import { homeOf, me, PLATFORM } from '@/lib/api.ts'
 import { signOut, switchAccount } from '@/lib/actions.ts'
 import { redirect } from 'next/navigation'
+import { translator } from '@/lib/i18n.ts'
 import { Field, Form, Open } from './form.tsx'
 import { DataTable } from './table.tsx'
 import { Toaster } from './toast.tsx'
@@ -50,14 +51,15 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   if (!user) redirect('/login')
   if (user.kind !== kind) redirect('/')
   const home = homeOf(kind)
+  const t = await translator()
   const sections = NAV[kind].flatMap(([label, icon, pages, also]): Section[] => {
-    const tabs = pages.filter(([href]) => !(href.startsWith('/partner/team') && user.accountType === 'individual')).filter(([href]) => href !== '/partner/shares' || (user.accountType !== 'individual' && user.role !== 'viewer')).filter(([, , needs]) => !needs || user.can.includes(needs) || (needs === 'people' && (user.can.includes('team') || user.role === 'leader'))).map(([href, label]) => ({ href, label: href === '/partner/shares' && !user.can.includes('money') ? 'My share' : label }))
-    return tabs.length ? [{ label, icon, tabs, also }] : []
+    const tabs = pages.filter(([href]) => !(href.startsWith('/partner/team') && user.accountType === 'individual')).filter(([href]) => href !== '/partner/shares' || (user.accountType !== 'individual' && user.role !== 'viewer')).filter(([, , needs]) => !needs || user.can.includes(needs) || (needs === 'people' && (user.can.includes('team') || user.role === 'leader'))).map(([href, label]) => ({ href, label: t(href === '/partner/shares' && !user.can.includes('money') ? 'My share' : label) }))
+    return tabs.length ? [{ label: t(label), icon, tabs, also }] : []
   })
   const account = <>
-    {kind === 'partner' && <><TopLink href="/partner/support" label="Help" icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label="Account" icon="settings" />}</>}
+    {kind === 'partner' && <><TopLink href="/partner/support" label={t('Help')} icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label={t('Account')} icon="settings" />}</>}
     <TopLink href={`${home}/profile`} label={user.name} icon="account" />
-    <form action={signOut}><button className="plain">Sign out</button></form>
+    <form action={signOut}><button className="plain">{t('Sign out')}</button></form>
   </>
   return (
     <div className="book">
@@ -72,7 +74,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
             ? <form action={switchAccount} className="switcher" aria-label="Account in use">{user.accounts.map((a) => <button key={a.orgId} name="orgId" value={a.orgId} aria-pressed={a.orgId === user.orgId}>{a.accountType === 'individual' ? 'Personal' : a.name}</button>)}</form>
             : <p className="org"><strong>{user.orgName}</strong></p>}
           <div className="wide-only">{account}</div>
-          {kind !== 'customer' && <TopLink href={`${home}/news`} label="Notifications" icon="bell" count={user.unread} />}
+          {kind !== 'customer' && <TopLink href={`${home}/news`} label={t('Notifications')} icon="bell" count={user.unread} />}
         </header>
         <main className="page">
           <Tabs sections={sections} />
@@ -81,7 +83,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
           {children}
         </main>
       </div>
-      <BottomNav sections={sections}>{account}</BottomNav>
+      <BottomNav sections={sections} more={t('More')}>{account}</BottomNav>
       <Toaster />
     </div>
   )
@@ -101,7 +103,7 @@ export function Status({ v, label }: { v: string; label?: string }) {
   return <span className={`status ${GOOD.has(v) ? 'good' : BAD.has(v) ? 'bad' : 'wait'}`}>{word}</span>
 }
 
-export function Head({ title, children }: { title: string; children?: ReactNode }) { return <header className="head"><h1>{title}</h1>{children && <p>{children}</p>}</header> }
+export async function Head({ title, children }: { title: string; children?: ReactNode }) { const t = await translator(); return <header className="head"><h1>{t(title)}</h1>{children && <p>{children}</p>}</header> }
 /** 1 deal, 2 deals. */
 export const many = (n: number, one: string, more = '') => `${n} ${one}${n === 1 ? '' : 's'}${more}`
 export function Empty({ children }: { children: ReactNode }) { return <p className="empty">{children}</p> }
