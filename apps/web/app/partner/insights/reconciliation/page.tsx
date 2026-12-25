@@ -10,7 +10,7 @@ export default async function Reconciliation({ searchParams }: { searchParams: P
   if (!user.can.includes('money')) redirect('/partner')
   const r = await load(`/insights/reconciliation?${dates}`), organization = user.accountType === 'organization'
   const table = (rows: Row[], cols: Array<[string, string]>, empty: string) => <Table cols={['Currency', ...cols.map(([label]) => ({ label, num: true as const }))]} empty={empty} keys={rows.map((x) => x.currency)} rows={rows.map((x) => [x.currency, ...cols.map(([, k]) => <Money key={k} v={x[k]} c={x.currency} />)])} />
-  const download = (list: string, label: string) => ['csv', 'xlsx'].map((f) => <a key={list + f} href={`/download/insights/export/${list}?${dates}&format=${f}`}>{label} as {f === 'csv' ? 'CSV' : 'Excel'}</a>)
+  const download = (list: string, label: string) => ['csv', 'xlsx', 'pdf'].map((f) => <a key={list + f} href={`/download/insights/export/${list}?${dates}&format=${f}`}>{label} as {f === 'csv' ? 'CSV' : f === 'xlsx' ? 'Excel' : 'PDF'}</a>)
   return <><Head title="Money reconciliation">What was earned, withdrawn and passed on, and why the figures differ.</Head>
     <RangeForm from={r.from} to={r.to} />
     <section><h2>Commission from the platform</h2>{table(r.platform, [['Earned', 'earned'], ['Waiting for release', 'waiting'], ['On hold or disputed', 'held'], ['Ready to withdraw', 'available'], ['Being withdrawn', 'withdrawing'], ['Withdrawn', 'withdrawn']], 'No commission in these dates.')}
