@@ -78,7 +78,8 @@ export class ErrorFilter implements ExceptionFilter {
     const res = host.switchToHttp().getResponse<Response>()
     if (error instanceof HttpException) {
       const body = error.getResponse()
-      res.status(error.getStatus()).json({ message: typeof body === 'string' ? body : (body as { message?: unknown }).message ?? error.message })
+      const { message, needCode } = body as { message?: unknown; needCode?: boolean }
+      res.status(error.getStatus()).json({ message: typeof body === 'string' ? body : message ?? error.message, ...(needCode && { needCode }) })
       return
     }
     // Details stay in the server log: a database error could name a supplier.

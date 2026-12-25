@@ -1,13 +1,18 @@
 'use server'
-import { cookies } from 'next/headers'
+import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
 import { api, homeOf, refCode, SESSION } from './api.ts'
 import { toBody } from './form.ts'
 
-export interface FormState { error?: string; done?: string; link?: string; secret?: string; text?: string }
+export interface FormState { needCode?: boolean; error?: string; done?: string; link?: string; secret?: string; text?: string }
 /** `done` and `next` may use :id, :ref or another value from the answer. */
 export interface Target { method?: 'POST' | 'PUT' | 'DELETE'; path: string; done?: string; next?: string }
+/** "Chrome on Android", from the long name a browser gives itself. */
+function deviceName(agent: string | null): string {
+  const find = (list: Array<[RegExp, string]>) => list.find(([re]) => re.test(agent ?? ''))?.[1]
+  return `${find([[/Edg/, 'Edge'], [/Firefox/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']]) ?? 'A browser'} on ${find([[/iPhone|iPad/, 'iOS'], [/Android/, 'Android'], [/Windows/, 'Windows'], [/Mac/, 'macOS'], [/Linux/, 'Linux']]) ?? 'an unknown system'}`
+}
 const FAILED = 'The server cannot be reached. Try again in a moment.'
 
 /** Sends any form to the API. The API checks who is calling and what they may do. */
@@ -37,10 +42,11 @@ export async function signIn(path: SignIn, _previous: FormState, form: FormData)
   if (!/^\/auth\/(login|register|invites\/[\w-]+)$/.test(path)) return { error: 'Invalid request' }
   const input = await toBody(form) as Record<string, unknown>
   if (input.kind === 'customer') input.code = await refCode()
-  const r = await api(path, { method: 'POST', body: input }).catch(() => null)
+  // The API is called by this server, so it is told which browser is signing in.
+  const r = await api(path, { method: 'POST', body: input, device: deviceName((await headers()).get('user-agent')) }).catch(() => null)
   if (!r) return { error: FAILED }
   const body = await r.json()
-  if (!r.ok) return { error: String(body.message) }
+  if (!r.ok) return { error: String(body.message), needCode: body.needCode || _previous.needCode }
   ;(await cookies()).set(SESSION, body.token, { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' && process.env.INSECURE_COOKIES !== 'yes', path: '/', maxAge: 14 * 86_400 })
   const user = await api('/auth/me').then((x) => (x.ok ? x.json() : null)).catch(() => null)
   redirect(user ? homeOf(user.kind) : '/')

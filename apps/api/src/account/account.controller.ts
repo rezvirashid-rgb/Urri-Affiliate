@@ -37,6 +37,9 @@ export class AccountController {
     }))
   }
   @Put() @Can('account') @HttpCode(204) profile(@Me() me: Actor, @Input(Profile) b: z.infer<typeof Profile>) { return this.accounts.updateProfile(me, b) }
+  @Post('reactivation') @Can('account') @HttpCode(204) reactivation(@Me() me: Actor, @Input(z.object({ reason: text(500) })) b: { reason: string }) { return this.identity.ask(me, 'reactivation', b.reason) }
+  @Post('closing') @Can('account') @HttpCode(204) closing(@Me() me: Actor, @Input(z.object({ reason: text(500) })) b: { reason: string }) { return this.identity.ask(me, 'closing', b.reason) }
+  @Delete('closing') @Can('account') @HttpCode(204) keep(@Me() me: Actor) { return this.identity.keepAccount(me) }
   @Post('verification') @Can('account') verification(@Me() me: Actor, @Input(Upload) b: z.infer<typeof Upload>) { return this.accounts.submitVerification(me, b) }
 
   @Get('team') team(@Me() me: Actor) {

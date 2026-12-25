@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { codeAt, stepOf } from '../src/identity/totp.ts'
 import { type Client, Harness, HIDDEN, type Json, type Supplier } from './harness.ts'
 
 /** What each side may not do, and how money waits. */
@@ -213,6 +214,44 @@ describe('teams and access', () => {
     const token = await mailed('no@thanks.test', 'join')
     expect((await h.call('POST', `/auth/invites/${token}/decline`)).status).toBe(204)
     expect((await h.call('POST', `/auth/invites/${token}`, { name: 'No', password: 'test-password-1' })).status).toBeGreaterThanOrEqual(400)
+  })
+
+  it('two-step sign-in asks for a code that works once, and devices can be signed out', async () => {
+    const who = await h.org('partner', { email: 'safe@two.test' })
+    const { secret } = await who.ok('POST', '/auth/two-step')
+    const key = /Key: (\w+)/.exec(secret)![1]!, backup = secret.split(': ').at(-1).split(' ')[0]
+    const login = (code?: string) => h.call('POST', '/auth/login', { email: 'safe@two.test', password: 'test-password-1', code }, undefined, { 'x-device': 'Chrome on Android' })
+    expect((await login()).status).toBe(200) // not on until a first code is given
+    expect((await who.req('POST', '/auth/two-step/confirm', { code: '000000x' })).status).toBe(422)
+    await who.ok('POST', '/auth/two-step/confirm', { code: codeAt(key, stepOf(Date.now()) - 1) })
+    expect((await login()).body).toMatchObject({ needCode: true })
+    expect((await login(codeAt(key, stepOf(Date.now()) - 1))).status).toBe(401) // already used
+    expect((await login(codeAt(key, stepOf(Date.now())))).status).toBe(200)
+    expect((await login(backup)).status).toBe(200)
+    expect((await login(backup)).status).toBe(401)
+
+    const seen = await who.ok('GET', '/auth/security')
+    expect(seen.twoStep).toBe(true)
+    expect(seen.signIns.map((s: Json) => s.ok)).toContain(false)
+    const other = seen.sessions.find((s: Json) => !s.here && s.device === 'Chrome on Android')
+    expect((await partner.req('DELETE', `/auth/sessions/${other.id}`)).status).toBe(404)
+    await who.ok('DELETE', `/auth/sessions/${other.id}`)
+    await who.ok('POST', '/auth/sessions/others')
+    expect((await who.ok('GET', '/auth/security')).sessions).toHaveLength(1)
+    expect((await who.ok('GET', '/auth/my-data')).profile.email).toBe('safe@two.test')
+  })
+
+  it('a suspended account is told why and can ask to come back', async () => {
+    const who = await h.org('partner')
+    expect((await who.req('POST', '/account/reactivation', { reason: 'Please' })).status).toBe(422)
+    await h.admin.ok('POST', `/desk/organizations/${who.id}/suspend`, { reason: 'Licence has expired' })
+    expect((await who.ok('GET', '/auth/me')).statusReason).toBe('Licence has expired')
+    await who.ok('POST', '/account/reactivation', { reason: 'New licence sent' })
+    expect((await who.req('POST', '/account/reactivation', { reason: 'Again' })).status).toBe(422)
+    await h.admin.ok('POST', `/desk/organizations/${who.id}/approve`)
+    expect(await who.ok('GET', '/auth/me')).toMatchObject({ orgStatus: 'active', statusReason: null })
+    await who.ok('POST', '/account/closing', { reason: 'Stopping the business' })
+    await who.ok('DELETE', '/account/closing')
   })
 
   it('a coordinator cannot touch money or the rules', async () => {

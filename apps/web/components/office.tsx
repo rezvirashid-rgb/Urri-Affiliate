@@ -68,6 +68,7 @@ export async function Account({ base }: P) {
   const [{ account: a, documents, payoutAccounts }, { keys, webhooks, allowed }, user] = await Promise.all([load('/account'), load('/account/integrations'), me()])
   const may = user!.can.includes('account'), money = user!.can.includes('money')
   return <><Head title="Account">{a.ref}</Head>
+    {may && user!.orgStatus === 'suspended' && !user!.reactivationAskedAt && <section><h2>Ask to be reactivated</h2><Form to={{ path: '/account/reactivation', done: 'Sent. We will answer by email.' }} submit="Send request"><Field label="What has changed" wide><textarea name="reason" rows={3} required /></Field></Form></section>}
     <div className="split"><div>
       <section><h2>Profile</h2><Form to={{ method: 'PUT', path: '/account', done: 'Profile saved' }} submit="Save profile">
         <Field label="Website"><input name="website" type="url" placeholder="https://" defaultValue={a.website ?? ''} /></Field>
@@ -95,17 +96,31 @@ export async function Account({ base }: P) {
         {may && <Open label="Create a key"><Form to={{ path: '/account/api-keys', done: 'Copy the key now. It is shown once.' }} submit="Create key"><Field label="Name" wide><input name="name" required /></Field></Form></Open>}
         <Table cols={['Send updates to', 'Status', 'Action']} empty="No address yet." keys={webhooks.map((w: Row) => w.id)} rows={webhooks.map((w: Row) => [<><code>{w.url}</code>{w.failures > 0 && <small className="late">{w.failures} could not be delivered</small>}</>, <Status key="s" v={w.active ? 'active' : 'paused'} />, may ? <Form key="f" to={{ method: 'PUT', path: `/account/webhooks/${w.id}`, done: 'Saved' }} submit={w.active ? 'Pause' : 'Start again'} quiet><input type="hidden" name="active:bool" value={String(!w.active)} /></Form> : ''])} />
         {may && <Open label="Add an address"><Form to={{ path: '/account/webhooks', done: 'Copy the signing secret now. It is shown once.' }} submit="Add address"><Field label="Address" hint="We send a signed message here when something changes" wide><input name="url" type="url" placeholder="https://" required /></Field></Form></Open>}</>}</section>
-    </div></div></>
+    </div></div>
+    {may && <section><h2>Close this account</h2>{user!.closeAskedAt
+      ? <><p>You asked to close it on {day(user!.closeAskedAt)}. We will answer by email.</p><Form to={{ method: 'DELETE', path: '/account/closing', done: 'The account stays open' }} submit="Keep my account" quiet /></>
+      : <><p>We check for unpaid money and open work first. Records of past referrals and payments are kept.</p><Open label="Ask to close this account"><Form to={{ path: '/account/closing', done: 'Sent. We will answer by email.' }} submit="Ask to close" danger confirm="We will close the account after checking for unpaid money and open work."><Field label="Why are you leaving?" wide><textarea name="reason" rows={3} required /></Field></Form></Open></>}</section>}
+  </>
 }
 
 export async function Profile() {
-  const user = (await me())!
+  const [user, safety] = await Promise.all([me().then((u) => u!), load('/auth/security')])
   return <><Head title="Your profile">{user.email}</Head>
     <section><h2>About you</h2><Form to={{ method: 'PUT', path: '/auth/me', done: 'Saved' }} submit="Save"><Field label="Name"><input name="name" defaultValue={user.name} required /></Field><Field label="Phone"><input name="phone" type="tel" defaultValue={user.phone ?? ''} /></Field>
       <Field label="Date of birth"><input name="dateOfBirth" type="date" defaultValue={user.dateOfBirth ?? ''} /></Field><Field label="Address"><input name="address" autoComplete="street-address" defaultValue={user.address ?? ''} /></Field>
       <Field label="Notifications by email"><select name="notifyEmail:bool" defaultValue={String(user.notifyEmail)}><option value="true">Yes</option><option value="false">No, only here</option></select></Field></Form></section>
     {user.kind === 'partner' && !user.accounts.some((a) => a.accountType === 'individual') && <section><h2>Personal account</h2><p>Refer customers in your own name, apart from your organization. The two never share referrals or money.</p>
       <Open label="Open a personal account"><Form to={{ path: '/auth/personal', done: 'Opened. Switch to it at the top of the page.' }} submit="Open account"><Field label="Country"><CountrySelect /></Field><label className="check wide"><input type="checkbox" name="acceptTerms:bool" required /><span>I accept the platform terms and the privacy policy.</span></label></Form></Open></section>}
+    <section><h2>Two-step sign-in</h2>{safety.twoStep
+      ? <><p>On. Signing in needs your password and a code from your app.</p><Open key="off" label="Turn off two-step sign-in"><Form to={{ path: '/auth/two-step/off', done: 'Two-step sign-in is off' }} submit="Turn off" danger confirm="Your password alone will then be enough to sign in."><Field label="Your password"><input name="password" type="password" autoComplete="current-password" required /></Field></Form></Open></>
+      : <><p>Ask for a code from an authenticator app each time you sign in. Keep the backup codes somewhere safe.</p>
+        <Open key="setup" label="Set up two-step sign-in"><Form to={{ path: '/auth/two-step', done: 'Add the key to your app, then enter the code it shows' }} submit="Get my key" linkLabel="On a phone, tap to add it to your app" quiet keep />
+          <Form to={{ path: '/auth/two-step/confirm', done: 'Two-step sign-in is on' }} submit="Turn on"><Field label="Code from the app"><input name="code" inputMode="numeric" autoComplete="one-time-code" required /></Field></Form></Open></>}</section>
+    <section><h2>Where you are signed in</h2>
+      <Table cols={['Device', 'Since', 'Action']} empty="" keys={safety.sessions.map((s: Row) => s.id)} rows={safety.sessions.map((s: Row) => [<strong key="d">{s.device ?? 'Unknown device'}</strong>, moment(s.created_at), s.here ? 'This device' : <Form key="o" to={{ method: 'DELETE', path: `/auth/sessions/${s.id}`, done: 'Signed out' }} submit="Sign out" quiet />])} />
+      {safety.sessions.length > 1 && <Form to={{ path: '/auth/sessions/others', done: 'Signed out everywhere else' }} submit="Sign out everywhere else" danger confirm="Every other device has to sign in again." />}</section>
+    <section><h2>Sign-in history</h2><Table cols={['When', 'Device', 'Result']} empty="Nothing recorded yet." keys={safety.signIns.map((s: Row) => s.id)} rows={safety.signIns.map((s: Row) => [moment(s.at), s.device ?? 'Unknown device', s.ok ? 'Signed in' : <Status key="r" v="failed" />])} /></section>
+    <section><h2>Your data</h2><p>A copy of your profile, sign-ins, registered referrals and notes.</p><a className="button quiet" href="/download/auth/my-data">Download my data</a></section>
     <section><h2>Password</h2><Form to={{ method: 'PUT', path: '/auth/password', done: 'Password changed' }} submit="Change password"><Field label="Current password"><input name="current" type="password" autoComplete="current-password" required /></Field><Field label="New password" hint="At least 10 characters"><input name="password" type="password" autoComplete="new-password" minLength={10} required /></Field></Form></section></>
 }
 

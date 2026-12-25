@@ -24,6 +24,7 @@ export function Form({ children, submit, keep, quiet, danger, className, linkLab
   return (
     <form ref={ref} className={`form ${className ?? ''}`} onSubmit={(e) => { e.preventDefault(); const data = new FormData(e.currentTarget); if (danger) { held.current = data; dialog.current?.showModal() } else go(data) }}>
       {children}
+      {state.needCode && <Field label="Code from your authenticator app" hint="Or one of your backup codes" wide><input name="code" inputMode="text" autoComplete="one-time-code" required autoFocus /></Field>}
       <div className="form-end">
         <button className={quiet ? 'button quiet' : danger ? 'button danger' : 'button'} disabled={pending}>{pending ? 'Working…' : submit}</button>
         <p role="status" className={state.error ? 'said error' : 'said'}>{state.error ?? (told === state ? '' : state.done)}</p>

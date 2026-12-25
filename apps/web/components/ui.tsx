@@ -76,7 +76,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
         </header>
         <main className="page">
           <Tabs sections={sections} />
-          {user.orgStatus !== 'active' && <p className="notice">{user.orgStatus === 'pending' ? 'Your account is waiting for approval. You can look around, and start work once it is approved.' : 'Your account is suspended. Contact the platform team.'}</p>}
+          {user.orgStatus !== 'active' && <p className="notice">{user.orgStatus === 'pending' ? 'Your account is waiting for approval. You can look around, and start work once it is approved.' : <>Your account is suspended{user.statusReason ? `: ${user.statusReason}` : ''}. {user.reactivationAskedAt ? 'We are looking at your request.' : <>Fix what is asked, then <Link href={user.kind === 'partner' ? '/partner/account' : '/my/account'}>ask us to look again</Link>.</>}</>}</p>}
           {!user.emailVerified && kind !== 'platform' && <div className="notice">Confirm your email address with the link we sent to {user.email}.<Form to={{ path: '/auth/verify', done: 'Sent. Look in your inbox.' }} submit="Send it again" quiet /></div>}
           {children}
         </main>

@@ -1,9 +1,12 @@
+import { addDays } from '@app/domain'
+import { seal, unseal } from '../shared/secrets.ts'
+import { matchStep, newSecret } from './totp.ts'
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { HttpException, Inject, Injectable, UnauthorizedException } from '@nestjs/common'
 import type { Tx } from '@app/db'
 import { ORG_ROLES } from '@app/domain'
-import { type Actor, appUrl, Clock, Db, must, NotFound, type OrgKind, HOUSE, queueEmail, recordEvent, requireActive, RuleError, notify } from '../shared/core.ts'
+import { type Actor, appUrl, Clock, Db, must, NotFound, type OrgKind, HOUSE, queueEmail, recordEvent, requireActive, RuleError, notify, openTask } from '../shared/core.ts'
 
 const derive = promisify(scrypt) as (password: string, salt: Buffer, length: number) => Promise<Buffer>
 const SESSION_DAYS = 14
@@ -266,6 +269,25 @@ export class IdentityService {
     return !!(await this.db.run({ as: 'partner', orgId: actor.orgId, userId: actor.userId }, (tx) => tx.row(`SELECT 1 FROM partner_api.${view} WHERE id = $1`, [id])))
   }
 
+  // Suspension and closing ------------------------------------------------------------
+  /** A suspended account asks to be looked at again, and an account asks to be closed. The desk decides both. */
+  async ask(me: Actor, what: 'reactivation' | 'closing', reason: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      const org = await must(tx.row(`SELECT status, reactivation_asked_at, close_asked_at FROM core.organizations WHERE id = $1 FOR UPDATE`, [me.orgId]), 'Account')
+      if (what === 'reactivation' && org.status !== 'suspended') throw new RuleError('Your account is not suspended')
+      if (what === 'reactivation' ? org.reactivation_asked_at : org.close_asked_at) throw new RuleError('You have already asked. We will answer by email.')
+      await tx.rows(`UPDATE core.organizations SET ${what === 'reactivation' ? 'reactivation_asked_at' : 'close_asked_at'} = now() WHERE id = $1`, [me.orgId])
+      await openTask(tx, { key: `${what}:${me.orgId}:${Date.now()}`, kind: what === 'reactivation' ? 'review_reactivation' : 'close_account', title: `${me.orgName} asks ${what === 'reactivation' ? 'to be reactivated' : 'to close the account'}: ${reason}`.slice(0, 300), dueAt: addDays(new Date(), 2) })
+      await recordEvent(tx, me, { type: `organization.${what}_asked`, subject: ['organization', me.orgId], summary: what === 'reactivation' ? 'Reactivation asked' : 'Closing asked', details: { reason } })
+    })
+  }
+  async keepAccount(me: Actor): Promise<void> {
+    await this.db.system(async (tx) => {
+      await must(tx.row(`UPDATE core.organizations SET close_asked_at = NULL WHERE id = $1 AND close_asked_at IS NOT NULL RETURNING id`, [me.orgId]), 'Request')
+      await recordEvent(tx, me, { type: 'organization.closing_withdrawn', subject: ['organization', me.orgId], summary: 'Closing request withdrawn' })
+    })
+  }
+
   // Accounts --------------------------------------------------------------------------
   accounts(userId: string) {
     return this.db.system((tx) => tx.rows(`SELECT o.id AS "orgId", o.name, o.account_type AS "accountType", m.role FROM core.memberships m JOIN core.organizations o ON o.id = m.org_id WHERE m.user_id = $1 AND m.status = 'active' ORDER BY o.account_type = 'individual' DESC, o.name`, [userId]))
@@ -303,21 +325,88 @@ export class IdentityService {
     await must(this.db.system((tx) => tx.row(`UPDATE core.api_keys SET revoked_at = now() WHERE id = $1 AND org_id = $2 AND revoked_at IS NULL RETURNING id`, [id, me.orgId])), 'API key')
   }
 
-  async login(email: string, password: string): Promise<{ token: string }> {
+  async login(email: string, password: string, code?: string, device?: string): Promise<{ token: string }> {
     const now = Date.now()
     const tries = this.attempts.get(email)
     if (tries && tries.until > now && tries.count >= MAX_ATTEMPTS) throw new HttpException('Too many attempts. Try again in 15 minutes.', 429)
     const user = await this.db.system((tx) => tx.row(
-      `SELECT u.id, u.password_hash, m.org_id FROM core.users u JOIN core.memberships m ON m.user_id = u.id WHERE u.email = $1 AND m.status = 'active' ORDER BY (SELECT o.account_type FROM core.organizations o WHERE o.id = m.org_id) = 'individual' LIMIT 1`, [email]))
+      `SELECT u.id, u.password_hash, u.totp_on, m.org_id FROM core.users u JOIN core.memberships m ON m.user_id = u.id WHERE u.email = $1 AND m.status = 'active' ORDER BY (SELECT o.account_type FROM core.organizations o WHERE o.id = m.org_id) = 'individual' LIMIT 1`, [email]))
     // Check a password even for unknown emails, so timing does not reveal who has an account.
     const ok = await passwordMatches(password, user?.password_hash ?? (await DUMMY))
-    if (!user || !ok) {
+    const failed = async (message: string) => {
       if (this.attempts.size > 10_000) this.attempts.clear()
       this.attempts.set(email, { count: tries && tries.until > now ? tries.count + 1 : 1, until: tries && tries.until > now ? tries.until : now + WINDOW_MS })
-      throw new UnauthorizedException('Email or password is incorrect')
+      if (user) await this.db.system((tx) => tx.rows(`INSERT INTO core.sign_ins (user_id, device, ok) VALUES ($1, $2, false)`, [user.id, device ?? null]))
+      return new UnauthorizedException(message)
+    }
+    if (!user || !ok) throw await failed('Email or password is incorrect')
+    if (user.totp_on) {
+      if (!code) throw new HttpException({ message: 'Enter the code from your authenticator app', needCode: true }, 401)
+      if (!(await this.useCode(user.id, code))) throw new HttpException({ message: (await failed('That code is not right')).message, needCode: true }, 401)
     }
     this.attempts.delete(email)
-    return { token: await this.db.system((tx) => this.startSession(tx, user.id, user.org_id)) }
+    return { token: await this.db.system(async (tx) => {
+      await tx.rows(`INSERT INTO core.sign_ins (user_id, device, ok) VALUES ($1, $2, true)`, [user.id, device ?? null])
+      return this.startSession(tx, user.id, user.org_id, device)
+    }) }
+  }
+
+  /** A code works once: an app code by its time step, a backup code by being removed. */
+  private useCode(userId: string, code: string): Promise<boolean> {
+    return this.db.system(async (tx) => {
+      const u = await tx.row(`SELECT totp_sealed, totp_step FROM core.users WHERE id = $1 FOR UPDATE`, [userId])
+      const clean = code.replace(/[\s-]/g, '').toUpperCase()
+      const step = u?.totp_sealed ? matchStep(unseal<string>(u.totp_sealed, userId), clean, Date.now(), Number(u.totp_step ?? -1)) : undefined
+      if (step !== undefined) return !!(await tx.row(`UPDATE core.users SET totp_step = $2 WHERE id = $1 RETURNING id`, [userId, step]))
+      return !!(await tx.row(`UPDATE core.users SET backup_codes = array_remove(backup_codes, $2) WHERE id = $1 AND $2 = ANY (backup_codes) RETURNING id`, [userId, hashToken(clean)]))
+    })
+  }
+  /** Gives a key and backup codes. Sign-in does not ask for them until a first code proves the app has the key. */
+  async startTwoStep(me: Actor<OrgKind>): Promise<{ link: string; secret: string }> {
+    const secret = newSecret(), codes = Array.from({ length: 8 }, () => randomBytes(5).toString('hex').toUpperCase())
+    const u = await this.db.system(async (tx) => {
+      const row = await must(tx.row(`SELECT email, totp_on FROM core.users WHERE id = $1 FOR UPDATE`, [me.userId]), 'Account')
+      if (row.totp_on) throw new RuleError('Two-step sign-in is already on')
+      await tx.rows(`UPDATE core.users SET totp_sealed = $2, totp_step = NULL, backup_codes = $3 WHERE id = $1`, [me.userId, seal(secret, me.userId), codes.map(hashToken)])
+      return row
+    })
+    return { link: `otpauth://totp/Partner%20Platform:${encodeURIComponent(u.email)}?secret=${secret}&issuer=Partner%20Platform`, secret: `Key: ${secret}. Backup codes, each works once: ${codes.join(' ')}` }
+  }
+  async confirmTwoStep(me: Actor<OrgKind>, code: string): Promise<void> {
+    if (!(await this.useCode(me.userId, code))) throw new RuleError('That code is not right. Check the key in your app.')
+    await this.db.system((tx) => tx.rows(`UPDATE core.users SET totp_on = true WHERE id = $1 AND totp_sealed IS NOT NULL`, [me.userId]))
+  }
+  async stopTwoStep(me: Actor<OrgKind>, password: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      const u = await must(tx.row(`SELECT password_hash FROM core.users WHERE id = $1`, [me.userId]), 'Account')
+      if (!(await passwordMatches(password, u.password_hash))) throw new RuleError('That password is not right')
+      await tx.rows(`UPDATE core.users SET totp_on = false, totp_sealed = NULL, totp_step = NULL, backup_codes = '{}' WHERE id = $1`, [me.userId])
+    })
+  }
+
+  // Devices ---------------------------------------------------------------------------
+  security(userId: string, token: string) {
+    return this.db.system(async (tx) => ({
+      twoStep: !!(await tx.row(`SELECT totp_on FROM core.users WHERE id = $1`, [userId]))?.totp_on,
+      sessions: await tx.rows(`SELECT id, device, created_at, token_hash = $2 AS here FROM core.sessions WHERE user_id = $1 AND expires_at > now() ORDER BY created_at DESC`, [userId, hashToken(token)]),
+      signIns: await tx.rows(`SELECT id::int, at, device, ok FROM core.sign_ins WHERE user_id = $1 ORDER BY at DESC LIMIT 20`, [userId]),
+    }))
+  }
+  async endSession(userId: string, id: string): Promise<void> {
+    await this.db.system((tx) => must(tx.row(`DELETE FROM core.sessions WHERE id = $1 AND user_id = $2 RETURNING id`, [id, userId]), 'Device'))
+  }
+  async endOtherSessions(userId: string, token: string): Promise<void> {
+    await this.db.system((tx) => tx.rows(`DELETE FROM core.sessions WHERE user_id = $1 AND token_hash <> $2`, [userId, hashToken(token)]))
+  }
+  /** Everything held about the person themselves, to keep or take elsewhere. */
+  myData(userId: string) {
+    return this.db.system(async (tx) => ({
+      profile: await tx.row(`SELECT name, email, phone, address, date_of_birth, notify_email, created_at, email_verified_at FROM core.users WHERE id = $1`, [userId]),
+      accounts: await tx.rows(`SELECT o.name, o.kind, o.account_type, m.role, m.joined_at FROM core.memberships m JOIN core.organizations o ON o.id = m.org_id WHERE m.user_id = $1`, [userId]),
+      signIns: await tx.rows(`SELECT at, device, ok FROM core.sign_ins WHERE user_id = $1 ORDER BY at DESC`, [userId]),
+      referralsRegistered: await tx.rows(`SELECT company_name, country, submitted_at FROM core.leads WHERE created_by = $1 ORDER BY submitted_at`, [userId]),
+      notesWritten: await tx.rows(`SELECT body, created_at FROM core.comments WHERE user_id = $1 ORDER BY created_at`, [userId]),
+    }))
   }
 
   async logout(token: string): Promise<void> {
@@ -341,9 +430,9 @@ export class IdentityService {
     return r && { userId: r.id, userName: r.name, orgId: r.org_id, orgName: r.org_name, kind: r.kind, role: r.role }
   }
 
-  private async startSession(tx: Tx, userId: string, orgId: string): Promise<string> {
+  private async startSession(tx: Tx, userId: string, orgId: string, device?: string): Promise<string> {
     const token = randomBytes(32).toString('base64url')
-    await tx.rows(`INSERT INTO core.sessions (token_hash, user_id, org_id, expires_at) VALUES ($1, $2, $3, now() + make_interval(days => $4))`, [hashToken(token), userId, orgId, SESSION_DAYS])
+    await tx.rows(`INSERT INTO core.sessions (token_hash, user_id, org_id, expires_at, device) VALUES ($1, $2, $3, now() + make_interval(days => $4), $5)`, [hashToken(token), userId, orgId, SESSION_DAYS, device ?? null])
     return token
   }
 
@@ -353,7 +442,7 @@ export class IdentityService {
       const org = await must(tx.row(`SELECT status, kind FROM core.organizations WHERE id = $1 FOR UPDATE`, [orgId]), 'Organization')
       if (org.kind === 'platform' || orgId === HOUSE) throw new RuleError('This organization cannot be changed')
       if (status === 'suspended' && !reason) throw new RuleError('Give a reason for the suspension')
-      await tx.rows(`UPDATE core.organizations SET status = $2 WHERE id = $1`, [orgId, status])
+      await tx.rows(`UPDATE core.organizations SET status = $2, status_reason = $3, reactivation_asked_at = NULL, close_asked_at = CASE WHEN $2 = 'active' THEN NULL ELSE close_asked_at END WHERE id = $1`, [orgId, status, status === 'suspended' ? reason : null])
       const admins = await tx.rows(`SELECT u.id, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 AND m.role IN ('owner', 'admin')`, [orgId])
       for (const a of admins) await queueEmail(tx, { to: a.email, orgId, template: 'update', values: { title: status === 'active' ? 'Your account is approved' : 'Your account is suspended. Please contact us.' } })
       await recordEvent(tx, actor, { type: 'organization.status_changed', subject: ['organization', orgId], summary: `Organization ${status === 'active' ? 'approved' : 'suspended'}`, details: { from: org.status, to: status, reason } })
