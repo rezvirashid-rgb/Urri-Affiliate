@@ -26,7 +26,7 @@ import { limit } from '../shared/limits.ts'
 const Rating = z.object({ stars: z.number().int().min(1).max(5), comment: optionalText(1000) })
 const Request = z.object({ kind: z.enum(['support', 'expansion', 'change', 'cancel', 'renewal', 'privacy', 'other']), subject: text(200), body: text(5000), priority, orderId: uuid.optional(), dealId: uuid.optional() })
   .refine((r) => r.orderId || (r.kind !== 'change' && r.kind !== 'cancel'), { path: ['orderId'], message: 'Choose the order' })
-const More = z.object({ quantity: z.number().int().min(1).max(100_000) })
+const More = z.object({ quantity: z.number().int().min(1).max(100_000) , optionId: z.uuid().optional() })
 const Consent = z.object({ email: z.boolean().optional(), phone: z.boolean().optional(), whatsapp: z.boolean().optional() })
 
 /** The customer's own pages. A private link or the customer's account is the key, and every record is looked up through the customer's own views first. */
@@ -109,6 +109,7 @@ export class PortalController {
   @Get('progress') async progress(@Key() key: PortalKey) {
     const v = await this.portal.visitor(key)
     const mine = await this.view(v, async (tx) => ({ orders: (await tx.rows(`SELECT id FROM customer_api.account_orders`)).map((r) => r.id), invoices: (await tx.rows(`SELECT id FROM customer_api.account_invoices`)).map((r) => r.id) }))
+    const addons = await this.db.system((tx) => tx.rows(`SELECT o.id AS order_id, a.id, a.name FROM core.orders o JOIN core.product_options a ON a.product_id = o.product_id AND a.active AND a.recurring WHERE o.id = ANY ($1) ORDER BY a.name`, [mine.orders]))
     const answered = (await this.db.system((tx) => tx.rows(`SELECT order_id FROM core.recommendations WHERE order_id = ANY ($1)`, [mine.orders]))).map((r) => r.order_id as string)
     return this.db.system(async (tx) => {
       const cancellations = await tx.rows(`SELECT t.id, o.ref, t.created_at AS asked, t.first_reply_at AS answered, (SELECT min(e.at) FROM core.domain_events e WHERE e.type = 'order.cancelled' AND e.subject_id = o.id) AS cancelled, t.resolved_at AS closed, t.resolution
@@ -116,7 +117,7 @@ export class PortalController {
       const refunds = await tx.rows(`SELECT r.id, i.ref, r.amount_minor AS amount, i.currency, r.created_at AS approved, g.state, g.at FROM core.refunds r JOIN core.payments p ON p.id = r.payment_id JOIN core.invoices i ON i.id = p.invoice_id LEFT JOIN core.gateway_refunds g ON g.refund_id = r.id
         WHERE i.id = ANY ($1) ORDER BY r.created_at DESC`, [mine.invoices])
       return {
-        answered,
+        answered, addons,
         items: [
           ...cancellations.map((c) => ({ title: `Cancellation of ${c.ref}`, note: c.closed ? c.resolution : null, steps: [['You asked', c.asked], ['We answered', c.answered], ['Order cancelled', c.cancelled], ['Request closed', c.closed]].map(([label, at]) => ({ label, at: at ?? null })) })),
           ...refunds.map((r) => ({ title: `Refund of ${formatMoney(r.amount, r.currency)} on ${r.ref}`, note: r.state === 'failed' ? 'The payment company did not take it. We are sending it another way.' : null,
@@ -127,13 +128,13 @@ export class PortalController {
   }
   @Post('orders/:id/more/price') @HttpCode(200) async morePrice(@Key() key: PortalKey, @Id() id: string, @Input(More) b: z.infer<typeof More>) {
     await this.own(key, 'account_orders', id, 'Order')
-    const c = await this.orders.moreUsers(id, b.quantity)
-    return { text: `${formatMoney(c.now, c.currency)} now, for ${c.days} of ${c.of} days. From ${c.from.toISOString().slice(0, 10)}, ${formatMoney(c.later, c.currency)} each period for the added users.`, amount: String(c.now) }
+    const c = await this.orders.moreUsers(id, b.quantity, undefined, b.optionId)
+    return { text: `${formatMoney(c.now, c.currency)} now, for ${c.days} of ${c.of} days. From ${c.from.toISOString().slice(0, 10)}, ${formatMoney(c.later, c.currency)} each period for what you add.`, amount: String(c.now) }
   }
-  @Post('orders/:id/more') @HttpCode(204) async more(@Key() key: PortalKey, @Id() id: string, @Input(More.extend({ expected: z.string().regex(/^\d{1,15}$/) })) b: { quantity: number; expected: string }) {
+  @Post('orders/:id/more') @HttpCode(204) async more(@Key() key: PortalKey, @Id() id: string, @Input(More.extend({ expected: z.string().regex(/^\d{1,15}$/) })) b: { quantity: number; expected: string; optionId?: string }) {
     await this.own(key, 'account_orders', id, 'Order')
     await limit(`more:${id}`, 5, 60)
-    await this.orders.moreUsers(id, b.quantity, BigInt(b.expected))
+    await this.orders.moreUsers(id, b.quantity, BigInt(b.expected), b.optionId)
   }
   @Post('steps/:id/done') @HttpCode(204) async step(@Key() key: PortalKey, @Id() id: string) { const { row } = await this.own(key, 'onboarding_steps', id, 'Step'); await must(Promise.resolve(row.yours ? row : undefined), 'Step'); await this.orders.finishStep('customer', id) }
 

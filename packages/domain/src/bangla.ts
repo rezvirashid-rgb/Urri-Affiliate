@@ -4,6 +4,10 @@
  * The wording still needs a native speaker's check.
  */
 const LINES = `
+Add an add-on|অ্যাড-অন যোগ করুন
+Add-on|অ্যাড-অন
+How many|কতটি
+Agree and add|রাজি, যোগ করুন
 Waiting for your answer|আপনার উত্তরের অপেক্ষায়
 Your answer|আপনার উত্তর
 Accept quote|কোটেশন গ্রহণ করুন

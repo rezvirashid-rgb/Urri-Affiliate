@@ -51,6 +51,7 @@ export async function Portal({ token, top }: { token: string; top?: ReactNode })
         <p>Quantity {o.quantity}, {o.billing === 'one_time' ? 'one payment' : `billed every ${o.billing === 'monthly' ? 'month' : 'year'}`}{o.renews_at ? `, next period starts ${day(o.renews_at)}` : ''}</p>
         <Steps steps={p.steps.filter((s: Row) => s.order_id === o.id)} base={`${api}/steps`} others="we do this for you" />
         {o.status === 'active' && o.billing !== 'one_time' && <MoreUsers path={`${api}/orders/${o.id}/more`} />}
+        {o.status === 'active' && o.billing !== 'one_time' && progress.addons.some((a: Row) => a.order_id === o.id) && <MoreUsers path={`${api}/orders/${o.id}/more`} addon={progress.addons.filter((a: Row) => a.order_id === o.id)} />}
         {o.status === 'active' && <Change api={api} here={here} o={o} asked={p.tickets.find((t: Row) => t.order_id === o.id && t.status !== 'resolved' && ['expansion', 'change', 'cancel'].includes(t.kind))} />}
         {o.stars ? <p>Your rating: <Stars v={o.stars} /></p> : o.delivered_at && <Rate path={`${api}/orders/${o.id}/rating`} />}{o.delivered_at && !progress.answered.includes(o.id) && <Recommend path={`${api}/orders/${o.id}/recommend`} />}</li>)}</ul>}</section>
       <section id="demos"><h2>Meetings</h2>{p.demos.length === 0 ? <Empty>No meetings yet.</Empty> : <ul className="review">{p.demos.map((d: Row) => <li key={d.id}>

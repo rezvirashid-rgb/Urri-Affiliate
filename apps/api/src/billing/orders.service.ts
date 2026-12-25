@@ -11,7 +11,7 @@ import { type Actor, Clock, closeTask, Db, must, openTask, queueEmail, recordEve
 
 const PAYMENT_DAYS = 7
 
-interface Part { start: Date; days: number; of: number; priceId: string; orderId: string; quoteId: string | null }
+interface Part { start: Date; days: number; of: number; priceId: string; orderId: string; quoteId: string | null; line?: Row | null }
 
 @Injectable()
 export class OrdersService {
@@ -54,9 +54,9 @@ export class OrdersService {
     const entity = await entityFor(tx, country, p.currency)
     const customerToken = randomBytes(32).toString('base64url')
     const order = await must(tx.row(
-      `INSERT INTO core.orders (opportunity_id, entity_id, customer_id, product_id, offer_id, price_version_id, kind, billing, currency, quantity, tax_bps, starts_at, customer_token_hash, quote_id, part_days, period_days, added_to)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *`,
-      [deal.id, entity.id, deal.customer_id, input.productId, p.offer_id, input.part?.priceId ?? input.quote?.price_version_id ?? p.price_id, input.kind, p.billing, p.currency, input.quantity, input.taxBps, input.part?.start ?? this.clock.now(), hashToken(customerToken), input.part ? input.part.quoteId : input.quote?.id ?? null, input.part?.days ?? null, input.part?.of ?? null, input.part?.orderId ?? null]), 'Order')
+      `INSERT INTO core.orders (opportunity_id, entity_id, customer_id, product_id, offer_id, price_version_id, kind, billing, currency, quantity, tax_bps, starts_at, customer_token_hash, quote_id, part_days, period_days, added_to, added_line)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING *`,
+      [deal.id, entity.id, deal.customer_id, input.productId, p.offer_id, input.part?.priceId ?? input.quote?.price_version_id ?? p.price_id, input.kind, p.billing, p.currency, input.quantity, input.taxBps, input.part?.start ?? this.clock.now(), hashToken(customerToken), input.part ? input.part.quoteId : input.quote?.id ?? null, input.part?.days ?? null, input.part?.of ?? null, input.part?.orderId ?? null, input.part?.line ?? null]), 'Order')
     // "Customer: Send your staff list" is the customer's step. Every other step is the company's.
     for (const [i, step] of (p.onboarding as string[]).entries()) {
       const mine = /^customer:\s*(.+)$/i.exec(step)
@@ -71,12 +71,18 @@ export class OrdersService {
    * More users on a running subscription. They join the same billing dates, pay for the days left now,
    * and the full amount from the next period. Without `agreed`, only says what it would cost.
    */
-  async moreUsers(orderId: string, quantity: number, agreed?: bigint): Promise<{ currency: string; now: bigint; later: bigint; days: number; of: number; from: Date; orderId?: string }> {
+  async moreUsers(orderId: string, quantity: number, agreed?: bigint, optionId?: string): Promise<{ currency: string; now: bigint; later: bigint; days: number; of: number; from: Date; orderId?: string }> {
     return this.db.system(async (tx) => {
       const o = await must(tx.row(`SELECT o.*, p.name, p.availability FROM core.orders o JOIN core.products p ON p.id = o.product_id WHERE o.id = $1 FOR UPDATE OF o`, [orderId]), 'Order')
       if (o.status !== 'active' || o.billing === 'one_time' || o.periods_billed < 1) throw new RuleError('Users can be added to a running subscription only')
       // A quote with one line keeps its price and discount. One with options needs the team to say what is added.
-      if (o.quote_id && (await must(tx.row(`SELECT jsonb_array_length(lines) AS n FROM core.quotes WHERE id = $1`, [o.quote_id]), 'Quote')).n !== 1) throw new RuleError('This order has several items. Ask us and we send you the new price.')
+      let added = o.added_line as Row | null
+      if (optionId) {
+        const a = await must(tx.row(`SELECT name, unit_price_minor, unit_net_minor, recurring FROM core.product_options WHERE id = $1 AND product_id = $2 AND active`, [optionId, o.product_id]), 'Add-on')
+        if (!a.recurring) throw new RuleError('Ask us about this one and we send you the price')
+        added = { name: a.name, unitPriceMinor: String(a.unit_price_minor), unitNetMinor: a.unit_net_minor === null ? null : String(a.unit_net_minor) }
+      }
+      if (!added && o.quote_id && (await must(tx.row(`SELECT jsonb_array_length(lines) AS n FROM core.quotes WHERE id = $1`, [o.quote_id]), 'Quote')).n !== 1) throw new RuleError('This order has several items. Ask us and we send you the new price.')
       if (o.availability !== 'active') throw new RuleError('This product is not taking new users just now')
       const now = this.clock.now(), step = o.billing === 'annual' ? 12 : 1
       if (await tx.row(`SELECT 1 FROM core.invoices WHERE order_id = $1 AND status = 'open' AND due_at < $2`, [o.id, now])) throw new RuleError('Pay the invoice that is overdue first')
@@ -86,7 +92,8 @@ export class OrdersService {
       const start = addMonths(o.starts_at, n * step), end = addMonths(o.starts_at, (n + 1) * step), day = 86_400_000
       const of = Math.round((end.getTime() - start.getTime()) / day), days = Math.min(of, Math.max(1, Math.ceil((end.getTime() - now.getTime()) / day)))
       const offer = await must(tx.row(`SELECT f.* FROM core.current_sources s JOIN core.supplier_offers f ON f.id = s.offer_id WHERE s.product_id = $1`, [o.product_id]), 'Offer')
-      const { lines, discountBps } = await this.linesOf(tx, { ...o, quantity, added_to: o.id }, offer)
+      if (offer.pricing_model === 'net' && added && added.unitNetMinor === null) throw new RuleError('Ask us about this one and we send you the price')
+      const { lines, discountBps } = await this.linesOf(tx, { ...o, quantity, added_to: o.id, added_line: added }, offer)
       const full = priceLines({ lines, discountBps, terms: termsOf(offer), first: true }).baseMinor
       const later = priceLines({ lines, discountBps, terms: termsOf(offer), first: false }).baseMinor
       const cost = { currency: o.currency as string, now: invoiceTotals((full * BigInt(days) + BigInt(of) / 2n) / BigInt(of), o.tax_bps).totalMinor, later: invoiceTotals(later, o.tax_bps).totalMinor, days, of, from: end }
@@ -94,7 +101,7 @@ export class OrdersService {
       if (agreed !== cost.now) throw new RuleError('The price changed while you were deciding. Check the new amount.')
       const deal = await this.deal(tx, o.opportunity_id)
       const lead = await must(tx.row(`SELECT country FROM core.leads WHERE id = $1`, [deal.lead_id]), 'Lead')
-      const made = await this.createOrder(tx, 'customer', deal, lead.country, { productId: o.product_id, quantity, taxBps: o.tax_bps, kind: 'upsell', part: { start, days, of, priceId: o.price_version_id, orderId: o.id, quoteId: o.quote_id } })
+      const made = await this.createOrder(tx, 'customer', deal, lead.country, { productId: o.product_id, quantity, taxBps: o.tax_bps, kind: 'upsell', part: { start, days, of, priceId: o.price_version_id, orderId: o.id, quoteId: added ? null : o.quote_id, line: added } })
       return { ...cost, orderId: made.orderId }
     })
   }
@@ -128,6 +135,11 @@ export class OrdersService {
 
   private async linesOf(tx: Tx, order: Row, offer: Row): Promise<{ lines: Line[]; discountBps: number }> {
     const net = offer.pricing_model === 'net' ? offer.net_price_minor as bigint : null
+    // An add-on put on later is one line of its own, at the price agreed then.
+    if (order.added_line) {
+      const a = order.added_line
+      return { discountBps: 0, lines: [{ name: a.name, quantity: order.quantity, unitPriceMinor: BigInt(a.unitPriceMinor), unitNetMinor: net === null ? null : BigInt(a.unitNetMinor), recurring: true }] }
+    }
     if (order.quote_id) {
       const q = await must(tx.row(`SELECT lines, discount_bps FROM core.quotes WHERE id = $1`, [order.quote_id]), 'Quote')
       // The product line follows the company that supplies it today. Options keep the net price that was quoted.

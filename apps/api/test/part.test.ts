@@ -41,6 +41,33 @@ describe('adding users part-way through a period', () => {
   })
 })
 
+describe('putting an add-on on a running subscription', () => {
+  const h = new Harness()
+  const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params)) as Promise<any[]>
+  beforeAll(() => h.start('partner_platform_test_part_addon'))
+  afterAll(() => h.stop())
+
+  it('charges the days left now and keeps the agreed price at renewal', async () => {
+    const product = await h.product()
+    const partner = await h.partnerFor(product.id)
+    const sale = await h.win(await h.deal(partner, product.id))
+    await h.pay(sale.customerToken)
+    const [o] = await sql(`SELECT * FROM core.orders WHERE id = $1`, [sale.orderId])
+    const [option] = await sql(`INSERT INTO core.product_options (product_id, name, unit_price_minor, unit_net_minor, recurring) VALUES ($1, 'Reporting pack', 1000, 400, true) RETURNING id`, [o.product_id])
+    h.now = new Date(o.starts_at.getTime())
+    const [customer] = await sql(`SELECT customer_id FROM core.orders WHERE id = $1`, [o.id])
+    const token = (await h.db.system((tx) => portalLink(tx, customer.customer_id, partner.id, h.now))).split('/c/')[1]
+    const path = `/portal/${token}/orders/${o.id}/more`
+    const price = (await h.call('POST', `${path}/price`, { quantity: 2, optionId: option.id })).body as Json
+    expect((await h.call('POST', path, { quantity: 2, optionId: option.id, expected: price.amount })).status).toBe(204)
+    await sql(`UPDATE core.product_options SET unit_price_minor = 9999 WHERE id = $1`, [option.id])
+    h.now = new Date(o.starts_at.getTime() + 33 * 86_400_000)
+    await h.sweep()
+    const bills = await sql(`SELECT i.base_minor::int AS base FROM core.orders x JOIN core.invoices i ON i.order_id = x.id WHERE x.added_to = $1 ORDER BY i.period_no`, [o.id])
+    expect(bills.map((b) => b.base)).toEqual([2000, 2000])
+  })
+})
+
 describe('adding users to an order that came from a quote', () => {
   const h = new Harness()
   const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params)) as Promise<any[]>
