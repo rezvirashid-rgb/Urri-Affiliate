@@ -4,6 +4,143 @@
  * The wording still needs a native speaker's check.
  */
 const LINES = `
+Waiting for your answer|আপনার উত্তরের অপেক্ষায়
+Your answer|আপনার উত্তর
+Accept quote|কোটেশন গ্রহণ করুন
+Your full name|আপনার পুরো নাম
+Your role|আপনার পদবি
+I may decide this for|আমি সিদ্ধান্ত নিতে পারি:
+, and I accept this quote and its terms.|-এর পক্ষে, এবং আমি এই কোটেশন ও শর্ত গ্রহণ করছি।
+Decline|প্রত্যাখ্যান
+Decline quote|কোটেশন প্রত্যাখ্যান করুন
+What would need to change?|কী বদলাতে হবে?
+Accepted. Your order has started.|গ্রহণ করা হয়েছে। আপনার অর্ডার শুরু হয়েছে।
+Thank you. Your payment has been received.|ধন্যবাদ। আপনার পেমেন্ট পাওয়া গেছে।
+The payment was not completed. You can try again. If money left your account, it will show here within a few minutes.|পেমেন্ট সম্পন্ন হয়নি। আবার চেষ্টা করতে পারেন। আপনার অ্যাকাউন্ট থেকে টাকা কেটে থাকলে কয়েক মিনিটের মধ্যে এখানে দেখা যাবে।
+Opening the payment page|পেমেন্ট পাতা খোলা হচ্ছে
+Payment|পেমেন্ট
+No invoices yet.|এখনও কোনো ইনভয়েস নেই।
+Wed {}|বুধ {}
+Thu {}|বৃহস্পতি {}
+Fri {}|শুক্র {}
+Sat {}|শনি {}
+Sun {}|রবি {}
+Mon {}|সোম {}
+Tue {}|মঙ্গল {}
+Ask|জিজ্ঞাসা
+Hello, {}|হ্যালো, {}
+Your questions, quotes, orders and support in one place.|আপনার প্রশ্ন, কোটেশন, অর্ডার ও সহায়তা এক জায়গায়।
+Your questions|আপনার প্রশ্ন
+, quote requested|, কোটেশন চাওয়া হয়েছে
+Our team will answer you.|আমাদের দল আপনাকে উত্তর দেবে।
+Your advisor is|আপনার পরামর্শদাতা
+at|,
+looks after your account.|আপনার অ্যাকাউন্ট দেখাশোনা করেন।
+Waiting for you|আপনার জন্য অপেক্ষায়
+Pay invoice {}, {}, due {}|ইনভয়েস {} পরিশোধ করুন, {}, শেষ তারিখ {}
+Read and answer quote {}|কোটেশন {} পড়ে উত্তর দিন
+Delivered {}|সরবরাহ হয়েছে {}
+, sold by|, বিক্রেতা
+, next period starts {}|, পরের মেয়াদ শুরু {}
+Add users|ব্যবহারকারী যোগ করুন
+How many more|আরও কতজন
+Show the price|দাম দেখুন
+You asked us to change or stop this.|আপনি এটি বদলাতে বা বন্ধ করতে বলেছেন।
+See the answer|উত্তর দেখুন
+Your rating:|আপনার রেটিং:
+Would you recommend us?|আপনি কি আমাদের সুপারিশ করবেন?
+How likely, from 0 (not at all) to 10 (certainly)|সম্ভাবনা কতটা, ০ (একেবারেই না) থেকে ১০ (অবশ্যই)
+Choose|বেছে নিন
+Why?|কেন?
+Send answer|উত্তর পাঠান
+Join the meeting|মিটিংয়ে যোগ দিন
+add to calendar|ক্যালেন্ডারে যোগ করুন
+Cancel this meeting|এই মিটিং বাতিল করুন
+Book a meeting|মিটিং ঠিক করুন
+Send us a document|আমাদের একটি নথি পাঠান
+Quote|কোটেশন
+, until|, মেয়াদ
+, until {}|, মেয়াদ {}
+Total|মোট
+Write a message|বার্তা লিখুন
+Ask for help|সাহায্য চান
+Help with my order|আমার অর্ডার নিয়ে সাহায্য
+My renewal|আমার নবায়ন
+My personal data|আমার ব্যক্তিগত তথ্য
+How we may contact you|আমরা কীভাবে যোগাযোগ করতে পারি
+Not decided|ঠিক করা হয়নি
+Save choices|পছন্দ সংরক্ষণ করুন
+Recommend us|আমাদের সুপারিশ করুন
+Know a business that needs one of our products?|এমন কোনো প্রতিষ্ঠান চেনেন যার আমাদের পণ্য দরকার?
+Introduce a business|একটি প্রতিষ্ঠানের পরিচয় দিন
+What do you need?|আপনার কী দরকার?
+I would like a demo.|আমি একটি ডেমো চাই।
+I would like a quote.|আমি একটি কোটেশন চাই।
+This person agreed that you may contact them about this product.|এই পণ্য নিয়ে যোগাযোগ করতে এই ব্যক্তি সম্মতি দিয়েছেন।
+Send introduction|পরিচয় পাঠান
+Prices repeat|দাম বারবার প্রযোজ্য
+until you cancel. Use “Change or cancel” at your order.|আপনি বাতিল না করা পর্যন্ত। অর্ডারে “বদল বা বাতিল” ব্যবহার করুন।
+handles your payments.|আপনার পেমেন্ট পরিচালনা করে।
+Ask or get a quote|জিজ্ঞাসা করুন বা কোটেশন নিন
+Tell us what you need. The answer comes by email and appears in your account.|আপনার কী দরকার বলুন। উত্তর ইমেইলে আসবে এবং আপনার অ্যাকাউন্টেও দেখা যাবে।
+You may contact me about this product.|এই পণ্য নিয়ে আমার সঙ্গে যোগাযোগ করতে পারেন।
+Company and team|কোম্পানি ও দল
+Everyone in your team sees the same questions, quotes, orders and invoices.|আপনার দলের সবাই একই প্রশ্ন, কোটেশন, অর্ডার ও ইনভয়েস দেখেন।
+Colleague|সহকর্মী
+An admin can also change the company and the team|অ্যাডমিন কোম্পানি ও দলও বদলাতে পারেন
+Saved products|সংরক্ষিত পণ্য
+Products you kept to look at again.|পরে আবার দেখার জন্য রাখা পণ্য।
+See all products|সব পণ্য দেখুন
+, or|, অথবা
+compare the saved ones|সংরক্ষিত পণ্য তুলনা করুন
+Your talks with|আপনার কথোপকথন:
+and your advisor. You can also answer our emails.|ও আপনার পরামর্শদাতা। আমাদের ইমেইলের উত্তরও দিতে পারেন।
+Back to your overview|সারসংক্ষেপে ফিরে যান
+All orders and invoices|সব অর্ডার ও ইনভয়েস
+All orders and quotes|সব অর্ডার ও কোটেশন
+Back to your orders|আপনার অর্ডারে ফিরে যান
+Invoice {}|ইনভয়েস {}
+Quote {}|কোটেশন {}
+for|প্রাপক:
+Sold by|বিক্রেতা
+Your advisor|আপনার পরামর্শদাতা
+Period|মেয়াদ
+Payment {}|পেমেন্ট {}
+Item|বিবরণ
+Price each|একক দাম
+Subtotal|উপমোট
+Discount|ছাড়
+Tax|কর
+Tax, {}|কর, {}
+Test mode. No real money moves on this page.|পরীক্ষামূলক ব্যবস্থা। এই পাতায় আসল টাকা লেনদেন হয় না।
+Pay now|এখনই পরিশোধ করুন
+We are working on it|আমরা কাজ করছি
+Data import|তথ্য আমদানি
+After the first payment you pay|প্রথম পেমেন্টের পর আপনি দেবেন
+before tax, until you cancel.|করের আগে, বাতিল না করা পর্যন্ত।
+Billed every month. Cancel with 30 days of notice.|প্রতি মাসে বিল হয়। ৩০ দিনের নোটিশে বাতিল করা যায়।
+Accepted by|গ্রহণ করেছেন
+, on|, তারিখ
+Record of the accepted terms:|গৃহীত শর্তের রেকর্ড:
+See your order and first invoice|আপনার অর্ডার ও প্রথম ইনভয়েস দেখুন
+Order {} for {}|অর্ডার {}, প্রাপক {}
+Questions about this order? Contact {} or {}.|এই অর্ডার নিয়ে প্রশ্ন? {} অথবা {}-এর সঙ্গে যোগাযোগ করুন।
+Received {}|পাওয়া গেছে {}
+Monday {}|সোমবার {}
+Tuesday {}|মঙ্গলবার {}
+Wednesday {}|বুধবার {}
+Thursday {}|বৃহস্পতিবার {}
+Friday {}|শুক্রবার {}
+Saturday {}|শনিবার {}
+Sunday {}|রবিবার {}
+Alerts on this device|এই ডিভাইসে সতর্কবার্তা
+Turn alerts on|সতর্কবার্তা চালু করুন
+Turn alerts off|সতর্কবার্তা বন্ধ করুন
+What would I earn?|আমি কত আয় করব?
+Work it out|হিসাব করুন
+Payments the customer makes|গ্রাহক কতবার পরিশোধ করবেন
+Your level: {}|আপনার স্তর: {}
+A level never changes commission you have agreed or earned.|স্তর আপনার সম্মত বা অর্জিত কমিশন কখনো বদলায় না।
 Home|হোম
 new|নতুন
 Getting started|শুরু করা
@@ -1100,7 +1237,7 @@ export function addBangla(lines: string): void {
   patterns.sort((a, b) => b[0].source.length - a[0].source.length)
 }
 addBangla(LINES)
-const MONTHS: Record<string, string> = { January: 'জানুয়ারি', February: 'ফেব্রুয়ারি', March: 'মার্চ', April: 'এপ্রিল', June: 'জুন', July: 'জুলাই', August: 'আগস্ট', September: 'সেপ্টেম্বর', October: 'অক্টোবর', November: 'নভেম্বর', December: 'ডিসেম্বর' }
+const MONTHS: Record<string, string> = { January: 'জানুয়ারি', February: 'ফেব্রুয়ারি', March: 'মার্চ', April: 'এপ্রিল', June: 'জুন', July: 'জুলাই', August: 'আগস্ট', September: 'সেপ্টেম্বর', Sept: 'সেপ্টেম্বর', October: 'অক্টোবর', November: 'নভেম্বর', December: 'ডিসেম্বর' }
 // Country names come from the language data built into the browser and the server.
 const inEnglish = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' }), inBangla = new Intl.DisplayNames(['bn'], { type: 'region', fallback: 'none' })
 const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'

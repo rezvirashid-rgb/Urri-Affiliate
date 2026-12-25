@@ -1,5 +1,8 @@
 import type { Metadata } from 'next'
+import { Bangla } from '@/components/bangla.tsx'
 import { Form } from '@/components/form.tsx'
+import { Language } from '@/components/language.tsx'
+import { lang } from '@/lib/i18n.ts'
 import { PayResult, PayWays, type Way } from '@/components/pay.tsx'
 import { DealFacts, day, Head, Money, Status, Table } from '@/components/ui.tsx'
 import { load, PLATFORM, type Row } from '@/lib/api.ts'
@@ -12,6 +15,7 @@ export default async function Pay({ params, searchParams }: { params: Promise<{ 
     <div className="front">
       <div className="cover slim"><header><strong className="brand">{PLATFORM}</strong></header></div>
       <main className="inside">
+        <Language />{(await lang()) === 'bn' && <Bangla />}
         <Head title={order.product_name}>{`Order ${order.ref} for ${order.customer_name}`}</Head>
         <DealFacts rows={[['Sold by', order.seller_name], ['Made by', order.brand_name], ['Your advisor', order.partner_name], ['Quantity', String(order.quantity)], ['Delivery', order.delivered_at ? `Confirmed on ${day(order.delivered_at)}` : 'In progress']]} />
         <PayResult result={(await searchParams).payment} />
