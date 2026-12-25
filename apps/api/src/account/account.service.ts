@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import type { Tx } from '@app/db'
-import { addDays } from '@app/domain'
+import { addDays, formatMoney } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { FilesService, type Upload } from '../files/files.service.ts'
 import { planOf } from '../identity/identity.service.ts'
-import { type Actor, Clock, Db, must, notify, openTask, recordEvent, requireActive, RuleError } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, must, notify, openTask, recordEvent, requireActive, RuleError } from '../shared/core.ts'
 import { seal, unseal } from '../shared/secrets.ts'
 
 export interface ProfileInput { legalName?: string; businessType?: string; contactEmail?: string; contactPhone?: string; address?: string; representativeName?: string; representativeRole?: string; website?: string; about?: string; industries: string[]; segments: string[]; coverage: string[]; partnerType?: string; publicProfile: boolean }
@@ -12,7 +12,6 @@ export interface PayoutAccountInput { method: 'bank' | 'mobile_wallet'; holder: 
 
 /** Stores where an organization is paid. It is used only after the desk has checked it. */
 export async function saveAccount(tx: Tx, clock: Clock, me: Actor, org: { id: string; name: string }, a: PayoutAccountInput): Promise<void> {
-  await tx.rows(`UPDATE core.payout_accounts SET status = 'replaced' WHERE org_id = $1 AND status = 'submitted'`, [org.id])
   const row = await must(tx.row(`INSERT INTO core.payout_accounts (org_id, method, holder, institution, country, hint, details_encrypted, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
     [org.id, a.method, a.holder, a.institution, a.country, `…${a.accountNumber.slice(-4)}`, seal({ accountNumber: a.accountNumber, routing: a.routing ?? null }, org.id), me.userId]), 'Account')
   await openTask(tx, { key: `payout-account:${row.id}`, kind: 'verify_payout_account', title: `Check the payout account of ${org.name}`, dueAt: addDays(clock.now(), 2) })
@@ -72,8 +71,9 @@ export class AccountService {
     await this.db.system(async (tx) => {
       const a = await must(tx.row(`SELECT * FROM core.payout_accounts WHERE id = $1 FOR UPDATE`, [id]), 'Payout account')
       if (a.status !== 'submitted') throw new RuleError('This account has already been checked')
-      if (status === 'verified') await tx.rows(`UPDATE core.payout_accounts SET status = 'replaced' WHERE org_id = $1 AND status = 'verified'`, [a.org_id])
-      await tx.rows(`UPDATE core.payout_accounts SET status = $2, decided_by = $3 WHERE id = $1`, [id, status, me.userId])
+      // A supplier has one account, which we manage for them: the newly checked one takes over.
+      if (status === 'verified') await tx.rows(`UPDATE core.payout_accounts a SET status = 'replaced', is_default = false FROM core.organizations o WHERE o.id = a.org_id AND o.kind = 'supplier' AND a.org_id = $1 AND a.status = 'verified' AND a.id <> $2`, [a.org_id, id])
+      await tx.rows(`UPDATE core.payout_accounts SET status = $2, decided_by = $3, is_default = $2 = 'verified' AND NOT EXISTS (SELECT 1 FROM core.payout_accounts d WHERE d.org_id = $4 AND d.is_default) WHERE id = $1`, [id, status, me.userId, a.org_id])
       await tx.rows(`UPDATE core.tasks SET status = 'done', done_by = $2, done_at = now() WHERE dedupe_key = $1`, [`payout-account:${id}`, me.userId])
       await notify(tx, { orgId: a.org_id, action: 'money', title: status === 'verified' ? 'Your payout account is confirmed' : 'Your payout account could not be confirmed. Please check the details and send them again.', place: 'account', email: true })
       await recordEvent(tx, me, { type: `payout_account.${status}`, subject: ['organization', a.org_id], summary: `Payout account ${status}` })
@@ -90,13 +90,53 @@ export class AccountService {
   async setSchedule(me: Actor, schedule: 'automatic' | 'on_request'): Promise<void> {
     await this.db.system((tx) => tx.rows(`UPDATE core.organizations SET payout_schedule = $2 WHERE id = $1`, [me.orgId, schedule]))
   }
-  async requestPayout(me: Actor): Promise<void> {
+  async setDefaultAccount(me: Actor, id: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      const a = await must(tx.row(`SELECT status, institution FROM core.payout_accounts WHERE id = $1 AND org_id = $2 FOR UPDATE`, [id, me.orgId]), 'Payout account')
+      if (a.status !== 'verified') throw new RuleError('Only a confirmed account can be the default')
+      await tx.rows(`UPDATE core.payout_accounts SET is_default = false WHERE org_id = $1 AND is_default`, [me.orgId])
+      await tx.rows(`UPDATE core.payout_accounts SET is_default = true WHERE id = $1`, [id])
+      await notify(tx, { orgId: me.orgId, action: 'money', category: 'security', place: 'account', email: true, title: `${me.userName} changed the default payout account` })
+      await recordEvent(tx, me, { type: 'payout_account.default', subject: ['organization', me.orgId], summary: 'Default payout account changed', details: { institution: a.institution } })
+    })
+  }
+  async removeAccount(me: Actor, id: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      const a = await must(tx.row(`SELECT is_default FROM core.payout_accounts WHERE id = $1 AND org_id = $2 AND status <> 'removed' FOR UPDATE`, [id, me.orgId]), 'Payout account')
+      if (a.is_default && (await tx.row(`SELECT 1 FROM core.payout_accounts WHERE org_id = $1 AND status = 'verified' AND id <> $2`, [me.orgId, id]))) throw new RuleError('Choose another default account first')
+      if (await tx.row(`SELECT 1 FROM core.payout_requests WHERE account_id = $1 AND status = 'open' UNION ALL SELECT 1 FROM core.payouts WHERE account_id = $1 AND status = 'processing'`, [id])) throw new RuleError('A payment to this account is on the way')
+      await tx.rows(`UPDATE core.payout_accounts SET status = 'removed', is_default = false WHERE id = $1`, [id])
+      await recordEvent(tx, me, { type: 'payout_account.removed', subject: ['organization', me.orgId], summary: 'Payout account removed' })
+    })
+  }
+  /** Asks for everything that is ready, in one currency or in each, to the default account or a chosen one. */
+  async requestPayout(me: Actor, input: { currency?: string; accountId?: string } = {}): Promise<void> {
     await this.db.system(async (tx) => {
       await requireActive(tx, me)
-      if (!(await tx.row(`SELECT 1 FROM core.payables WHERE org_id = $1 AND status = 'payable' GROUP BY currency HAVING sum(amount_minor) > 0`, [me.orgId]))) throw new RuleError('There is nothing ready to be paid yet')
-      const r = await tx.row(`INSERT INTO core.payout_requests (org_id, created_by) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING id`, [me.orgId, me.userId])
-      if (!r) throw new RuleError('You already have an open payout request')
-      await openTask(tx, { key: `payout-request:${r.id}`, kind: 'payout_request', title: `${me.orgName} asked to be paid`, dueAt: addDays(this.clock.now(), 3) })
+      const ready = await tx.rows(`SELECT currency, sum(amount_minor)::bigint AS total FROM core.payables WHERE org_id = $1 AND status = 'payable' AND ($2::text IS NULL OR currency = $2) GROUP BY currency HAVING sum(amount_minor) > 0`, [me.orgId, input.currency ?? null])
+      if (ready.length === 0) throw new RuleError('There is nothing ready to be paid yet')
+      const account = input.accountId
+        ? await must(tx.row(`SELECT id FROM core.payout_accounts WHERE id = $1 AND org_id = $2 AND status = 'verified'`, [input.accountId, me.orgId]), 'Confirmed payout account')
+        : await tx.row(`SELECT id FROM core.payout_accounts WHERE org_id = $1 AND is_default AND status = 'verified'`, [me.orgId])
+      let asked = 0
+      for (const x of ready) {
+        const r = await tx.row(`INSERT INTO core.payout_requests (org_id, created_by, currency, account_id, amount_minor) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING id`, [me.orgId, me.userId, x.currency, account?.id ?? null, x.total])
+        if (!r) continue
+        asked++
+        await openTask(tx, { key: `payout-request:${r.id}`, kind: 'payout_request', title: `${me.orgName} asked to be paid ${formatMoney(x.total, x.currency)}`, dueAt: addDays(this.clock.now(), 3) })
+        await notify(tx, { orgId: me.orgId, action: 'money', place: 'money', title: `Withdrawal of ${formatMoney(x.total, x.currency)} requested` })
+      }
+      if (!asked) throw new RuleError('You already have an open payout request')
+    })
+  }
+  /** Only while nothing has been sent to the bank. The money never left the balance, so nothing has to move back. */
+  async cancelWithdrawal(me: Actor, id: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      const r = await must(tx.row(`SELECT status, payout_id FROM core.payout_requests WHERE id = $1 AND org_id = $2 FOR UPDATE`, [id, me.orgId]), 'Withdrawal')
+      if (r.status !== 'open' || r.payout_id) throw new RuleError('This withdrawal is already being processed and cannot be cancelled')
+      await tx.rows(`UPDATE core.payout_requests SET status = 'cancelled', cancelled_at = $2 WHERE id = $1`, [id, this.clock.now()])
+      await closeTask(tx, `payout-request:${id}`)
+      await recordEvent(tx, me, { type: 'payout_request.cancelled', subject: ['organization', me.orgId], summary: 'Withdrawal cancelled' })
     })
   }
 

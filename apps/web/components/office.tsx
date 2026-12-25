@@ -82,10 +82,12 @@ export async function Account({ base }: P) {
             <Field key={name} label={title}><input name={name} type={name === 'contactEmail' ? 'email' : 'text'} defaultValue={value ?? ''} /></Field>)}</>}
         <label className="check wide"><input type="checkbox" name="publicProfile:bool" defaultChecked={a.public_profile} /><span>Show my profile in the public list of sales partners.</span></label></Form>
         {a.public_profile && <p><Link href={`/partners/${a.ref}`}>See your public profile</Link></p>}</section>
-      <section><h2>Where we send your money</h2><Table cols={['Account', 'Country', 'Status']} empty="No account yet. We pay out only to an account we have checked." rows={payoutAccounts.map((x: Row) => [<><strong>{x.institution} {x.hint}</strong><small>{x.holder}</small></>, countryName(x.country), <Status key="s" v={x.status} label={x.status === 'submitted' ? 'Being checked' : undefined} />])} />
-        {money && <><Open label={payoutAccounts.length ? 'Use another account' : 'Add an account'}><Form to={{ path: '/account/payout-accounts', done: 'Saved. We check it before the next payout.' }} submit="Save account"><AccountFields country={a.country} /></Form></Open>
+      <section><h2>Where we send your money</h2><Table cols={['Account', 'Country', 'Status']} empty="No account yet. We pay out only to an account we have checked." rows={payoutAccounts.filter((x: Row) => x.status !== 'removed' && x.status !== 'replaced').map((x: Row) => [<><strong>{x.institution} {x.hint}</strong><small>{x.holder}{x.is_default ? '. Default account' : ''}</small>
+          {money && <div className="moves">{x.status === 'verified' && !x.is_default && <Form to={{ method: 'PUT', path: `/account/payout-accounts/${x.id}/default`, done: 'Default changed' }} submit="Make default" quiet />}
+            <Open label="Remove"><Form to={{ method: 'DELETE', path: `/account/payout-accounts/${x.id}`, done: 'Removed' }} submit="Yes, remove it" quiet /></Open></div>}</>, countryName(x.country), <Status key="s" v={x.status === 'blocked' ? 'rejected' : x.status} label={x.status === 'submitted' ? 'Being checked' : x.status === 'blocked' ? 'Blocked after failed payments' : undefined} />])} />
+        {money && <><Open label={payoutAccounts.length ? 'Add another account' : 'Add an account'}><Form to={{ path: '/account/payout-accounts', done: 'Saved. We check it before the next payout.' }} submit="Save account"><AccountFields country={a.country} /></Form></Open>
           <Form to={{ method: 'PUT', path: '/account/payout-schedule', done: 'Saved' }} submit="Save" quiet><Field label="When to pay"><select name="schedule" defaultValue={a.payout_schedule}><Choices from={[['automatic', 'With every payout run'], ['on_request', 'Only when I ask']]} /></select></Field></Form>
-          {a.payout_schedule === 'on_request' && <Form to={{ path: '/account/payout-requests', done: 'Asked. It joins the next payout run.' }} submit="Ask for a payout" quiet />}</>}</section>
+          {a.payout_schedule === 'on_request' && <p><small>Ask for a payout under Earnings.</small></p>}</>}</section>
     </div><div>
       <section><h2>Identity check</h2><p><Status v={a.verification === 'none' ? 'waiting' : a.verification} label={{ none: 'Not checked yet', submitted: 'We are checking your documents' }[a.verification as string]} /></p>{a.verification_note && <p>{a.verification_note}</p>}
         {documents.length > 0 && <ul className="bullets">{documents.map((d: Row) => <li key={d.id}>{d.label}, {day(d.created_at)}</li>)}</ul>}
@@ -103,14 +105,18 @@ export async function Account({ base }: P) {
   </>
 }
 
+const ABOUT: Record<string, string> = { referrals: 'Referrals and deals', earnings: 'Commissions', payments: 'Withdrawals and payouts', products: 'Product, price and terms changes', campaigns: 'Campaigns', team: 'Your team and role' }
 export async function Profile() {
-  const [user, safety] = await Promise.all([me().then((u) => u!), load('/auth/security')])
+  const [user, safety, notices] = await Promise.all([me().then((u) => u!), load('/auth/security'), load<Row[]>('/auth/notification-settings')])
   return <><Head title="Your profile">{user.email}</Head>
     <section><h2>About you</h2><Form to={{ method: 'PUT', path: '/auth/me', done: 'Saved' }} submit="Save"><Field label="Name"><input name="name" defaultValue={user.name} required /></Field><Field label="Phone"><input name="phone" type="tel" defaultValue={user.phone ?? ''} /></Field>
       <Field label="Date of birth"><input name="dateOfBirth" type="date" defaultValue={user.dateOfBirth ?? ''} /></Field><Field label="Address"><input name="address" autoComplete="street-address" defaultValue={user.address ?? ''} /></Field>
       <Field label="Notifications by email"><select name="notifyEmail:bool" defaultValue={String(user.notifyEmail)}><option value="true">Yes</option><option value="false">No, only here</option></select></Field></Form></section>
     {user.kind === 'partner' && !user.accounts.some((a) => a.accountType === 'individual') && <section><h2>Personal account</h2><p>Refer customers in your own name, apart from your organization. The two never share referrals or money.</p>
       <Open label="Open a personal account"><Form to={{ path: '/auth/personal', done: 'Opened. Switch to it at the top of the page.' }} submit="Open account"><Field label="Country"><CountrySelect /></Field><label className="check wide"><input type="checkbox" name="acceptTerms:bool" required /><span>I accept the platform terms and the privacy policy.</span></label></Form></Open></section>}
+    <section><h2>What we tell you about</h2><p>Notices about sign-in and where your money goes are always sent.{!user.notifyEmail && ' Email is turned off above, so these appear only here.'}</p>
+      <ul className="todo">{notices.map((n) => <li key={n.category}><strong>{ABOUT[n.category]}</strong><Form to={{ method: 'PUT', path: '/auth/notification-settings', done: 'Saved' }} submit="Save" quiet><input type="hidden" name="category" value={n.category} />
+        <label className="check"><input type="checkbox" name="inApp:bool" defaultChecked={n.in_app} />Here<span className="sr">, {ABOUT[n.category]}</span></label><label className="check"><input type="checkbox" name="email:bool" defaultChecked={n.email} />Email<span className="sr">, {ABOUT[n.category]}</span></label></Form></li>)}</ul></section>
     <section><h2>Two-step sign-in</h2>{safety.twoStep
       ? <><p>On. Signing in needs your password and a code from your app.</p><Open key="off" label="Turn off two-step sign-in"><Form to={{ path: '/auth/two-step/off', done: 'Two-step sign-in is off' }} submit="Turn off" danger confirm="Your password alone will then be enough to sign in."><Field label="Your password"><input name="password" type="password" autoComplete="current-password" required /></Field></Form></Open></>
       : <><p>Ask for a code from an authenticator app each time you sign in. Keep the backup codes somewhere safe.</p>

@@ -3,6 +3,7 @@ import { Field, Form, Open } from '@/components/form.tsx'
 import { day, Empty, Head, Money, Status } from '@/components/ui.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
+const WAITING: Record<string, string> = { documents: 'Waiting for details or documents from you or your customer', provider: 'Waiting for supplier confirmation', checking: 'Being checked by us' }
 export default async function Leads() {
   const leads = await load<Row[]>('/partner/leads')
   return <><Head title="Leads">Register a lead from the page of a product you sell.</Head>
@@ -10,6 +11,7 @@ export default async function Leads() {
       <ul className="review">{leads.map((l) => <li key={l.id}>
         <div className="title"><h2>{l.company_name}</h2><Status v={l.status} label={l.status === 'submitted' ? 'Under review' : undefined} /><small>{l.ref}, {l.product_name}, {day(l.submitted_at)}</small></div>
         <p>{l.requirement}</p>
+        {l.waiting_for && <p><strong>{WAITING[l.waiting_for]}</strong>{l.answer_due && <small> {new Date(l.answer_due) < new Date() ? `Expected by ${day(l.answer_due)}. It is taking longer than usual.` : `Expected by ${day(l.answer_due)}.`}</small>}</p>}
         {l.expected_value_minor && <p>Expected value <Money v={l.expected_value_minor} c={l.currency} /></p>}
         {l.score !== null && <p>Lead score {l.score} of 100{l.score_reasons.length > 0 && <small>. {l.score_reasons.join(', ')}</small>}</p>}
         {l.partner_message && <p><strong>From the platform:</strong> {l.partner_message}</p>}

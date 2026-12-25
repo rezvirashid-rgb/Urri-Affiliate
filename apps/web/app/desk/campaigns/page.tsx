@@ -7,8 +7,8 @@ export default async function Campaigns() {
   const fields = (c?: Row) => <>
     <Field label="Product"><select name="productId" defaultValue={c?.product_id}>{products.map((p: Row) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
     <Field label="Campaign name"><input name="title" defaultValue={c?.title} required /></Field>
-    <Field label="Starts"><input name="startsOn" type="date" defaultValue={c?.starts_on} required /></Field>
-    <Field label="Ends"><input name="endsOn" type="date" defaultValue={c?.ends_on} required /></Field>
+    <Field label="Starts"><input name="startsOn" type="date" defaultValue={c?.starts_on.slice(0, 10)} required /></Field>
+    <Field label="Ends"><input name="endsOn" type="date" defaultValue={c?.ends_on.slice(0, 10)} required /></Field>
     <Field label="Terms" wide><textarea name="terms" rows={4} defaultValue={c?.terms} required /></Field>
     <Field label="Who it is for" wide><input name="eligibility" defaultValue={c?.eligibility ?? ''} /></Field>
     <Field label="Commission rules" hint="Shown to partners. Commission is still calculated from the product's terms." wide><textarea name="specialRules" rows={2} defaultValue={c?.special_rules ?? ''} /></Field></>

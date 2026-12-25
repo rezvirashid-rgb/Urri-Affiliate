@@ -266,4 +266,62 @@ describe('pricing and entities', () => {
     await h.admin.ok('POST', `/desk/orders/${orderId}/cancel`, { reason: 'Customer left' })
     expect(await checks()).toBe(before)
   })
+
+  it('a withdrawal can be followed and cancelled, goes to the default account, and cancelling leaves the books untouched', async () => {
+    await h.admin.ok('PUT', '/desk/settings', { key: 'payout_needs_account', value: 1 })
+    const { id } = await h.product(oneTime)
+    const partner = await h.partnerFor(id)
+    await partner.ok('PUT', '/account/payout-schedule', { schedule: 'on_request' })
+    const bank = (n: string) => ({ method: 'bank', holder: 'P', institution: `Bank ${n}`, country: 'US', accountNumber: `1234567${n}00` })
+    const confirm = async (n: string) => {
+      await partner.ok('POST', '/account/payout-accounts', bank(n))
+      const a = (await partner.ok('GET', '/account')).payoutAccounts.find((x: Json) => x.institution === `Bank ${n}`)
+      await h.admin.ok('POST', `/desk/payout-accounts/${a.id}/decision`, { status: 'verified' })
+      return a.id as string
+    }
+    const first = await confirm('1'), second = await confirm('2')
+    const view = () => partner.ok('GET', '/partner/earnings')
+    expect((await view()).accounts.map((a: Json) => [a.id, a.is_default])).toEqual([[first, true], [second, false]])
+    expect(await partner.no('DELETE', `/account/payout-accounts/${first}`)).toMatch(/default/)
+
+    const { orderId, customerToken } = await h.win(await h.deal(partner, id))
+    await h.pay(customerToken)
+    await h.admin.ok('POST', `/desk/orders/${orderId}/delivered`, {})
+    h.advance(31); await h.sweep()
+    const before = await h.owed(partner.id)
+    await partner.ok('POST', '/account/payout-requests', { currency: 'USD' })
+    expect(await partner.no('POST', '/account/payout-requests', { currency: 'USD' })).toMatch(/already/)
+    let [w] = (await view()).withdrawals
+    expect(w).toMatchObject({ state: 'requested', amount_minor: '10000', institution: 'Bank 1' })
+    await partner.ok('DELETE', `/account/payout-requests/${w.id}`)
+    expect(await h.owed(partner.id)).toEqual(before)
+    expect((await view()).withdrawals[0].state).toBe('cancelled')
+    expect((await h.admin.ok('POST', '/desk/payouts', {})).created).toBe(0)
+
+    await partner.ok('POST', '/account/payout-requests', { currency: 'USD', accountId: second })
+    await h.admin.ok('POST', '/desk/payouts', {})
+    ;[w] = (await view()).withdrawals
+    expect(w).toMatchObject({ state: 'processing', institution: 'Bank 2' })
+    expect(await partner.no('DELETE', `/account/payout-requests/${w.id}`)).toMatch(/processed/)
+    const payout = (await h.admin.ok('GET', '/desk/money')).payouts.find((x: Json) => x.org_id === partner.id && x.status === 'processing')
+    await h.admin.ok('POST', `/desk/payouts/${payout.id}/settle`, { status: 'failed', note: 'Account closed' })
+    expect((await view()).withdrawals[0]).toMatchObject({ state: 'failed', failure_reason: 'Account closed' })
+    await h.checkBooks()
+    await h.admin.ok('PUT', '/desk/settings', { key: 'payout_needs_account', value: 0 })
+  })
+
+  it('a change set for a later day is announced now and applies only from that day, and notices follow the person\'s settings', async () => {
+    const { id } = await h.product(oneTime)
+    const partner = await h.partnerFor(id)
+    const mine = async () => (await partner.ok('GET', '/partner/products')).products.find((x: Json) => x.id === id)
+    const old = (await mine()).price_minor
+    await h.admin.ok('PUT', `/desk/products/${id}/price`, { price: '2000', from: '2099-01-01' })
+    expect(await mine()).toMatchObject({ price_minor: old, price_changes_on: expect.stringMatching(/^2099-01-01/), next_price_minor: '200000' })
+    const titles = async () => (await partner.ok('GET', '/auth/notifications')).map((n: Json) => n.title).join(' | ')
+    expect(await titles()).toMatch(/changes on 2099-01-01/)
+    expect(await h.admin.no('PUT', `/desk/products/${id}/commission`, { commission: [{ key: 'k', kind: 'percent', rateBps: 500, triggers: ['first_sale'] }] })).toMatch(/starts on/)
+    await partner.ok('PUT', '/auth/notification-settings', { category: 'products', email: true })
+    await h.admin.ok('PUT', `/desk/products/${id}/availability`, { availability: 'paused' })
+    expect(await titles()).not.toMatch(/paused/i)
+  })
 })

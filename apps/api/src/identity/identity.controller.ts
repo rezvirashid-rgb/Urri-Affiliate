@@ -1,7 +1,7 @@
 import { Controller, Get, Headers, HttpCode, Inject, Ip, Param, Post, Put, Delete, Header } from '@nestjs/common'
 import { ORG_ROLES } from '@app/domain'
 import { z } from 'zod'
-import { type Actor, Db, type OrgKind } from '../shared/core.ts'
+import { type Actor, Db, type OrgKind, CATEGORIES } from '../shared/core.ts'
 import { Audience, country, email, Input, limit, Me, optionalText, Public, tags, text, Id } from '../shared/http.ts'
 import { IdentityService } from './identity.service.ts'
 
@@ -41,6 +41,13 @@ export class IdentityController {
   @Delete('sessions/:id') @HttpCode(204) endSession(@Me() me: Actor<OrgKind>, @Id() id: string) { return this.identity.endSession(me.userId, id) }
   @Post('sessions/others') @HttpCode(204) endOthers(@Me() me: Actor<OrgKind>, @Headers('authorization') header: string) { return this.identity.endOtherSessions(me.userId, header.slice(7)) }
   @Get('my-data') @Header('content-disposition', 'attachment; filename="my-data.json"') myData(@Me() me: Actor<OrgKind>) { return this.identity.myData(me.userId) }
+  @Get('notification-settings') async noticeSettings(@Me() me: Actor<OrgKind>) {
+    const chosen = await this.db.system((tx) => tx.rows(`SELECT category, in_app, email FROM core.notification_prefs WHERE user_id = $1`, [me.userId]))
+    return CATEGORIES.map((category) => ({ category, in_app: true, email: true, ...chosen.find((c) => c.category === category) }))
+  }
+  @Put('notification-settings') @HttpCode(204) async setNotices(@Me() me: Actor<OrgKind>, @Input(z.object({ category: z.enum(CATEGORIES), inApp: z.boolean().default(false), email: z.boolean().default(false) })) b: { category: string; inApp: boolean; email: boolean }) {
+    await this.db.system((tx) => tx.rows(`INSERT INTO core.notification_prefs (user_id, category, in_app, email) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id, category) DO UPDATE SET in_app = $3, email = $4`, [me.userId, b.category, b.inApp, b.email]))
+  }
   @Post('logout') @HttpCode(204) async logout(@Headers('authorization') header: string) { await this.identity.logout(header.slice(7)) }
   @Post('switch') @HttpCode(204) switchTo(@Me() me: Actor<OrgKind>, @Headers('authorization') header: string, @Input(z.object({ orgId: z.uuid() })) b: { orgId: string }) { return this.identity.switchTo(me, b.orgId, header.slice(7)) }
   @Audience('partner') @Post('personal') @HttpCode(204) personal(@Me() me: Actor, @Input(z.object({ country, acceptTerms: z.literal(true, 'Accept the terms to continue') })) b: { country: string }) { return this.identity.openPersonal(me, b.country) }

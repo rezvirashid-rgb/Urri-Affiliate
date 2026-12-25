@@ -131,7 +131,8 @@ export class OrdersService {
       const order = await must(tx.row(`SELECT * FROM core.orders WHERE id = $1 FOR UPDATE`, [orderId]), 'Order')
       if (order.status !== 'active') throw new RuleError('Only an active order can be cancelled')
       await tx.rows(`UPDATE core.orders SET status = 'cancelled', cancel_reason = $2 WHERE id = $1`, [orderId, reason])
-      await tx.rows(`UPDATE core.invoices SET status = 'void' WHERE order_id = $1 AND status = 'open'`, [orderId])
+      // What was already due stays owed. Only invoices for the time to come are dropped.
+      await tx.rows(`UPDATE core.invoices SET status = 'void' WHERE order_id = $1 AND status = 'open' AND due_at >= $2`, [orderId, this.clock.now()])
       await closeTask(tx, `deliver:${orderId}`)
       await openTask(tx, { key: `bypass:${orderId}`, kind: 'bypass_check', title: `Contact the customer of ${order.ref}: did they move to buying directly?`, opportunityId: order.opportunity_id, dueAt: addDays(this.clock.now(), 14) })
       await recordEvent(tx, actor, { type: 'order.cancelled', subject: ['order', orderId], opportunityId: order.opportunity_id, visibleTo: ['partner'], summary: `Order ${order.ref} cancelled`, details: { reason } })

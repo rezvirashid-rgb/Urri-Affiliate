@@ -107,8 +107,11 @@ export class DeskController {
   }
   @Post('campaigns') @Roles() @HttpCode(204) addCampaign(@Me() me: Actor, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.catalogue.saveCampaign(me, b) }
   @Put('campaigns/:id') @Roles() @HttpCode(204) editCampaign(@Me() me: Actor, @Id() id: string, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.catalogue.saveCampaign(me, { ...b, id }) }
-  @Put('products/:id/price') @HttpCode(204) price(@Me() me: Actor, @Id() id: string, @Input(z.object({ price: amount, overrideReason: optionalText(500) })) b: { price: string; overrideReason?: string }) { return this.catalogue.changePrice(me, id, b.price, b.overrideReason) }
-  @Put('products/:id/commission') @HttpCode(204) commission(@Me() me: Actor, @Id() id: string, @Input(z.object({ commission: PolicyInput, overrideReason: optionalText(500) })) b: { commission: z.infer<typeof PolicyInput>; overrideReason?: string }) { return this.catalogue.changeCommission(me, id, b.commission, b.overrideReason) }
+  @Put('products/:id/fulfilment') @Roles() @HttpCode(204) async fulfilment(@Me() me: Actor, @Id() id: string, @Input(z.object({ days: z.coerce.number().int().min(1).max(730).optional(), steps: z.array(text(200)).max(12).default([]) })) b: { days?: number; steps: string[] }) {
+    await this.db.system((tx) => must(tx.row(`UPDATE core.products SET delivery_days = $2, delivery_steps = $3 WHERE id = $1 RETURNING id`, [id, b.days ?? null, b.steps]), 'Product'))
+  }
+  @Put('products/:id/price') @HttpCode(204) price(@Me() me: Actor, @Id() id: string, @Input(z.object({ price: amount, overrideReason: optionalText(500), from: day.optional() })) b: { price: string; overrideReason?: string; from?: string }) { return this.catalogue.changePrice(me, id, b.price, b.overrideReason, b.from) }
+  @Put('products/:id/commission') @HttpCode(204) commission(@Me() me: Actor, @Id() id: string, @Input(z.object({ commission: PolicyInput, overrideReason: optionalText(500), from: day.optional() })) b: { commission: z.infer<typeof PolicyInput>; overrideReason?: string; from?: string }) { return this.catalogue.changeCommission(me, id, b.commission, b.overrideReason, b.from) }
   @Put('products/:id/supplier') @HttpCode(204) supplier(@Me() me: Actor, @Id() id: string, @Input(z.object({ offerId: z.uuid(), moveExisting: z.boolean(), reason: text(), overrideReason: optionalText(500) })) b: { offerId: string; moveExisting: boolean; reason: string; overrideReason?: string }) { return this.catalogue.replaceSupplier(me, id, b.offerId, b) }
 
   // Leads

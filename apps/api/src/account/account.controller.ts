@@ -71,7 +71,10 @@ export class AccountController {
 
   @Post('payout-accounts') @Can('account') @HttpCode(204) payoutAccount(@Me() me: Actor, @Input(PayoutAccount) b: z.infer<typeof PayoutAccount>) { return this.accounts.addPayoutAccount(me, b) }
   @Put('payout-schedule') @Can('money') @HttpCode(204) schedule(@Me() me: Actor, @Input(z.object({ schedule: z.enum(['automatic', 'on_request']) })) b: { schedule: 'automatic' | 'on_request' }) { return this.accounts.setSchedule(me, b.schedule) }
-  @Post('payout-requests') @Can('money') @HttpCode(204) request(@Me() me: Actor) { return this.accounts.requestPayout(me) }
+  @Post('payout-requests') @Can('money') @HttpCode(204) request(@Me() me: Actor, @Input(z.object({ currency: z.string().length(3).optional(), accountId: uuid.optional() })) b: { currency?: string; accountId?: string }) { return this.accounts.requestPayout(me, b) }
+  @Delete('payout-requests/:id') @Can('money') @HttpCode(204) cancelRequest(@Me() me: Actor, @Id() id: string) { return this.accounts.cancelWithdrawal(me, id) }
+  @Put('payout-accounts/:id/default') @Can('account') @HttpCode(204) defaultAccount(@Me() me: Actor, @Id() id: string) { return this.accounts.setDefaultAccount(me, id) }
+  @Delete('payout-accounts/:id') @Can('account') @HttpCode(204) removeAccount(@Me() me: Actor, @Id() id: string) { return this.accounts.removeAccount(me, id) }
 
   @Get('files/:id') async file(@Me() me: Actor, @Id() id: string, @Res() res: Response) { this.files.send(res, await this.files.open(id, () => this.read(me, (tx, api) => tx.row(`SELECT id FROM ${api}.files WHERE id = $1`, [id])))) }
 

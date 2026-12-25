@@ -15,6 +15,7 @@ export class PayoutsService {
   async release(tx: Tx): Promise<number> {
     const now = this.clock.now()
     let released = 0
+    const ready = new Map<string, number>()
     for (const y of await tx.rows(`SELECT y.*, o.delivered_at FROM core.payables y LEFT JOIN core.orders o ON o.id = y.order_id WHERE y.status IN ('pending', 'approved') FOR UPDATE OF y`)) {
       const next = dueStatus({ delivered: y.kind === 'milestone' || !!y.delivered_at, releaseAfter: y.release_after, now })
       if (next === y.status) continue
@@ -23,7 +24,9 @@ export class PayoutsService {
       const side = y.kind === 'supplier' ? 'supplier' : 'partner'
       await post(tx, { entityId: y.entity_id, currency: y.currency, kind: 'release', sourceId: y.id, at: now }, [debit(`${side}_held`, y.amount_minor, y.org_id), credit(`${side}_released`, y.amount_minor, y.org_id)])
       released++
+      if (y.kind !== 'supplier') ready.set(y.org_id, (ready.get(y.org_id) ?? 0) + 1)
     }
+    for (const [orgId, n] of ready) await notify(tx, { orgId, action: 'money', category: 'earnings', place: 'money', title: n === 1 ? 'A commission is ready to be paid' : `${n} commissions are ready to be paid` })
     return released
   }
 
@@ -65,6 +68,7 @@ export class PayoutsService {
       const next: PayableStatus = status !== 'resume' ? status : y.released ? 'payable' : y.delivered_at || y.kind === 'milestone' ? 'approved' : 'pending'
       if (!canMovePayable(y.status, next)) throw new RuleError(`An amount that is ${y.status.replace('_', ' ')} cannot be changed`)
       await tx.rows(`UPDATE core.payables SET status = $2, hold_reason = $3 WHERE (id = $1 OR reverses_id = $1) AND status = $4`, [payableId, next, status === 'resume' ? null : reason, y.status])
+      if (y.kind !== 'supplier') await notify(tx, { orgId: y.org_id, action: 'money', category: 'earnings', place: 'money', title: status === 'resume' ? 'A held commission continues' : `A commission is ${next.replace('_', ' ')}: ${reason}`, email: true })
       await recordEvent(tx, actor, { type: 'payable.status_changed', subject: ['payable', payableId], opportunityId: y.deal_id, summary: `Payable moved to ${next.replace('_', ' ')}`, details: { from: y.status, to: next, reason } })
     })
   }
@@ -78,15 +82,15 @@ export class PayoutsService {
       const needsAccount = await setting(tx, 'payout_needs_account')
       const due = await tx.rows(
         `SELECT y.id, y.org_id, y.entity_id, y.currency, y.amount_minor, o.withholding_bps, o.kind, o.name, a.id AS account_id, coalesce(r.min_payout_minor, 0)::bigint AS min,
-                o.payout_schedule = 'on_request' AND NOT EXISTS (SELECT 1 FROM core.payout_requests q WHERE q.org_id = o.id AND q.status = 'open') AS waits
-         FROM core.payables y JOIN core.organizations o ON o.id = y.org_id LEFT JOIN core.payout_accounts a ON a.org_id = o.id AND a.status = 'verified' LEFT JOIN core.currency_rules r ON r.currency = y.currency
+                o.payout_schedule = 'on_request' AND q.id IS NULL AS waits, q.id AS request_id, q.account_id AS chosen_id
+         FROM core.payables y JOIN core.organizations o ON o.id = y.org_id LEFT JOIN core.payout_requests q ON q.org_id = o.id AND q.status = 'open' AND coalesce(q.currency, y.currency) = y.currency
+         LEFT JOIN core.payout_accounts a ON a.org_id = o.id AND a.status = 'verified' AND (a.id = q.account_id OR (q.account_id IS NULL AND a.is_default)) LEFT JOIN core.currency_rules r ON r.currency = y.currency
          WHERE y.status = 'payable' AND o.status = 'active' ORDER BY y.id FOR UPDATE OF y`)
       const groups = Map.groupBy(due, (y) => `${y.org_id}|${y.entity_id}|${y.currency}`)
       let created = 0, carriedForward = 0
-      const paid = new Set<string>()
       for (const rows of groups.values()) {
         const total = rows.reduce((sum, y) => sum + (y.amount_minor as bigint), 0n)
-        const { org_id, entity_id, currency, withholding_bps, account_id, min, waits, kind, name } = rows[0]!
+        const { org_id, entity_id, currency, withholding_bps, account_id, min, waits, kind, name, request_id } = rows[0]!
         if (total <= 0n || total < min || waits || (needsAccount && !account_id)) {
           carriedForward++
           if (total > 0n && !waits && needsAccount && !account_id) await openTask(tx, { key: `add-account:${org_id}`, kind: 'add_payout_account', ...(kind === 'supplier' ? { title: `Add the bank account of ${name}` } : { title: 'Add a payout account so we can pay you', orgId: org_id }), dueAt: addDays(this.clock.now(), 14) })
@@ -96,11 +100,12 @@ export class PayoutsService {
           [entity_id, org_id, currency, total, percentOf(total, withholding_bps), actor.userId, account_id, this.clock.now()]), 'Payout')
         await tx.rows(`UPDATE core.payables SET status = 'processing', payout_id = $1 WHERE id = ANY ($2)`, [p.id, rows.map((y) => y.id)])
         await recordEvent(tx, actor, { type: 'payout.created', subject: ['payout', p.id], summary: `Payout ${p.ref} created`, details: { orgId: org_id, total, currency, items: rows.length } })
-        paid.add(org_id)
+        if (request_id) {
+          await tx.rows(`UPDATE core.payout_requests SET status = 'done', payout_id = $2 WHERE id = $1`, [request_id, p.id])
+          await closeTask(tx, `payout-request:${request_id}`)
+        }
         created++
       }
-      const done = await tx.rows(`UPDATE core.payout_requests SET status = 'done' WHERE status = 'open' AND org_id = ANY ($1) RETURNING id`, [[...paid]])
-      for (const r of done) await closeTask(tx, `payout-request:${r.id}`)
       return { created, carriedForward }
     })
   }
@@ -114,10 +119,13 @@ export class PayoutsService {
       if (result.status === 'paid') {
         await tx.rows(`UPDATE core.payouts SET status = 'paid', bank_reference = $2, paid_at = $3 WHERE id = $1`, [payoutId, result.bankReference, now])
         await tx.rows(`UPDATE core.payables SET status = 'paid' WHERE payout_id = $1 AND status = 'processing'`, [payoutId])
+        await tx.rows(`UPDATE core.payout_accounts SET failures = 0 WHERE id = $1`, [p.account_id])
         await post(tx, { entityId: p.entity_id, currency: p.currency, kind: 'payout', sourceId: payoutId, at: now }, [debit(p.kind === 'supplier' ? 'supplier_released' : 'partner_released', p.amount_minor, p.org_id), credit('cash', net), credit('tax_payable', p.tax_minor)])
       } else {
         await tx.rows(`UPDATE core.payouts SET status = 'failed', note = $2 WHERE id = $1`, [payoutId, result.note])
         await tx.rows(`UPDATE core.payables SET status = 'payable', payout_id = NULL WHERE payout_id = $1`, [payoutId])
+        // An account the bank refuses twice running is not used again until it is sent in afresh.
+        await tx.rows(`UPDATE core.payout_accounts SET failures = failures + 1, status = CASE WHEN failures >= 1 THEN 'blocked' ELSE status END, is_default = is_default AND failures < 1 WHERE id = $1`, [p.account_id])
       }
       await notify(tx, { orgId: p.org_id, action: 'money', place: 'money', email: true, title: result.status === 'paid' ? `${formatMoney(net, p.currency)} is on its way to you (${p.ref})` : `Payout ${p.ref} did not go through. Please check your payout account.` })
       await recordEvent(tx, actor, { type: `payout.${result.status}`, subject: ['payout', payoutId], summary: `Payout ${p.ref} ${result.status}`, details: { ...result } })

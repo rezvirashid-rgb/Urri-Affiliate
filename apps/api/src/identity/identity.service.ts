@@ -194,6 +194,7 @@ export class IdentityService {
       const person = await this.manageable(tx, me, userId)
       if (role === 'owner' && me.role !== 'owner') throw new RuleError('Only an owner can make someone an owner')
       if (role !== person.role) await this.keepsOneInCharge(tx, me, person)
+      if (role && role !== person.role) await notify(tx, { orgId: me.orgId, userId, category: 'team', title: `Your role is now ${ORG_ROLES[me.kind][role]!.label}`, email: true })
       if (role) {
         await tx.rows(`UPDATE core.memberships SET role = $3 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, role])
         await tx.rows(`UPDATE core.api_keys SET role = $3 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, role])
@@ -236,6 +237,7 @@ export class IdentityService {
       await this.manageable(tx, me, userId)
       if (teamId) await must(tx.row(`SELECT 1 FROM core.teams WHERE id = $1 AND org_id = $2`, [teamId, me.orgId]), 'Team')
       await tx.rows(`UPDATE core.memberships SET team_id = $3 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, teamId])
+      await notify(tx, { orgId: me.orgId, userId, category: 'team', title: teamId ? 'You were added to a team' : 'You were taken out of your team' })
       await recordEvent(tx, me, { type: 'team.moved', subject: ['user', userId], summary: 'Team member moved', details: { teamId } })
     })
   }

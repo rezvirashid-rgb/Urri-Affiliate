@@ -3,7 +3,7 @@ import type { Row, Tx } from '@app/db'
 import { checkMargin, type CommissionPolicy, type SupplyTerms, screenText, supplierIdentifiers } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import type { z } from 'zod'
-import { type Actor, Db, must, notify, recordEvent, requireActive, RuleError, setting, toJson } from '../shared/core.ts'
+import { type Actor, Clock, Db, must, notify, recordEvent, requireActive, RuleError, setting, toJson } from '../shared/core.ts'
 import { buildPolicy, money, type PolicyInput, readPolicy } from './policy.ts'
 import { workflowNamed } from './workflows.ts'
 
@@ -41,7 +41,7 @@ export interface WhiteLabelChecklist { filesRebranded: boolean; metadataRemoved:
 
 @Injectable()
 export class CatalogueService {
-  constructor(@Inject(Db) private db: Db) {}
+  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock) {}
 
   // Buying -------------------------------------------------------------------------
   /** Records what a supplier charges for something. An entry never changes: a new cost is a new entry, so old sales keep their cost. */
@@ -128,25 +128,30 @@ export class CatalogueService {
   }
 
   /** New price for future orders. Orders already placed keep the price they were sold at. */
-  async changePrice(actor: Actor, productId: string, priceText: string, overrideReason?: string): Promise<void> {
+  async changePrice(actor: Actor, productId: string, priceText: string, overrideReason?: string, from?: string): Promise<void> {
     await this.db.system(async (tx) => {
       const { offer, policy } = await this.current(tx, productId)
       if (offer.pricing_model === 'share') throw new RuleError('The supplier sets this price. Add their new price, then replace the supplier.')
       const price = money(priceText, offer.currency)
       await this.guard(tx, actor, price, offer, policy, overrideReason)
-      await this.addPrice(tx, actor, productId, price, overrideReason)
+      await this.oneAtATime(tx, productId, 'commission_policies')
+      await this.addPrice(tx, actor, productId, price, overrideReason, from)
     })
   }
 
   /** New commission terms for future leads. Leads and customers already registered keep theirs. */
-  async changeCommission(actor: Actor, productId: string, input: z.infer<typeof PolicyInput>, overrideReason?: string): Promise<void> {
+  async changeCommission(actor: Actor, productId: string, input: z.infer<typeof PolicyInput>, overrideReason?: string, from?: string): Promise<void> {
     await this.db.system(async (tx) => {
       const { offer, price } = await this.current(tx, productId)
       const policy = buildPolicy(input, offer.currency)
       await this.guard(tx, actor, price, offer, policy, overrideReason)
+      await this.oneAtATime(tx, productId, 'price_versions')
+      const later = this.later(from)
       const v = await must(tx.row(
-        `INSERT INTO core.commission_policies (product_id, version, components, created_by) SELECT $1, max(version) + 1, $2, $3 FROM core.commission_policies WHERE product_id = $1 RETURNING version`,
-        [productId, toJson(policy.components), actor.userId]), 'Policy')
+        `INSERT INTO core.commission_policies (product_id, version, components, created_by, effective_from) SELECT $1, max(version) + 1, $2, $3, coalesce($4::date, '2000-01-01') FROM core.commission_policies WHERE product_id = $1 RETURNING version`,
+        [productId, toJson(policy.components), actor.userId, later ?? null]), 'Policy')
+      const { name } = await must(tx.row(`SELECT name FROM core.products WHERE id = $1`, [productId]), 'Product')
+      await this.tellSellers(tx, productId, `The commission terms of ${name} change ${later ? `on ${later}` : 'today'}. Referrals you already registered keep their terms.`, 'products')
       await recordEvent(tx, actor, { type: 'product.commission_changed', subject: ['product', productId], summary: `Commission terms updated to version ${v.version}`, details: { overrideReason } })
     })
   }
@@ -244,12 +249,21 @@ export class CatalogueService {
     }
   }
 
-  private async addPrice(tx: Tx, actor: Actor, productId: string, price: bigint, overrideReason?: string): Promise<void> {
+  private later(from?: string): string | undefined {
+    return from && from > this.clock.now().toISOString().slice(0, 10) ? from : undefined
+  }
+  /** A price and commission terms are checked together, so only one of them may be waiting for its day. */
+  private async oneAtATime(tx: Tx, productId: string, other: 'price_versions' | 'commission_policies'): Promise<void> {
+    const waiting = await tx.row(`SELECT effective_from::text AS on FROM core.${other} WHERE product_id = $1 AND effective_from > current_date LIMIT 1`, [productId])
+    if (waiting) throw new RuleError(`Another change to this product starts on ${waiting.on}. Make this one after that.`)
+  }
+  private async addPrice(tx: Tx, actor: Actor, productId: string, price: bigint, overrideReason?: string, from?: string): Promise<void> {
+    const later = this.later(from)
     const v = await must(tx.row(
-      `INSERT INTO core.price_versions (product_id, version, price_minor, guard_override_reason, created_by) SELECT $1, max(version) + 1, $2, $3, $4 FROM core.price_versions WHERE product_id = $1 RETURNING version`,
-      [productId, price, overrideReason ?? null, actor.userId]), 'Price')
+      `INSERT INTO core.price_versions (product_id, version, price_minor, guard_override_reason, created_by, effective_from) SELECT $1, max(version) + 1, $2, $3, $4, coalesce($5::date, '2000-01-01') FROM core.price_versions WHERE product_id = $1 RETURNING version`,
+      [productId, price, overrideReason ?? null, actor.userId, later ?? null]), 'Price')
     const p = await must(tx.row(`SELECT p.name, p.currency, (SELECT price_minor FROM core.price_versions WHERE product_id = p.id AND version = $2) AS old FROM core.products p WHERE p.id = $1`, [productId, v.version - 1]), 'Product')
-    await this.tellSellers(tx, productId, `The price of ${p.name} changed from ${formatMoney(p.old, p.currency)} to ${formatMoney(price, p.currency)}. Quotes already sent keep their price.`, 'products')
+    await this.tellSellers(tx, productId, `The price of ${p.name} ${later ? `changes on ${later}` : 'changed'} from ${formatMoney(p.old, p.currency)} to ${formatMoney(price, p.currency)}. Quotes already sent keep their price.`, 'products')
     await recordEvent(tx, actor, { type: 'product.price_changed', subject: ['product', productId], summary: `Price updated to version ${v.version}`, details: { price, overrideReason } })
   }
 
