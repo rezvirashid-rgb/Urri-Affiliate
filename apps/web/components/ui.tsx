@@ -13,7 +13,7 @@ const NAV: Record<Me['kind'], Item[][]> = {
   partner: [[['/partner', 'Today'], ['/partner/tasks', 'Tasks']], [['/partner/products', 'Products'], ['/partner/training', 'Training']], [['/partner/customers', 'My customers', 'leads'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals']],
     [['/partner/earnings', 'Earnings', 'money'], ['/partner/insights', 'Results', 'insights']], [['/partner/support', 'Support', 'support'], ['/partner/team', 'Team'], ['/partner/account', 'Account']]],
   platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/training', 'Training']], [['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Demos'], ['/desk/quotes', 'Quotes']],
-    [['/desk/messages', 'Held messages'], ['/desk/support', 'Support']], [['/desk/money', 'Money'], ['/desk/insights', 'Results']], [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
+    [['/desk/messages', 'Held messages'], ['/desk/support', 'Support']], [['/desk/sales', 'Sales and profit'], ['/desk/money', 'Money'], ['/desk/insights', 'Results']], [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
 }
 
 export async function Shell({ kind, children }: { kind: Me['kind']; children: ReactNode }) {

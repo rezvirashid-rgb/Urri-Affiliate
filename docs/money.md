@@ -11,6 +11,15 @@ A customer pays $1,000 before tax:
 
 Tax is set aside first. Commission is calculated on money received, without tax. The platform's margin is what remains, so the parts always add up. Gateway fees are recorded as a separate cost.
 
+## Sales and profit report
+
+`/desk/sales` has one line for each customer payment: customer, partner, supplier, price before tax, refund, supplier cost, commission, payment fee and profit, and what is still owed. It can be filtered and added up by partner, customer, product or supplier, and exported.
+
+- Every amount is summed from the ledger. The tests compare the report with the books after each money scenario.
+- A refund is taken off the sale it belongs to, even when it happened in a later month.
+- Step payments and partner plan fees belong to no sale, so they are listed on their own.
+- Partners see how each of their earnings was calculated. They never see the supplier, the cost or the profit.
+
 ## Margin guard
 
 `price − purchase cost − highest possible commission − gateway allowance ≥ minimum margin`

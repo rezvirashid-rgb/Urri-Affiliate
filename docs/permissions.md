@@ -4,6 +4,7 @@
 |---|---|---|---|---|
 | Keep suppliers, purchase prices and products; import a spreadsheet | | ✓ | ✓ | ✓ |
 | Approve partners and leads; publish products | | ✓ | ✓ | ✓ |
+| Export sales and profit | | | ✓ | ✓ |
 | Accept a price below the minimum margin | | | ✓ | ✓ |
 | Add, check or see a full payout account | Own, last 4 digits | | ✓ | ✓ |
 | Approve or suspend accounts | | | | ✓ |

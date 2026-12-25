@@ -127,6 +127,11 @@ export class Harness {
       WITH y AS (SELECT org_id, entity_id, currency, sum(amount_minor) FILTER (WHERE status NOT IN ('paid', 'clawed_back', 'reversed')) AS owed FROM core.payables GROUP BY 1, 2, 3),
            l AS (SELECT e.org_id, t.entity_id, t.currency, -sum(e.amount_minor) AS owed FROM core.ledger_entries e JOIN core.ledger_transactions t ON t.id = e.transaction_id WHERE e.org_id IS NOT NULL GROUP BY 1, 2, 3)
       SELECT * FROM y FULL JOIN l USING (org_id, entity_id, currency) WHERE coalesce(y.owed, 0) <> coalesce(l.owed, 0)`))
+    // The sales report, with the money that belongs to no sale, must give exactly the profit in the books.
+    const report = await this.admin.ok('GET', '/desk/sales'), profit = new Map<string, bigint>()
+    for (const r of [...report.totals.map((t: Json) => [t.currency, t.profit]), ...report.other.map((t: Json) => [t.currency, t.total])]) profit.set(r[0], (profit.get(r[0]) ?? 0n) + BigInt(r[1]))
+    for (const b of await this.db.system((tx) => tx.rows(`SELECT t.currency, -sum(l.amount_minor)::bigint AS profit FROM core.ledger_entries l JOIN core.ledger_transactions t ON t.id = l.transaction_id WHERE l.account IN ('platform_margin', 'gateway_fees') GROUP BY 1`)))
+      if ((profit.get(b.currency) ?? 0n) !== BigInt(b.profit)) drift.push({ report: profit.get(b.currency), ...b })
     if (bad.length || drift.length) throw new Error(`Books do not agree: ${JSON.stringify([bad, drift], (_k, v) => typeof v === 'bigint' ? `${v}` : v)}`)
   }
 }
