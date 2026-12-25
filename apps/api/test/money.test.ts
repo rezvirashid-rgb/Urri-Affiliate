@@ -177,6 +177,8 @@ describe('refunds', () => {
   it('before payout: partial refunds reduce each share in proportion', async () => {
     const o = await paidOrder()
     await refund(o.invoice, '333.33'); await refund(o.invoice, '166.67')
+    const notices = await h.db.system((tx) => tx.rows(`SELECT n.title FROM core.notifications n JOIN core.memberships m ON m.user_id = n.user_id WHERE m.org_id = $1 AND n.title LIKE 'A refund changed%' ORDER BY n.created_at`, [o.partner.id]))
+    expect(notices.map((n) => n.title.replace(/^.*?: /, ''))).toEqual(['it was USD 100.00, it is now USD 66.67', 'it was USD 66.67, it is now USD 50.00'])
     h.advance(31); await h.payout()
     expect((await o.partner.ok('GET', '/partner/earnings')).totals[0].paid).toBe('5000')
     expect((await o.supplier.detail()).supplier.money.USD.paid).toBe('37500')

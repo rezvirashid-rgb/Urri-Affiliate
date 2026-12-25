@@ -2,7 +2,7 @@ import type { Row, Tx } from '@app/db'
 import { addDays, calculateCommission, formatMoney, type Share, splitCommission, splitPayment, splitRefund, type Trigger, withCampaignRate } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { readPolicy } from '../catalogue/policy.ts'
-import { type Actor, Clock, closeTask, Db, HOUSE, must, openTask, queueEmail, recordEvent, RuleError, setting } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, HOUSE, must, openTask, queueEmail, recordEvent, RuleError, setting, notify } from '../shared/core.ts'
 import { credit, debit, type Entry, post } from './ledger.ts'
 
 export interface IncomingPayment { provider: string; providerRef: string; invoiceId: string; amountMinor: bigint; currency: string; feeMinor: bigint }
@@ -107,6 +107,13 @@ export class PaymentsService {
 
       const refund = await must(tx.row(`INSERT INTO core.refunds (payment_id, amount_minor, reason, created_by, created_at, kind, fee_minor) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [payment.id, amountMinor, reason, actor.userId, now, chargeback ? 'chargeback' : 'refund', chargeback?.feeMinor ?? 0n]), 'Refund')
       const entries: Entry[] = [credit('cash', amountMinor), debit('tax_payable', back.taxMinor), debit('platform_margin', back.marginMinor), ...(chargeback ? [debit('gateway_fees', chargeback.feeMinor), credit('cash', chargeback.feeMinor)] : [])]
+      const changed = new Map<string, { was: bigint; back: bigint; currency: string }>()
+      for (const [i, o] of partners.entries()) {
+        if (back.partnerMinor[i]! <= 0n) continue
+        const before = await must(tx.row(`SELECT coalesce(sum(amount_minor), 0)::bigint AS taken FROM core.payables WHERE reverses_id = $1`, [o.id]), 'Commission')
+        const sum = changed.get(o.org_id) ?? { was: 0n, back: 0n, currency: o.currency }
+        changed.set(o.org_id, { was: sum.was + BigInt(o.amount_minor) + BigInt(before.taken), back: sum.back + back.partnerMinor[i]!, currency: o.currency })
+      }
       for (const [original, amount] of [...(supplier ? [[supplier, back.supplierMinor] as const] : []), ...partners.map((o, i) => [o, back.partnerMinor[i]!] as const)]) {
         const leftAlready = original.status === 'processing' || original.status === 'paid'
         if (amount > 0n) {
@@ -122,6 +129,7 @@ export class PaymentsService {
         if (full && !leftAlready) await tx.rows(`UPDATE core.payables SET status = 'reversed' WHERE (id = $1 OR reverses_id = $1) AND status NOT IN ('processing', 'paid')`, [original.id])
         if (full && original.status === 'paid') await tx.rows(`UPDATE core.payables SET status = 'clawed_back' WHERE id = $1`, [original.id])
       }
+      for (const [orgId, c] of changed) await notify(tx, { orgId, action: 'money', title: `A refund changed your commission on ${inv.ref}: it was ${formatMoney(c.was, c.currency)}, it is now ${formatMoney(c.was - c.back, c.currency)}`, place: 'money', email: true, opportunityId: inv.opportunity_id })
       await post(tx, { entityId: inv.entity_id, currency: inv.currency, kind: 'refund', sourceId: refund.id, at: now }, entries)
       await tx.rows(`UPDATE core.invoices SET refunded_minor = refunded_minor + $2, status = $3 WHERE id = $1`, [invoiceId, amountMinor, full ? 'refunded' : 'part_refunded'])
       await recordEvent(tx, actor, { type: 'payment.refunded', subject: ['invoice', invoiceId], opportunityId: inv.opportunity_id, visibleTo: ['partner'], summary: chargeback ? `Payment for ${inv.ref} was reversed by the bank` : `${full ? 'Full' : 'Partial'} refund on ${inv.ref}`, details: { amountMinor, chargebackFee: chargeback?.feeMinor, reason, ...back } })

@@ -1,5 +1,5 @@
 import { type ArgumentsHost, Body, type CanActivate, Catch, type ExceptionFilter, type ExecutionContext, HttpException, Inject, Injectable, Logger, Param, type PipeTransform, Query as NestQuery, SetMetadata, UnauthorizedException, ForbiddenException, createParamDecorator } from '@nestjs/common'
-import { type Action, ORG_ROLES, STAFF_AREAS, STAFF_SHARED } from '@app/domain'
+import { type Action, ORG_ROLES, STAFF_AREAS, STAFF_SHARED, PERMISSIONS } from '@app/domain'
 import { Reflector } from '@nestjs/core'
 import type { Request, Response } from 'express'
 import { z, type ZodType } from 'zod'
@@ -44,7 +44,10 @@ export class AuthGuard implements CanActivate {
     // A specialist's own area is theirs to run, including what otherwise needs an admin.
     if (!area?.test(req.path) && roles && actor.role !== 'admin' && !roles.includes(actor.role)) throw new ForbiddenException(`This needs the ${roles.join(' or ') || 'admin'} role`)
     const action = this.reflector.getAllAndOverride<Action | undefined>(CAN, targets)
-    if (action && actor.kind !== 'platform' && !(actor.can ?? []).includes(action)) throw new ForbiddenException(`Your role (${ORG_ROLES[actor.kind][actor.role]?.label ?? actor.role}) does not include this. Ask an admin in your team.`)
+    if (action && actor.kind !== 'platform' && !(actor.can ?? []).includes(action)) {
+      const who = await this.identity.admins(actor.orgId)
+      throw new ForbiddenException(`Your role (${ORG_ROLES[actor.kind][actor.role]?.label ?? actor.role}) does not include "${PERMISSIONS[action]}". Ask ${who.join(' or ') || 'the owner of your organization'}.`)
+    }
     // A key works with business data. Changing the team or the account itself needs a person.
     if (token!.startsWith('key_') && (action === 'team' || action === 'account' || action === 'approve')) throw new ForbiddenException('API keys cannot change the team or account')
     // A team member changes only what they can see, so a colleague's referral cannot be reached by its number.

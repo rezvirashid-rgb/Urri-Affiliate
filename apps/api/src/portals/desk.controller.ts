@@ -183,7 +183,7 @@ export class DeskController {
       demos: await tx.rows(`SELECT m.*, u.name AS presenter FROM core.demos m LEFT JOIN core.users u ON u.id = m.presenter_id WHERE m.opportunity_id = $1 ORDER BY m.created_at DESC`, [id]),
       quotes: await tx.rows(`SELECT q.*, u.name AS author FROM core.quotes q JOIN core.users u ON u.id = q.created_by WHERE q.opportunity_id = $1 ORDER BY q.version DESC`, [id]),
       files: await tx.rows(`SELECT f.id, f.purpose, f.label, f.mime, f.size, f.status, f.visible_to, f.created_at, coalesce(o.name, 'Customer') AS org_name FROM core.files f LEFT JOIN core.organizations o ON o.id = f.org_id WHERE f.opportunity_id = $1 ORDER BY f.created_at DESC`, [id]),
-      steps: await tx.rows(`SELECT s.* FROM core.onboarding_steps s JOIN core.orders o ON o.id = s.order_id WHERE o.opportunity_id = $1 ORDER BY s.order_id, s.position`, [id]),
+      steps: await tx.rows(`SELECT s.*, s.due_on::text AS due_on FROM core.onboarding_steps s JOIN core.orders o ON o.id = s.order_id WHERE o.opportunity_id = $1 ORDER BY s.order_id, s.position`, [id]),
       comments: await tx.rows(`SELECT c.id, c.body, c.created_at, u.name AS author FROM core.comments c JOIN core.users u ON u.id = c.user_id JOIN core.organizations o ON o.id = c.org_id WHERE c.opportunity_id = $1 AND o.kind = 'platform' ORDER BY c.created_at`, [id]),
       tasks: await tx.rows(`SELECT id, kind, title, due_at, dedupe_key FROM core.tasks WHERE opportunity_id = $1 AND org_id IS NULL AND status = 'open' ORDER BY due_at`, [id]),
       milestones: await tx.rows(`SELECT component_key, status, amount_minor, currency FROM core.payables WHERE opportunity_id = $1 AND kind = 'milestone' AND amount_minor > 0`, [id]),

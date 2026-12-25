@@ -36,3 +36,9 @@ export const STAFF_AREAS: Record<string, RegExp> = {
 }
 /** Anyone on the team handles their own to-dos and messages. */
 export const STAFF_SHARED = /^\/(desk\/(tasks|messages)(\/|$)|insights\/)/
+
+/** How each permission is named to people. */
+export const PERMISSIONS: Record<string, string> = {
+  team: 'manage the team', account: 'change the account and payout accounts', catalogue: 'products and sales material', leads: 'leads', deals: 'deals', delivery: 'delivery', support: 'support',
+  money: 'see money', pay: 'withdraw and record payments', approve: 'approve share rules', insights: 'results', referrals: 'referrals',
+}

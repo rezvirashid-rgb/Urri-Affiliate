@@ -258,7 +258,7 @@ export function DealFacts({ rows }: { rows: Array<[string, ReactNode]> }) {
 /** What must happen after an order is paid. Each side ticks off its own steps. */
 export function Steps({ steps, base, others = 'by the other side' }: { steps: Row[]; base: string; others?: string }) {
   if (steps.length === 0) return null
-  return <ul className="steps">{steps.map((s) => <li key={s.id} className={s.done_at ? 'done' : ''}><span>{s.title}{!s.yours && !s.done_at && <small> {others}</small>}</span>{s.done_at ? <small>Done {day(s.done_at)}</small> : s.yours && <Form to={{ path: `${base}/${s.id}/done`, done: 'Done' }} submit="Mark done" quiet className="inline" />}</li>)}</ul>
+  return <ul className="steps">{steps.map((s) => <li key={s.id} className={s.done_at ? 'done' : ''}><span>{s.title}{!s.yours && !s.done_at && <small> {others}</small>}{!s.done_at && s.due_on && <small className={new Date(s.due_on) < new Date(new Date().toDateString()) ? 'late' : undefined}> Due {day(s.due_on)}{new Date(s.due_on) < new Date(new Date().toDateString()) && ', late'}</small>}</span>{s.done_at ? <small>Done {day(s.done_at)}</small> : s.yours && <Form to={{ path: `${base}/${s.id}/done`, done: 'Done' }} submit="Mark done" quiet className="inline" />}</li>)}</ul>
 }
 
 export function Orders({ orders, children }: { orders: Row[]; children?: (o: Row) => ReactNode }) {

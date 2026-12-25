@@ -24,6 +24,7 @@ export default async function Earnings() {
   const may = user!.can.includes('pay')
   return <><Head title="Earnings">Money is held after each payment in case of a refund. After that it is ready, and you can withdraw it.</Head>
     <Totals rows={totals} />
+    {totals.some((t: Row) => Number(t.payable) < 0) && <section className="notice"><h2>Why your balance is below zero</h2><ul className="bullets">{items.filter((e: Row) => Number(e.amount_minor) < 0 && !['paid', 'reversed'].includes(e.status)).map((e: Row) => <li key={e.id}><Money v={e.amount_minor} c={e.currency} />: {e.explanation}, {day(e.created_at)}{e.invoice_ref && `, invoice ${e.invoice_ref}`}. {e.opportunity_id && <Link href={`/partner/deals/${e.opportunity_id}`}>{e.customer_name}</Link>}</li>)}</ul><p>It comes off your next payments.</p></section>}
     <section><h2>Withdraw</h2>
       {ready.length === 0 ? <p>Nothing is ready to withdraw yet. Money becomes ready when the refund period has passed and the product is delivered.</p> : ready.map((x: Row) => <div key={x.currency}>
         <p><strong><Money v={x.amount_minor} c={x.currency} /></strong> is ready, before any tax that must be kept back. A withdrawal takes all of it. There is no fee.</p>

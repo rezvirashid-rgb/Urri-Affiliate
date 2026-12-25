@@ -24,7 +24,10 @@ export async function api(path: string, init: { method?: string; body?: unknown;
 export async function load<T = any>(path: string): Promise<T> {
   const r = await api(path)
   if (r.status === 401) redirect('/login')
-  if (r.status === 403) redirect((await r.json().catch(() => ({}))).setUpTwoStep ? '/secure' : '/')
+  if (r.status === 403) {
+    const body = await r.json().catch(() => ({}))
+    redirect(body.setUpTwoStep ? '/secure' : `/no-access?why=${encodeURIComponent(String(body.message ?? ''))}`)
+  }
   if (r.status === 404 || r.status === 422) notFound()
   if (!r.ok) throw new Error(`The server could not load this page (${r.status})`)
   return r.json()

@@ -69,6 +69,11 @@ export class IdentityService {
     return { token: await this.startSession(tx, user.id, org.id) }
   }
 
+  /** The people who can change what someone may do. */
+  async admins(orgId: string): Promise<string[]> {
+    return (await this.db.system((tx) => tx.rows(`SELECT u.name FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 AND m.status = 'active' AND m.role IN ('owner', 'admin') ORDER BY m.role DESC, u.name LIMIT 3`, [orgId]))).map((r) => r.name)
+  }
+
   // Sign-up finished later ------------------------------------------------------
   /** Keeps what was typed for 7 days and emails a link to carry on anywhere. Never a password or a tick. */
   async saveDraft(email: string, data: Record<string, string>): Promise<void> {

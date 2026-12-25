@@ -61,6 +61,7 @@ export class SweepService {
     await job('data_retention', (tx) => this.retention(tx))
     await job('books_check', (tx) => this.checkBooks(tx))
     await job('training_reminders', (tx) => this.trainingReminders(tx))
+    await job('late_items', (tx) => this.lateItems(tx))
     await job('old_limits', (tx) => tx.rows(`DELETE FROM core.rate_limits WHERE until < now() - interval '1 day'`))
     const escalated = await job('overdue_tasks', (tx) => this.payouts.escalate(tx))
     return { invoices, released, expired, escalated, fees, failed }
@@ -95,6 +96,21 @@ export class SweepService {
     await tx.rows(`UPDATE core.demos d SET contact_name = 'Removed', contact_email = 'removed@example.invalid' ${lost} AND o.id = d.opportunity_id AND d.contact_name <> 'Removed'`, [before])
     await tx.rows(`UPDATE core.leads l SET ${gone}, notes = NULL, website = NULL ${lost} AND o.lead_id = l.id AND l.contact_name <> 'Removed'`, [before])
     await tx.rows(`DELETE FROM core.prospect_contacts c USING core.prospects p WHERE p.id = c.prospect_id AND p.status = 'not_now' AND p.created_at < $1`, [before])
+  }
+
+  /** Flags a late setup step or a late document once: to the team, and to whoever is waiting. */
+  private async lateItems(tx: Tx): Promise<void> {
+    const now = this.clock.now(), today = now.toISOString().slice(0, 10)
+    const steps = await tx.rows(`UPDATE core.onboarding_steps s SET flagged_at = $1 FROM core.orders o, core.opportunities d
+      WHERE o.id = s.order_id AND d.id = o.opportunity_id AND s.done_at IS NULL AND s.flagged_at IS NULL AND s.due_on < $2::date AND o.status = 'active'
+      RETURNING s.id, s.title, s.due_on::text AS due, d.id AS deal, d.ref, d.partner_org_id`, [now, today])
+    for (const s of steps) {
+      await openTask(tx, { key: `late_step:${s.id}`, kind: 'late_delivery', title: `Late setup step on ${s.ref}: ${s.title}, due ${s.due}`, opportunityId: s.deal, dueAt: now })
+      if (s.partner_org_id) await notify(tx, { orgId: s.partner_org_id, title: `Setup is late on ${s.ref}: ${s.title}`, opportunityId: s.deal })
+    }
+    const documents = await tx.rows(`UPDATE core.document_requests r SET flagged_at = $1 FROM core.organizations o WHERE o.id = r.org_id AND r.done_at IS NULL AND r.flagged_at IS NULL AND r.due_on < $2::date
+      RETURNING r.id, r.label, r.due_on::text AS due, o.name`, [now, today])
+    for (const d of documents) await openTask(tx, { key: `late_document:${d.id}`, kind: 'late_document', title: `Late document from ${d.name}: ${d.label}, due ${d.due}`, dueAt: now })
   }
 
   /** Tells a seller 30, 7 and 1 days before selling stops: the changeover period ending, or a certificate running out. */

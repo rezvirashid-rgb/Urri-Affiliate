@@ -23,7 +23,7 @@ export const PayoutAccount = z.object({ method: z.enum(['bank', 'mobile_wallet']
 export const priority = z.enum(['low', 'normal', 'high']).default('normal')
 export const Task = z.object({ title: text(200), notes: optionalText(), priority, dueAt: when, assigneeId: uuid.optional(), dealId: uuid.optional(), prospectId: uuid.optional() })
 export const Done = z.object({ evidence: optionalText() })
-const Ticket = z.object({ kind: z.enum(TICKET_KINDS), subject: text(200), body: text(5000), priority, dealId: uuid.optional(), orderId: uuid.optional(), leadId: uuid.optional(), payableId: uuid.optional(), appealsId: uuid.optional() })
+const Ticket = z.object({ kind: z.enum(TICKET_KINDS), subject: text(200), body: text(5000), priority, dealId: uuid.optional(), orderId: uuid.optional(), productId: uuid.optional(), leadId: uuid.optional(), payableId: uuid.optional(), appealsId: uuid.optional() })
 
 /** What a partner manages about itself. Reads use the partner's own views. */
 const optionalId = z.uuid().or(z.literal('')).optional().transform((v) => v || undefined)
@@ -51,6 +51,7 @@ export class AccountController {
     }))
   }
   /** What stands in the way of closing the account. */
+  @Get('document-requests') @Can('account') documentRequests(@Me() me: Actor) { return this.db.system((tx) => tx.rows(`SELECT label, note, due_on::text, due_on < $2::date AS late FROM core.document_requests WHERE org_id = $1 AND done_at IS NULL ORDER BY due_on`, [me.orgId, this.clock.now()])) }
   @Get('blockers') @Can('account') blockers(@Me() me: Actor) {
     return this.read(me, async (tx, api) => ({
       deals: await tx.rows(`SELECT ref, customer_name FROM ${api}.deals WHERE stage_type NOT IN ('won', 'lost') ORDER BY created_at`),

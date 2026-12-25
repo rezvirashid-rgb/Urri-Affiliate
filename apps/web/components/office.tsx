@@ -101,7 +101,9 @@ export async function Account({ base }: P) {
   const blockers = base === '/partner' && may ? await load('/account/blockers') : null
   const { keys, webhooks, allowed } = may ? await load('/account/integrations') : { keys: [], webhooks: [], allowed: false }
   const organization = base === '/partner' && may ? await load('/account/organization') : null
+  const asked = base === '/partner' && may ? await load<Row[]>('/account/document-requests') : []
   return <><Head title="Account">{a.ref}</Head>
+    {asked.length > 0 && <section className="notice"><h2>Documents we asked for</h2><ul className="bullets">{asked.map((d: Row) => <li key={d.label + d.due_on}>{d.label}, by {day(d.due_on)}{d.late && <strong> (late)</strong>}{d.note && `. ${d.note}`}</li>)}</ul><p>Send it under Identity check below.</p></section>}
     {progress && progress.missing.length > 0 && <section><h2>Still to finish</h2><ul className="bullets">{progress.missing.map((m: string) => <li key={m}>{m}</li>)}</ul></section>}
     {progress?.ownership && <section><h2>Ownership</h2><p>Account: <Status v={user!.orgStatus} /> Ownership: <Status v={progress.ownership === 'approved' ? 'completed' : progress.ownership === 'rejected' ? 'rejected' : 'waiting'} label={progress.ownership === 'approved' ? 'Approved' : progress.ownership === 'rejected' ? 'Not approved' : 'Being checked'} /></p>{progress.ownershipNote && <p>{progress.ownershipNote}</p>}</section>}
     {may && user!.orgStatus === 'suspended' && !user!.reactivationAskedAt && <section><h2>Ask to be reactivated</h2><Form to={{ path: '/account/reactivation', done: 'Sent. We will answer by email.' }} submit="Send request"><Field label="A file that supports your request" hint="Optional. PDF or picture, up to 10 MB" wide><input type="file" name="file:file" /></Field><Field label="What has changed" wide><textarea name="reason" rows={3} required /></Field></Form></section>}
@@ -198,10 +200,13 @@ export async function Profile() {
 const PLACE: Record<string, Record<string, string>> = {
   '/partner': { prospects: 'customers', money: 'earnings' }, '/desk': { account: 'approvals', tasks: '' },
 }
-export async function News({ base }: { base: P['base'] | '/desk' }) {
-  const list = await load<Row[]>('/auth/notifications')
+const GROUP: Record<string, string> = { money: 'Money', earnings: 'Money', shares: 'Money', support: 'Support', account: 'Account', team: 'Account', training: 'Training', products: 'Products', marketing: 'Products' }
+export async function News({ base, group }: { base: P['base'] | '/desk'; group?: string }) {
+  const all = await load<Row[]>('/auth/notifications')
+  const of = (n: Row) => GROUP[n.place ?? ''] ?? 'Referrals and deals'
+  const groups = [...new Set(all.map(of))].sort(), list = group ? all.filter((n) => of(n) === group) : all
   const to = (n: Row) => (n.opportunity_id ? `${base}/deals/${n.opportunity_id}` : n.place ? `${base}/${PLACE[base]![n.place] ?? n.place}` : base)
-  return <><Head title="Notifications" />{list.some((n) => !n.read_at) && <Form to={{ path: '/auth/notifications/read', done: '' }} submit="Mark all as read" quiet />}
+  return <><Head title="Notifications" />{groups.length > 1 && <p className="moves">{['', ...groups].map((g) => <Link key={g} href={g ? `?group=${encodeURIComponent(g)}` : '?'} aria-current={(group ?? '') === g ? 'page' : undefined}>{g || 'All'}{g && ` (${all.filter((n) => of(n) === g && !n.read_at).length} new)`}</Link>)}</p>}{list.some((n) => !n.read_at) && <Form to={{ path: '/auth/notifications/read', done: '' }} submit="Mark all as read" quiet />}
     {list.length === 0 ? <Empty>Nothing yet.</Empty> : <ul className="todo">{list.map((n) => <li key={n.id}><Link href={to(n)}>{n.read_at ? n.title : <strong>{n.title}</strong>}</Link><small>{moment(n.created_at)}</small></li>)}</ul>}</>
 }
 

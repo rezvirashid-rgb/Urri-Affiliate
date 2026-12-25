@@ -158,6 +158,8 @@ export class PartnerController {
   @Get('deals/:id') deal(@Me() me: Actor, @Id() id: string) {
     return this.read(me, async (tx) => ({
       deal: await must(tx.row(`SELECT * FROM partner_api.deals WHERE id = $1`, [id]), 'Deal'),
+      // Only reached once the deal above was found through the partner's own view.
+      steps: await this.db.system((s) => s.rows(`SELECT s.id, s.title, s.done_at, s.due_on::text, s.order_id FROM core.onboarding_steps s JOIN core.orders o ON o.id = s.order_id WHERE o.opportunity_id = $1 ORDER BY o.ref, s.position`, [id])),
       events: await tx.rows(`SELECT * FROM partner_api.events WHERE opportunity_id = $1 ORDER BY id DESC`, [id]),
       messages: await tx.rows(`SELECT * FROM partner_api.messages WHERE opportunity_id = $1 ORDER BY created_at, seq`, [id]),
       activities: await tx.rows(`SELECT * FROM partner_api.activities WHERE opportunity_id = $1 ORDER BY occurred_at DESC`, [id]),

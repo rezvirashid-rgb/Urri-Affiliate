@@ -48,6 +48,13 @@ export class AdminController {
       await notify(tx, { orgId: id, action: 'account', title: b.status === 'approved' ? 'Ownership of your organization is approved' : `Ownership was not approved: ${b.note}`, place: 'account', email: true })
     })
   }
+  @Post('organizations/:id/document-requests') @HttpCode(204) async askDocument(@Me() me: Actor, @Id() id: string, @Input(z.object({ label: text(200), dueOn: z.iso.date(), note: optionalText(500) })) b: { label: string; dueOn: string; note?: string }) {
+    await this.db.system(async (tx) => {
+      await tx.rows(`INSERT INTO core.document_requests (org_id, label, note, due_on, requested_by, created_at) VALUES ($1, $2, $3, $4, $5, now())`, [id, b.label, b.note ?? null, b.dueOn, me.userId])
+      await recordEvent(tx, me, { type: 'organization.document_asked', subject: ['organization', id], partnerOrgId: id, summary: `Document asked for: ${b.label}` })
+      await notify(tx, { orgId: id, action: 'account', title: `Please send us: ${b.label}, by ${b.dueOn}`, place: 'account', email: true })
+    })
+  }
   @Post('organizations/:id/verification') @HttpCode(204) verify(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['verified', 'rejected']), note: optionalText(500) })) b: { status: 'verified' | 'rejected'; note?: string }) { return this.admin.decideVerification(me, id, b.status, b.note) }
   @Put('organizations/:id/terms') @Roles('finance') @HttpCode(204) terms(@Me() me: Actor, @Id() id: string, @Input(z.object({ planId: uuid, withholdingBps: bps })) b: { planId: string; withholdingBps: number }) { return this.admin.setTerms(me, id, b) }
   @Post('payout-accounts/:id/decision') @Roles('finance') @HttpCode(204) decideAccount(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['verified', 'rejected']) })) b: { status: 'verified' | 'rejected' }) { return this.accounts.decidePayoutAccount(me, id, b.status) }

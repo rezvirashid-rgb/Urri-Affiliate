@@ -19,7 +19,7 @@ export function stageOf(t: Row, now: Date): Stage {
 }
 /** A signed-in person, or the customer behind a private link. */
 export type Asker = Actor | { kind: 'customer'; customerId: string; partnerOrgId: string }
-export interface TicketInput { kind: TicketKind; subject: string; body: string; priority: Priority; dealId?: string; orderId?: string; leadId?: string; payableId?: string; appealsId?: string }
+export interface TicketInput { kind: TicketKind; subject: string; body: string; priority: Priority; dealId?: string; orderId?: string; productId?: string; leadId?: string; payableId?: string; appealsId?: string }
 
 /** Support requests, disputes, reports and appeals share one record, one clock and one conversation. */
 @Injectable()
@@ -50,6 +50,7 @@ export class TicketsService {
         [t.kind, who.kind, customer ? null : who.orgId, customer ? null : who.userId, customer ? who.customerId : null, dealId, t.orderId ?? null, t.payableId ?? null, t.leadId ?? null, t.appealsId ?? null, t.subject, priority,
           // The partner also hears a customer's question. Privacy requests stay with the desk.
           customer && t.kind !== 'privacy', addBusinessDays(now, ANSWER_IN[priority], 'BD'), now, manager]), 'Ticket')
+      await tx.rows(`UPDATE core.tickets SET product_id = coalesce((SELECT d.product_id FROM core.opportunities d WHERE d.id = $2), (SELECT l.product_id FROM core.leads l WHERE l.id = $3), (SELECT p.id FROM core.products p WHERE p.id = $4 AND p.status = 'published')) WHERE id = $1`, [ticket.id, dealId, t.leadId ?? null, t.productId ?? null])
       await tx.rows(`INSERT INTO core.ticket_messages (ticket_id, sender_kind, org_id, user_id, body, created_at) VALUES ($1, $2, $3, $4, $5, $6)`, [ticket.id, who.kind, customer ? null : who.orgId, customer ? null : who.userId, t.body, now])
       if (t.kind === 'commission_dispute' && payable && ['pending', 'approved', 'payable'].includes(payable.status) && !payable.reverses_id) {
         await tx.rows(`UPDATE core.payables SET status = 'disputed', hold_reason = $2 WHERE (id = $1 OR reverses_id = $1) AND status = $3`, [payable.id, `Disputed in ${ticket.ref}`, payable.status])

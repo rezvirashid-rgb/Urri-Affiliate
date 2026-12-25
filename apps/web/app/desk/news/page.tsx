@@ -1,2 +1,2 @@
 import { News } from '@/components/office.tsx'
-export default function Page() { return <News base="/desk" /> }
+export default async function Page({ searchParams }: { searchParams: Promise<{ group?: string }> }) { return <News base="/desk" group={(await searchParams).group} /> }

@@ -99,6 +99,7 @@ export class AccountService {
       // The new one takes the place of earlier documents of the same kind. They are kept.
       await tx.rows(`UPDATE core.files SET replaced_at = $4 WHERE org_id = $1 AND purpose = 'verification' AND label = $2 AND id <> $3 AND replaced_at IS NULL`, [me.orgId, u.label, id, this.clock.now()])
       await tx.rows(`UPDATE core.organizations SET verification = 'submitted', verification_note = NULL WHERE id = $1 AND verification <> 'verified'`, [me.orgId])
+      await tx.rows(`UPDATE core.document_requests SET done_at = $3 WHERE org_id = $1 AND label = $2 AND done_at IS NULL`, [me.orgId, u.label, this.clock.now()])
       await openTask(tx, { key: `verify:${me.orgId}:${id}`, kind: 'verify_organization', title: `Check the documents of ${me.orgName}`, dueAt: addDays(this.clock.now(), 2) })
       await recordEvent(tx, me, { type: 'organization.document_added', subject: ['organization', me.orgId], summary: 'Verification document added', details: { label: u.label } })
       return { id }

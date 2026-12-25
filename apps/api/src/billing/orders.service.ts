@@ -7,7 +7,7 @@ import { portalLink } from '../customers/links.ts'
 import { hashToken } from '../identity/identity.service.ts'
 import { entityFor } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
-import { type Actor, Clock, closeTask, Db, must, openTask, queueEmail, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, must, openTask, queueEmail, recordEvent, requireActive, RuleError, toJson, setting } from '../shared/core.ts'
 
 const PAYMENT_DAYS = 7
 
@@ -58,7 +58,7 @@ export class OrdersService {
     // "Customer: Send your staff list" is the customer's step. Every other step is the company's.
     for (const [i, step] of (p.onboarding as string[]).entries()) {
       const mine = /^customer:\s*(.+)$/i.exec(step)
-      await tx.rows(`INSERT INTO core.onboarding_steps (order_id, position, title, owner) VALUES ($1, $2, $3, $4)`, [order.id, i, mine?.[1] ?? step, mine ? 'customer' : 'supplier'])
+      await tx.rows(`INSERT INTO core.onboarding_steps (order_id, position, title, owner, due_on) VALUES ($1, $2, $3, $4, $5)`, [order.id, i, mine?.[1] ?? step, mine ? 'customer' : 'supplier', addDays(this.clock.now(), (i + 1) * await setting(tx, 'onboarding_step_days'))])
     }
     await recordEvent(tx, actor, { type: 'order.created', subject: ['order', order.id], opportunityId: deal.id, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, visibleTo: ['partner'], summary: `Order ${order.ref} created`, details: { kind: input.kind, quantity: input.quantity } })
     await this.issueInvoice(tx, order, this.clock.now())
