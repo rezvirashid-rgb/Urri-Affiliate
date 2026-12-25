@@ -1,35 +1,10 @@
 import { expect, type Page, test } from '@playwright/test'
-import { HIDDEN, open, shot, signIn } from './shared.ts'
+import { crawl, open, shot, signIn } from './shared.ts'
 
 test.describe.configure({ mode: 'parallel' })
+// Every screen is checked at three widths and for accessibility, which takes a while.
+test.setTimeout(420_000)
 
-/** Opens every page a person can reach by following links, looks for errors, and looks for hidden supplier names. */
-async function crawl(page: Page, start: string[], secret: boolean): Promise<string[]> {
-  const errors: string[] = []
-  page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`))
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`${page.url()}: ${m.text()}`) })
-  const shape = (p: string) => p.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'ID').replace(/\?.*/, '')
-  const seen = new Set<string>(), count = new Map<string, number>(), queue = [...start]
-  while (queue.length) {
-    const path = queue.shift()!
-    if (seen.has(path) || (count.get(shape(path)) ?? 0) >= 3) continue
-    seen.add(path); count.set(shape(path), (count.get(shape(path)) ?? 0) + 1)
-    const reply = await page.goto(path, { waitUntil: 'load' })
-    if (reply!.status() !== 200) { errors.push(`${path}: status ${reply!.status()}`); continue }
-    const html = await page.content()
-    if (secret) for (const name of HIDDEN) if (html.includes(name)) errors.push(`${path} reveals ${name}`)
-    if (secret && /net_price|unitNetMinor|unit_net|margin_minor|supplier_minor/.test(html)) errors.push(`${path} reveals the net price`)
-    if (/undefined|\[object Object\]|NaN|Invalid Date/.test(await page.locator('body').innerText())) errors.push(`${path} shows a broken value`)
-    if (new URL(page.url()).pathname !== path.split('?')[0]) errors.push(`${path} opened ${page.url()}`)
-    for (const a of await page.locator('a[href^="/"]').evaluateAll((all) => all.map((x) => x.getAttribute('href')!))) if (!a.startsWith('/download') && !a.endsWith('/template') && !a.startsWith('/login')) queue.push(a.split('#')[0]!)
-    await page.setViewportSize({ width: 390, height: 844 })
-    const wide = await page.evaluate(() => document.documentElement.scrollWidth)
-    if (wide > 390) errors.push(`${path} is ${wide} wide on a phone`)
-    await page.setViewportSize({ width: 1360, height: 900 })
-  }
-  expect(errors, errors.join('\n')).toEqual([])
-  return [...seen]
-}
 const ROLES = [['rafi@demo.test', '/partner', true], ['lumen@demo.test', '/partner', true], ['hana@lotuscafes.example', '/my', true], ['desk@demo.test', '/desk', false]] as const
 for (const [email, home, secret] of ROLES) test(`every screen opens for ${email}`, async ({ browser }) => {
   const seen = await crawl(await signIn(browser, email), [home], secret)

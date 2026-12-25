@@ -59,6 +59,14 @@ An AI sales assistant drafts emails, answers and next steps for partners once an
 | Supplier quality is invisible | The desk sees wins, ratings and late deliveries for each supplier | Built |
 | One supplier may fail a deal | The desk can replace the supplier behind a product. Running deals keep their terms | Built, automatic routing is not |
 
+## Partner platform, phase 1
+
+Built: personal and organization accounts with six roles and teams; two-step sign-in, devices and history; product codes, availability, favourites, comparison and filters; campaigns with end notices; links and codes per member with a permanent attribution record; several payout accounts and trackable withdrawals; notice settings; dated price and terms changes; delivery steps and confirmation status.
+
+Not built, because each needs an outside provider: codes by SMS and sign-in with Google.
+
+Later: shares paid to members and their settlement, joining campaigns with special rates, departments and branches, custom roles, moving leads between members, dispute attachments, bulk invitations, turning a personal account into an organization, fraud detection, more languages and supplier connections.
+
 ## Deliberate limits
 
 - **Some products cannot be hidden.** Machinery and packaged goods must show the original brand, because labels and warranties name it.

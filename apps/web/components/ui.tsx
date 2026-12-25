@@ -55,7 +55,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
     return tabs.length ? [{ label, icon, tabs, also }] : []
   })
   const account = <>
-    {kind === 'partner' && <><TopLink href="/partner/support" label="Help" icon="help" /><TopLink href="/partner/account" label="Account" icon="settings" /></>}
+    {kind === 'partner' && <><TopLink href="/partner/support" label="Help" icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label="Account" icon="settings" />}</>}
     <TopLink href={`${home}/profile`} label={user.name} icon="account" />
     <form action={signOut}><button className="plain">Sign out</button></form>
   </>

@@ -163,7 +163,8 @@ export class PartnerController {
   @Get('earnings') @Can('money') earnings(@Me() me: Actor) {
     return this.read(me, async (tx) => ({ totals: await this.totals(tx), items: await tx.rows(`SELECT * FROM partner_api.earnings ORDER BY created_at DESC, id LIMIT 500`), payouts: await tx.rows(`SELECT * FROM partner_api.payouts ORDER BY created_at DESC`),
       withdrawals: await tx.rows(`SELECT * FROM partner_api.withdrawals ORDER BY created_at DESC`),
-      ready: await tx.rows(`SELECT currency, sum(amount_minor)::bigint AS amount_minor FROM partner_api.earnings WHERE status = 'payable' GROUP BY currency HAVING sum(amount_minor) > 0 ORDER BY currency`),
+      ready: await tx.rows(`SELECT e.currency, sum(e.amount_minor)::bigint AS amount_minor, m.min_payout_minor AS minimum_minor FROM partner_api.earnings e LEFT JOIN partner_api.payout_minimums m ON m.currency = e.currency
+        WHERE e.status = 'payable' GROUP BY e.currency, m.min_payout_minor HAVING sum(e.amount_minor) > 0 ORDER BY e.currency`),
       accounts: await tx.rows(`SELECT id, institution, hint, is_default FROM partner_api.payout_accounts WHERE status = 'verified' ORDER BY is_default DESC, created_at`) }))
   }
 }

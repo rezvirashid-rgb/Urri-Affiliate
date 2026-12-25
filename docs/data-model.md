@@ -82,6 +82,24 @@ A customer account is an organization of kind `customer`. It is not tied to one 
 
 `payables` holds both what a supplier is owed and what a partner is owed. `domain_events`, `tasks`, `notifications`, `outbox`, `files` and `settings` apply across the system.
 
+## Accounts, referrals and notices
+
+```mermaid
+erDiagram
+  organizations ||--o{ teams : has
+  teams |o--o{ memberships : groups
+  organizations ||--o{ referral_codes : "has, one per member"
+  products ||--o{ campaigns : has
+  users ||--o{ favourites : keeps
+  leads ||--|{ attributions : "is recorded by"
+  organizations ||--o{ payout_requests : withdraws
+  payout_requests |o--o| payouts : "becomes"
+  users ||--o{ notification_prefs : chooses
+  users ||--o{ sign_ins : has
+```
+
+`memberships` carries the role, status and team. `organizations.account_type` says whether a partner is a person or an organization. Price and commission versions carry `effective_from`; the `current_` views take the latest version whose day has come.
+
 ## Rules the database enforces
 
 1. The application cannot change or delete ledger entries, events, price versions, commission policies or agreements. Corrections are new rows.
@@ -89,5 +107,7 @@ A customer account is an organization of kind `customer`. It is not tied to one 
 3. A provider's payment reference can be stored once.
 4. Partner and customer roles have no access to `core` tables.
 5. An accepted quote always has a name, a time, a fingerprint and a tax rate.
-6. An account has at most one confirmed payout account.
+6. An account may have several confirmed payout accounts and at most one default. A supplier's newly confirmed account replaces the old one.
+8. An attribution record cannot be changed or deleted. A correction is a new row with a reason.
+9. One open withdrawal per account and currency.
 7. Money is a whole number of minor units with a currency. Nothing is converted between currencies.

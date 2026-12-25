@@ -46,6 +46,13 @@ Some steps need facts first. "Demo completed" needs a date and an outcome. A win
 - The same website, registration number or email is a conflict. A similar name in the same country also goes to manual review.
 - Protection lasts 90 days from the last activity, and 180 days at most. When it ends, an open deal closes and others can register the customer.
 
+## Joining and withdrawing
+
+1. A person chooses a personal or an organization account, fills it in step by step and accepts the terms. A half-finished form stays on their device.
+2. The desk checks the account and documents, then approves or refuses with a reason.
+3. An owner or admin invites people by email, with a validity period. Someone who already has a personal account accepts with their password, or declines.
+4. After payment, delivery and the refund period, money is ready. The partner withdraws it, or it joins the next payout run. The desk sends the transfer and records the bank reference.
+
 ## Time limits
 
 | Task | Limit | If missed |

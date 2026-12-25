@@ -1,13 +1,13 @@
 import Link from 'next/link'
 import { Field, Form, Open } from '@/components/form.tsx'
 import { day, Empty, Head, Money, Status } from '@/components/ui.tsx'
-import { load, type Row } from '@/lib/api.ts'
+import { load, me, type Row } from '@/lib/api.ts'
 
 const WAITING: Record<string, string> = { documents: 'Waiting for details or documents from you or your customer', provider: 'Waiting for supplier confirmation', checking: 'Being checked by us' }
 export default async function Leads() {
-  const leads = await load<Row[]>('/partner/leads')
+  const [leads, user] = await Promise.all([load<Row[]>('/partner/leads'), me()])
   return <><Head title="Leads">Register a lead from the page of a product you sell.</Head>
-    {leads.length === 0 ? <Empty>No leads yet. <Link href="/partner/products">Choose a product</Link> and introduce your first customer.</Empty> :
+    {leads.length === 0 ? <Empty>No leads yet.{user!.can.includes('leads') && <> <Link href="/partner/products">Choose a product</Link> and introduce your first customer.</>}</Empty> :
       <ul className="review">{leads.map((l) => <li key={l.id}>
         <div className="title"><h2>{l.company_name}</h2><Status v={l.status} label={l.status === 'submitted' ? 'Under review' : undefined} /><small>{l.ref}, {l.product_name}, {day(l.submitted_at)}</small></div>
         <p>{l.requirement}</p>

@@ -18,7 +18,7 @@ export async function Tasks({ base }: P) {
     <Todo tasks={tasks} base="/account/tasks" hrefOf={(t) => (t.opportunity_id ? `${base}/deals/${t.opportunity_id}` : t.prospect_id ? `${base}/customers/${t.prospect_id}` : t.lead_id ? `${base}/leads` : `${base}/tasks`)} /><AddTask path="/account/tasks" team={team} /></>
 }
 
-const KINDS: Record<string, string> = { support: 'Help with the platform or a customer', expansion: 'Customer wants more', change: 'Customer wants to change an order', cancel: 'Customer wants to cancel', renewal: 'Renewal', lead_dispute: 'I disagree with a lead decision', attribution_dispute: 'I disagree about who brought the customer', commission_dispute: 'I disagree with an amount', violation: 'Someone broke the rules', appeal: 'Appeal a decision', co_marketing: 'Joint marketing idea', privacy: 'Personal data', other: 'Something else' }
+const KINDS: Record<string, string> = { support: 'Help with the platform or a customer', complaint: 'Complaint about a product or supplier', expansion: 'Customer wants more', change: 'Customer wants to change an order', cancel: 'Customer wants to cancel', renewal: 'Renewal', lead_dispute: 'I disagree with a lead decision', attribution_dispute: 'I disagree about who brought the customer', commission_dispute: 'I disagree with an amount', violation: 'Someone broke the rules', appeal: 'Appeal a decision', co_marketing: 'Joint marketing idea', privacy: 'Personal data', other: 'Something else' }
 export async function Support({ base }: P) {
   const [tickets, deals] = await Promise.all([load<Row[]>('/account/tickets'), load<Row[]>(`${base}/deals`)])
   return <><Head title="Support">Ask for help, report a problem or disagree with a decision.</Head>
@@ -65,8 +65,9 @@ export async function Team({ base }: P) {
 
 const TYPES = ['individual', 'freelancer', 'consultant', 'agency', 'implementer', 'reseller', 'distributor', 'creator', 'specialist', 'customer']
 export async function Account({ base }: P) {
-  const [{ account: a, documents, payoutAccounts }, { keys, webhooks, allowed }, user] = await Promise.all([load('/account'), load('/account/integrations'), me()])
+  const [{ account: a, documents, payoutAccounts }, user] = await Promise.all([load('/account'), me()])
   const may = user!.can.includes('account'), money = user!.can.includes('money')
+  const { keys, webhooks, allowed } = may ? await load('/account/integrations') : { keys: [], webhooks: [], allowed: false }
   return <><Head title="Account">{a.ref}</Head>
     {may && user!.orgStatus === 'suspended' && !user!.reactivationAskedAt && <section><h2>Ask to be reactivated</h2><Form to={{ path: '/account/reactivation', done: 'Sent. We will answer by email.' }} submit="Send request"><Field label="What has changed" wide><textarea name="reason" rows={3} required /></Field></Form></section>}
     <div className="split"><div>
@@ -93,11 +94,11 @@ export async function Account({ base }: P) {
         {documents.length > 0 && <ul className="bullets">{documents.map((d: Row) => <li key={d.id}>{d.label}, {day(d.created_at)}</li>)}</ul>}
         {may && a.verification !== 'verified' && <Open label="Send a document"><Form to={{ path: '/account/verification', done: 'Received. We will check it.' }} submit="Send document"><Field label="Which document" wide><select name="label" required>{['Identity card or passport', 'Company registration', 'Trade licence', 'Tax registration', 'Proof of address', 'Letter naming the representative'].map((d) => <option key={d}>{d}</option>)}</select></Field><Field label="File" hint="PDF or picture, up to 10 MB" wide><input type="file" name="_:file" required /></Field></Form></Open>}</section>
       <section><h2>Plan</h2><DealFacts rows={[['Plan', a.plan_name], ['Price', a.plan_minor === '0' ? 'Free' : a.plan_minor && `${amountOf(a.plan_minor, a.plan_currency)} a month`], ['Products', a.max_products ?? 'No limit'], ['People', a.max_team ?? 'No limit'], ['Connect other software', a.api_access ? 'Yes' : 'No']]} /><p><Link href={`${base}/support`}>Ask us to change your plan</Link></p></section>
-      <section><h2>Connect other software</h2>{!allowed ? <Empty>Not part of your plan.</Empty> : <>
+      {may && <section><h2>Connect other software</h2>{!allowed ? <Empty>Not part of your plan.</Empty> : <>
         <Table cols={['Access key', 'Last used', 'Action']} empty="No keys yet." keys={keys.map((k: Row) => k.id)} rows={keys.map((k: Row) => [<><strong>{k.name}</strong><small>{k.hint}</small></>, day(k.last_used_at) || 'Never', may ? <Form key="d" to={{ method: 'DELETE', path: `/account/api-keys/${k.id}`, done: 'Stopped' }} submit="Stop key" quiet /> : ''])} />
         {may && <Open label="Create a key"><Form to={{ path: '/account/api-keys', done: 'Copy the key now. It is shown once.' }} submit="Create key"><Field label="Name" wide><input name="name" required /></Field></Form></Open>}
         <Table cols={['Send updates to', 'Status', 'Action']} empty="No address yet." keys={webhooks.map((w: Row) => w.id)} rows={webhooks.map((w: Row) => [<><code>{w.url}</code>{w.failures > 0 && <small className="late">{w.failures} could not be delivered</small>}</>, <Status key="s" v={w.active ? 'active' : 'paused'} />, may ? <Form key="f" to={{ method: 'PUT', path: `/account/webhooks/${w.id}`, done: 'Saved' }} submit={w.active ? 'Pause' : 'Start again'} quiet><input type="hidden" name="active:bool" value={String(!w.active)} /></Form> : ''])} />
-        {may && <Open label="Add an address"><Form to={{ path: '/account/webhooks', done: 'Copy the signing secret now. It is shown once.' }} submit="Add address"><Field label="Address" hint="We send a signed message here when something changes" wide><input name="url" type="url" placeholder="https://" required /></Field></Form></Open>}</>}</section>
+        {may && <Open label="Add an address"><Form to={{ path: '/account/webhooks', done: 'Copy the signing secret now. It is shown once.' }} submit="Add address"><Field label="Address" hint="We send a signed message here when something changes" wide><input name="url" type="url" placeholder="https://" required /></Field></Form></Open>}</>}</section>}
     </div></div>
     {may && <section><h2>Close this account</h2>{user!.closeAskedAt
       ? <><p>You asked to close it on {day(user!.closeAskedAt)}. We will answer by email.</p><Form to={{ method: 'DELETE', path: '/account/closing', done: 'The account stays open' }} submit="Keep my account" quiet /></>
@@ -141,10 +142,12 @@ export async function News({ base }: { base: P['base'] | '/desk' }) {
 }
 
 /** Links to twelve monthly statements and to the lists as spreadsheets. */
-export function Exports({ base, lists }: { base: string; lists: Array<[string, string]> }) {
+export async function Exports({ base, lists }: { base: string; lists: Array<[string, string]> }) {
+  // Statements and money lists are only for people who handle money.
+  const money = (await me())!.can.includes('money'), shown = money ? lists : lists.filter(([k]) => !['earnings', 'payouts', 'invoices', 'payables', 'ledger'].includes(k))
   const now = new Date(), months = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)))
-  return <section><h2>Statements and spreadsheets</h2><p className="moves">{base && months.map((m) => <Link key={m.toISOString()} href={`${base}/statements/${m.toISOString().slice(0, 7)}`}>{m.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</Link>)}</p>
-    <p className="moves">{lists.map(([k, l]) => <a key={k} href={`/download/insights/export/${k}`}>{l} as a spreadsheet</a>)}</p></section>
+  return <section><h2>Statements and spreadsheets</h2><p className="moves">{base && money && months.map((m) => <Link key={m.toISOString()} href={`${base}/statements/${m.toISOString().slice(0, 7)}`}>{m.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</Link>)}</p>
+    <p className="moves">{shown.map(([k, l]) => <a key={k} href={`/download/insights/export/${k}`}>{l} as a spreadsheet</a>)}</p></section>
 }
 export async function Statement({ month }: { month: string }) {
   const s = await load(`/insights/statements/${encodeURIComponent(month)}`)

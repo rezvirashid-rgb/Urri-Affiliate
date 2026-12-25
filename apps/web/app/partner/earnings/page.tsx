@@ -27,8 +27,9 @@ export default async function Earnings() {
     <section><h2>Withdraw</h2>
       {ready.length === 0 ? <p>Nothing is ready to withdraw yet. Money becomes ready when the refund period has passed and the product is delivered.</p> : ready.map((x: Row) => <div key={x.currency}>
         <p><strong><Money v={x.amount_minor} c={x.currency} /></strong> is ready, before any tax that must be kept back. A withdrawal takes all of it. There is no fee.</p>
-        {withdrawals.some((w: Row) => w.currency === x.currency && w.state === 'requested') ? <p><small>You have already asked for it.</small></p>
-          : accounts.length === 0 ? <p><Link href="/partner/account">Add a payout account</Link>. We check it before we pay to it.</p>
+        {x.minimum_minor && BigInt(x.amount_minor) < BigInt(x.minimum_minor) ? <p><small>The smallest withdrawal is <Money v={x.minimum_minor} c={x.currency} />. You need <Money v={String(BigInt(x.minimum_minor) - BigInt(x.amount_minor))} c={x.currency} /> more.</small></p>
+          : withdrawals.some((w: Row) => w.currency === x.currency && w.state === 'requested') ? <p><small>You have already asked for it.</small></p>
+          : accounts.length === 0 ? <p>{user!.can.includes('account') ? <><Link href="/partner/account">Add a payout account</Link>. We check it before we pay to it.</> : 'Ask an owner or admin to add a payout account.'}</p>
           : may && <Form to={{ path: '/account/payout-requests', done: 'Requested' }} submit={`Withdraw ${x.currency}`}><input type="hidden" name="currency" value={x.currency} />
             <Field label="Pay to"><select name="accountId">{accounts.map((a: Row) => <option key={a.id} value={a.id}>{a.institution} {a.hint}{a.is_default ? ' (default)' : ''}</option>)}</select></Field></Form>}</div>)}</section>
     <section><h2>Withdrawals</h2>

@@ -54,6 +54,16 @@ stateDiagram-v2
 
 Any amount before `processing` can be put on hold or marked disputed, then resumed.
 
+## Withdrawals
+
+A partner withdraws the whole ready balance of one currency, to the default payout account or another confirmed one, once it reaches the smallest amount for that currency. `requested → processing → completed | failed`, or `cancelled` before it is put in a payout. Asking moves no money, so cancelling books nothing. A failed transfer returns the amount to the ready balance, and an account refused twice running is blocked.
+
+## Dated changes and cancellations
+
+A new price or new commission terms can start on a later day. Partners who sell the product are told when it is saved. Referrals already registered keep their terms. Only one of the two can be waiting at a time.
+
+Cancelling an order drops invoices for the time to come. Invoices already due stay owed.
+
 ## Before money leaves
 
 A payout is created only when all of these are true:

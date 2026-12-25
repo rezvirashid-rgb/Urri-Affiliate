@@ -17,7 +17,7 @@ flowchart LR
 |---|---|
 | `packages/domain` | Pure rules. No database, clock or network |
 | `packages/db` | Schema, views and the helper that sets the role for each transaction |
-| `apps/api/identity` | Registration, sessions, invitations, email confirmation, new passwords |
+| `apps/api/identity` | Registration, sessions, two-step sign-in, invitations, teams, account switching, notice settings, email confirmation, new passwords |
 | `apps/api/account` | Profile, team, tasks, private notes, payout accounts, API keys, webhooks |
 | `apps/api/admin` | Staff, plans, tax rates, categories, sales processes, email texts |
 | `apps/api/catalogue` | Suppliers, purchase prices, products, spreadsheet import, prices, commission policies, partnerships, supplier replacement, listing details, options, exclusivity, sales material, courses |
@@ -68,7 +68,7 @@ Implement `PaymentProvider` in `apps/api/src/billing/providers.ts`, which verifi
 ## Before running in production
 
 - Set `SECRETS_KEY`, `APP_URL`, `SMTP_URL` and `MAIL_FROM`, and change the `app_login` password.
-- Not built: hosting, backups, monitoring, two-step sign-in, virus scanning of uploaded files.
+- Not built: hosting, backups, monitoring, virus scanning of uploaded files.
 - Files are stored in PostgreSQL. Move them to object storage when they grow.
 - Request limits are kept in memory, so they apply per server.
 

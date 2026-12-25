@@ -120,6 +120,11 @@ export class AccountService {
         : await tx.row(`SELECT id FROM core.payout_accounts WHERE org_id = $1 AND is_default AND status = 'verified'`, [me.orgId])
       let asked = 0
       for (const x of ready) {
+        const least = (await tx.row(`SELECT min_payout_minor AS v FROM core.currency_rules WHERE currency = $1`, [x.currency]))?.v
+        if (least && x.total < least) {
+          if (ready.length === 1) throw new RuleError(`The smallest withdrawal is ${formatMoney(least, x.currency)}`)
+          continue
+        }
         const r = await tx.row(`INSERT INTO core.payout_requests (org_id, created_by, currency, account_id, amount_minor) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING id`, [me.orgId, me.userId, x.currency, account?.id ?? null, x.total])
         if (!r) continue
         asked++

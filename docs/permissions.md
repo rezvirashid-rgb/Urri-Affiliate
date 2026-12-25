@@ -26,13 +26,18 @@ Coordinator, finance and admin are platform staff. Suppliers have no account. Ne
 
 ## Inside an account
 
-The first person is the admin and invites others by email. "All" includes the team, the profile and payout accounts.
+A partner account is personal (one person) or an organization. One sign-in can hold a personal account and belong to one organization, and switches between them. Money and referrals never mix between the two.
 
-| Partner role | Can do |
-|---|---|
-| Admin | All |
-| Salesperson | Products, customers, leads, deals, support |
-| Finance | Money and results |
+| Partner role | Products | Referrals | Money and statements | Team | Account and payout accounts |
+|---|---|---|---|---|---|
+| Owner | ✓ | All | ✓ | All, including other owners and admins | ✓ |
+| Admin | ✓ | All | ✓ | All except owners | ✓ |
+| Team leader | ✓ | Own team | | Sees own team | |
+| Team member | ✓ | Own, team or all, as the owner chooses | | | |
+| Finance | | | ✓ | | |
+| Viewer | | Read, within their scope | | | |
+
+The last owner cannot be removed, demoted or suspended. A suspended member can sign in to nothing in that organization. What a person may see is enforced in the `partner_api` views, not only hidden on screen.
 
 | Customer role | Can do |
 |---|---|

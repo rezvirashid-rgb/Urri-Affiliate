@@ -18,6 +18,7 @@ export default async function Links() {
       {links.length === 0 ? <Empty>No links yet.</Empty> : <ul className="review">{links.map((l: Row, i: number) => <li key={l.id}>
         <div className="title"><h3>{l.campaign}</h3><Status v={l.state === 'active' ? 'active' : l.state} label={STATE[l.state]} /><small>{[l.product_name, l.channel, organization && l.owner].filter(Boolean).join(', ')}</small></div>
         <p><a href={`/r/${l.code}`}>{site.replace(/^https?:\/\//, '')}/r/{l.code}</a> <Copy text={`/r/${l.code}`} label="Copy link" /></p>
+        {l.state === 'active' && <p className="share"><span>Share on</span> <a href={`https://wa.me/?text=${encodeURIComponent(`${site}/r/${l.code}`)}`} target="_blank" rel="noreferrer">WhatsApp</a> <a href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(`${site}/r/${l.code}`)}`} target="_blank" rel="noreferrer">Facebook</a> <a href={`mailto:?subject=${encodeURIComponent(l.product_name)}&body=${encodeURIComponent(`${site}/r/${l.code}`)}`}>Email</a></p>}
         <p>{many(l.visits, 'visit')}, {l.enquiries} {l.enquiries === 1 ? 'enquiry' : 'enquiries'}, {many(l.leads, 'lead')}, {l.won} won</p>
         {l.ends_on && <p><small>{l.state === 'expired' ? 'Ended' : 'Ends'} on {day(l.ends_on)}. Visitors after that are told the link has ended.</small></p>}
         <div className="moves"><Open label="Show the code"><div className="qr" role="img" aria-label={`Code for ${l.campaign}`} dangerouslySetInnerHTML={{ __html: squares[i]! }} /></Open>

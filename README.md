@@ -81,7 +81,7 @@ The assistant sends published product facts and the partner's question to Anthro
 | `pnpm test` | Money, commission, attribution and rules |
 | `pnpm test:db` | Ledger, permissions and append-only records in PostgreSQL |
 | `pnpm test:api` | Whole deals through the API, including the search for leaked supplier names |
-| `pnpm --filter @app/web build && pnpm test:e2e` | In a browser: one sale from a new product to payout, a customer who registers and buys without a partner, a spreadsheet import, one customer from a referral link to a rating, and every screen for each role on desktop and phone width |
+| `pnpm --filter @app/web build && pnpm test:e2e` | In a browser: one sale from a new product to payout, a customer who registers and buys without a partner, a spreadsheet import, one customer from a referral link to a rating, and every screen for each role at phone, tablet and computer width, with an accessibility check |
 
 ## Read more
 
@@ -92,6 +92,7 @@ The assistant sends published product facts and the partner's question to Anthro
 - [Money and commission](docs/money.md)
 - [Workflows](docs/workflows.md)
 - [Permissions](docs/permissions.md)
+- [Design system](docs/design-system.md)
 - [Roadmap and open decisions](docs/roadmap.md)
 - [Decision records](docs/adr/)
 
