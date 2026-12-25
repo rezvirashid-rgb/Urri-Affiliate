@@ -6,6 +6,8 @@ import { homeOf, me, PLATFORM } from '@/lib/api.ts'
 import { signOut } from '@/lib/actions.ts'
 import { redirect } from 'next/navigation'
 import { Field, Form, Open } from './form.tsx'
+import { DataTable } from './table.tsx'
+import { Toaster } from './toast.tsx'
 import { BottomNav, type Section, SideNav, Tabs, TopLink } from './nav.tsx'
 
 type Page = [href: string, label: string, needs?: string]
@@ -78,6 +80,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
         </main>
       </div>
       <BottomNav sections={sections}>{account}</BottomNav>
+      <Toaster />
     </div>
   )
 }
@@ -105,13 +108,7 @@ export function Empty({ children }: { children: ReactNode }) { return <p classNa
 export function Table({ cols, rows, empty, keys }: { cols: Array<string | { label: string; num: true }>; rows: ReactNode[][]; empty: string; keys?: string[] }) {
   if (rows.length === 0) return <Empty>{empty}</Empty>
   const num = cols.map((c) => typeof c !== 'string')
-  const names = cols.map((c) => (typeof c === 'string' ? c : c.label))
-  return (
-    <div className="scroll" role="region" tabIndex={0} aria-label={`Table: ${cols.map((c) => (typeof c === 'string' ? c : c.label)).join(', ')}`}><table>
-      <thead><tr>{names.map((n, i) => <th key={i} className={num[i] ? 'num' : ''}>{n}</th>)}</tr></thead>
-      <tbody>{rows.map((r, i) => <tr key={keys?.[i] ?? i}>{r.map((cell, j) => <td key={j} data-label={names[j]} className={num[j] ? 'num' : ''}>{cell}</td>)}</tr>)}</tbody>
-    </table></div>
-  )
+  return <DataTable cols={cols.map((c) => (typeof c === 'string' ? c : c.label))} num={num} rows={rows} keys={keys} />
 }
 
 export function Track({ workflow, at }: { workflow: Row[]; at: string }) {

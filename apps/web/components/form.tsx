@@ -1,5 +1,6 @@
 'use client'
 import { type ReactNode, startTransition, useActionState, useEffect, useRef, useState } from 'react'
+import { toast } from './toast.tsx'
 import { type FormState, send, type SignIn, signIn, type Target } from '@/lib/actions.ts'
 
 type Props = { children?: ReactNode; submit: string; /** Leaves the fields as they are after saving. */ keep?: boolean; quiet?: boolean; danger?: boolean; className?: string; linkLabel?: string; /** What a destructive button will do, asked before it runs. */ confirm?: string } & ({ to: Target; auth?: never } | { auth: SignIn; to?: never })
@@ -10,14 +11,22 @@ export function Form({ children, submit, keep, quiet, danger, className, linkLab
   const action = rest.auth ? signIn.bind(null, rest.auth) : send.bind(null, rest.to!)
   const [state, run, pending] = useActionState<FormState, FormData>(action, {})
   const dialog = useRef<HTMLDialogElement>(null), held = useRef<FormData>(null)
-  useEffect(() => { if (state.done && !state.text && !keep) ref.current?.reset() }, [state, keep])
+  useEffect(() => {
+    if (!state.done || state.text) return
+    if (!keep) ref.current?.reset()
+    // Inside a side panel, a finished job closes the panel. A link or a secret stays until it has been copied.
+    const panel = ref.current?.closest<HTMLDetailsElement>('details.panel')
+    if (panel && !state.link && !state.secret) { panel.open = false; toast(state.done); setTold(state) }
+  }, [state, keep])
+  /** An answer already said by the message at the bottom is not repeated in the closed panel. */
+  const [told, setTold] = useState<FormState>()
   const go = (data: FormData) => startTransition(() => run(data))
   return (
     <form ref={ref} className={`form ${className ?? ''}`} onSubmit={(e) => { e.preventDefault(); const data = new FormData(e.currentTarget); if (danger) { held.current = data; dialog.current?.showModal() } else go(data) }}>
       {children}
       <div className="form-end">
         <button className={quiet ? 'button quiet' : danger ? 'button danger' : 'button'} disabled={pending}>{pending ? 'Working…' : submit}</button>
-        <p role="status" className={state.error ? 'said error' : 'said'}>{state.error ?? state.done}</p>
+        <p role="status" className={state.error ? 'said error' : 'said'}>{state.error ?? (told === state ? '' : state.done)}</p>
       </div>
       {state.link && <p className="link-out">{linkLabel}: <a href={state.link}>{state.link.replace(/^https?:\/\//, '').slice(0, 44)}…</a> <Copy text={state.link} /></p>}
       {state.secret && <p className="link-out"><code>{state.secret}</code> <Copy text={state.secret} /></p>}
@@ -32,9 +41,20 @@ export function Field({ label, hint, wide, children }: { label: string; hint?: s
   return <div className={wide ? 'field wide' : 'field'}><label><span>{label}</span>{children}</label>{hint && <small>{hint}</small>}</div>
 }
 
-/** A small form tucked behind its own button. */
+/** A form behind its own button. It opens in a panel at the side, so the page underneath stays where it was. */
 export function Open({ label, children }: { label: string; children: ReactNode }) {
-  return <details className="open"><summary>{label}</summary><div>{children}</div></details>
+  const ref = useRef<HTMLDetailsElement>(null)
+  // The title is added once the panel opens, so the words appear only once on the page until then.
+  const [shown, setShown] = useState(false)
+  const close = () => { ref.current!.open = false; ref.current!.querySelector('summary')!.focus() }
+  return <details ref={ref} className="open panel" onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) close() }}
+    onToggle={() => { setShown(ref.current!.open); if (ref.current!.open) ref.current!.querySelector<HTMLElement>('.sheet-body :is(input:not([type=hidden]), select, textarea, button)')?.focus() }}>
+    <summary>{label}</summary>
+    <div className="veil" aria-hidden="true" onClick={close} />
+    <div className="side" role="dialog" aria-label={shown ? label : undefined}>
+      <header>{shown ? <h3>{label}</h3> : <span />}<button type="button" className="button quiet" onClick={close}>Close</button></header>
+      <div className="sheet-body">{children}</div></div>
+  </details>
 }
 
 export function Copy({ text, label = 'Copy' }: { text: string; label?: string }) {

@@ -22,7 +22,9 @@ export function Entry({ title, cover, children }: { title: string; cover?: React
 
 export const TYPES: Array<[string, string]> = [['saas', 'Online software'], ['software', 'Installed software'], ['hardware', 'Hardware'], ['goods', 'Physical goods'], ['service', 'Service'], ['training', 'Training']]
 export function Filters({ q, categories, industries, products }: { q: Record<string, string | undefined>; categories?: string[]; industries: string[]; products?: boolean }) {
-  return <form className="filters" role="search">
+  const on = Object.entries(q).filter((e): e is [string, string] => !!e[1] && e[0] !== 'sort')
+  const without = (key: string) => `?${new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => !!e[1] && e[0] !== key))}`
+  return <div className="filter-bar"><form className="filters" role="search">
     {products && <label>Search<input name="q" type="search" defaultValue={q.q} /></label>}
     {categories && <label>Category<select name="category" defaultValue={q.category ?? ''}><option value="">All</option>{categories.map((c) => <option key={c}>{c}</option>)}</select></label>}
     {products && <label>Type<select name="type" defaultValue={q.type ?? ''}><option value="">All</option>{TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>}
@@ -30,6 +32,8 @@ export function Filters({ q, categories, industries, products }: { q: Record<str
     <label>Country<CountrySelect any="All" value={q.country} /></label>
     {products && <label>Order<select name="sort" defaultValue={q.sort ?? 'featured'}><option value="featured">Featured first</option><option value="rating">Best rated</option><option value="name">Name</option></select></label>}
     <button className="button quiet">Show</button></form>
+    {on.length > 0 && <ul className="chips" aria-label="Filters in use">{on.map(([k, v]) => <li key={k}><Link href={without(k)} aria-label={`Remove filter ${v}`}>{k === 'country' ? countryName(v) : k === 'type' ? TYPES.find((t) => t[0] === v)?.[1] ?? v : v} ✕</Link></li>)}<li><Link href="?">Clear all</Link></li></ul>}
+  </div>
 }
 
 export const priceOf = (p: Row) => (p.price_on_request ? 'Price on request' : `${amountOf(p.price_minor, p.currency)} ${billing(p.billing)}`)
