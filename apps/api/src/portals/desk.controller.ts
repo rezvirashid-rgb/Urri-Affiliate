@@ -134,15 +134,15 @@ export class DeskController {
   }
   @Post('campaigns/:id/joins/:orgId') @Roles() @HttpCode(204) decideJoin(@Me() me: Actor, @Id() id: string, @Param('orgId') orgId: string, @Input(z.object({ approve: z.enum(['yes', 'no']), note: optionalText(300) })) b: { approve: 'yes' | 'no'; note?: string }) { return this.catalogue.decideJoin(me, id, uuid.parse(orgId), b.approve === 'yes', b.note) }
   @Put('campaigns/:id/target') @Roles() @HttpCode(204) target(@Id() id: string, @Input(z.object({ orgId: uuid, count: z.coerce.number().int().min(1).max(100_000) })) b: { orgId: string; count: number }) { return this.catalogue.setTarget(id, b.orgId, b.count) }
-  @Post('campaigns') @Roles() @HttpCode(200) addCampaign(@Me() me: Actor, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.secondPerson.change(me, 'campaign', undefined, b, `campaign ${b.title}${b.rateBps ? ` at ${b.rateBps / 100}% commission` : ''}`) }
-  @Put('campaigns/:id') @Roles() @HttpCode(200) editCampaign(@Me() me: Actor, @Id() id: string, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.secondPerson.change(me, 'campaign', id, b, `campaign ${b.title}, commission ${b.rateBps ? `${b.rateBps / 100}%` : 'back to normal'}`) }
+  @Post('campaigns') @Roles() @HttpCode(200) addCampaign(@Me() me: Actor, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.secondPerson.change(me, 'campaign', undefined, b, `Campaign ${b.title}${b.rateBps ? ` at ${b.rateBps / 100}% commission` : ''}`) }
+  @Put('campaigns/:id') @Roles() @HttpCode(200) editCampaign(@Me() me: Actor, @Id() id: string, @Input(Campaign) b: z.infer<typeof Campaign>) { return this.secondPerson.change(me, 'campaign', id, b, `Campaign ${b.title}, commission ${b.rateBps ? `${b.rateBps / 100}%` : 'back to normal'}`) }
   @Put('products/:id/fulfilment') @Roles() @HttpCode(204) async fulfilment(@Me() me: Actor, @Id() id: string, @Input(z.object({ days: z.coerce.number().int().min(1).max(730).optional(), steps: z.array(text(200)).max(12).default([]) })) b: { days?: number; steps: string[] }) {
     await this.db.system((tx) => must(tx.row(`UPDATE core.products SET delivery_days = $2, delivery_steps = $3 WHERE id = $1 RETURNING id`, [id, b.days ?? null, b.steps]), 'Product'))
   }
   @Put('products/:id/price') @HttpCode(204) price(@Me() me: Actor, @Id() id: string, @Input(z.object({ price: amount, overrideReason: optionalText(500), from: day.optional() })) b: { price: string; overrideReason?: string; from?: string }) { return this.catalogue.changePrice(me, id, b.price, b.overrideReason, b.from) }
   @Put('products/:id/commission') @HttpCode(200) async commission(@Me() me: Actor, @Id() id: string, @Input(z.object({ commission: PolicyInput, overrideReason: optionalText(500), from: day.optional() })) b: { commission: z.infer<typeof PolicyInput>; overrideReason?: string; from?: string }) {
     const { name } = await must(this.read((tx) => tx.row(`SELECT name FROM core.products WHERE id = $1`, [id])), 'Product')
-    return this.secondPerson.change(me, 'commission', id, b, `new commission terms for ${name}`)
+    return this.secondPerson.change(me, 'commission', id, b, `New commission terms for ${name}`)
   }
   @Put('products/:id/supplier') @HttpCode(204) supplier(@Me() me: Actor, @Id() id: string, @Input(z.object({ offerId: z.uuid(), moveExisting: z.boolean(), reason: text(), overrideReason: optionalText(500) })) b: { offerId: string; moveExisting: boolean; reason: string; overrideReason?: string }) { return this.catalogue.replaceSupplier(me, id, b.offerId, b) }
 
@@ -226,7 +226,7 @@ export class DeskController {
   }
   @Post('invoices/:id/refund') @Roles('finance') @HttpCode(200) async refund(@Me() me: Actor, @Id() id: string, @Input(z.object({ amount, reason: text() })) b: { amount: string; reason: string }) {
     const { currency, ref } = await this.invoice(id)
-    return this.secondPerson.change(me, 'refund', id, { amountMinor: String(money(b.amount, currency)), reason: b.reason }, `refund of ${currency} ${b.amount} on invoice ${ref}`)
+    return this.secondPerson.change(me, 'refund', id, { amountMinor: String(money(b.amount, currency)), reason: b.reason }, `Refund of ${currency} ${b.amount} on invoice ${ref}`)
   }
   /** The customer's bank took the money back. Works like a refund, plus the bank's own fee. */
   @Post('invoices/:id/chargeback') @Roles('finance') @HttpCode(204) async chargeback(@Me() me: Actor, @Id() id: string, @Input(z.object({ amount, fee: amount.default('0'), reason: text() })) b: { amount: string; fee: string; reason: string }) {

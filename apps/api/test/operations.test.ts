@@ -113,6 +113,15 @@ describe('money safety', () => {
     await rule(0)
   })
 
+  it('does not let one person both enter and verify a bank account', async () => {
+    const supplier = await h.supplier()
+    await rule(1)
+    await h.admin.ok('POST', `/desk/suppliers/${supplier.id}/accounts`, { method: 'bank', holder: 'S', institution: 'Test Bank', country: 'US', accountNumber: '123456789' })
+    const [a] = await desk(`SELECT id FROM core.payout_accounts WHERE org_id = $1`, [supplier.id])
+    expect(await h.admin.no('POST', `/desk/payout-accounts/${a!.id}/decision`, { status: 'verified' })).toMatch(/second person/)
+    await rule(0)
+  })
+
   it('raises a task when what is owed differs from the books', async () => {
     const partner = await h.org('partner')
     await desk(`WITH t AS (INSERT INTO core.ledger_transactions (entity_id, currency, kind, source_id) SELECT id, 'USD', 'release', gen_random_uuid() FROM core.legal_entities WHERE code = 'INTL' RETURNING id)
