@@ -17,7 +17,7 @@ import { TicketsService } from '../support/tickets.service.ts'
 
 const Plan = z.object({ id: uuid.optional(), name: text(60), monthly: amount, currency, maxProducts: z.number().int().min(1).nullable().default(null), maxTeam: z.number().int().min(1).nullable().default(null), apiAccess: z.boolean().default(false), active: z.boolean().default(true) })
 const Category = z.object({ id: uuid.optional(), name: text(80), regulated: z.boolean().default(false), mustDisclose: z.boolean().default(false), active: z.boolean().default(true) })
-const TicketUpdate = z.object({ priority: z.enum(['low', 'normal', 'high']).optional(), assigneeId: uuid.optional(), shareWithPartner: z.boolean().optional() })
+const TicketUpdate = z.object({ priority: z.enum(['low', 'normal', 'high']).optional(), assigneeId: uuid.optional(), shareWithPartner: z.boolean().optional(), investigating: z.boolean().optional() })
 
 /** Support, checks and the rules of the marketplace. */
 @Audience('platform') @Controller('desk')
@@ -58,6 +58,7 @@ export class AdminController {
     return this.read(async (tx) => ({
       ticket: await must(tx.row(`SELECT t.*, coalesce(o.name, c.name) AS opener, d.ref AS deal_ref, p.name AS product_name, p.brand_mode, pt.name AS partner_name, su.name AS supplier_name, y.amount_minor, y.currency, y.status AS payable_status, ap.ref AS appeals_ref FROM core.tickets t LEFT JOIN core.organizations o ON o.id = t.org_id LEFT JOIN core.customers c ON c.id = t.customer_id
         LEFT JOIN core.opportunities d ON d.id = t.opportunity_id LEFT JOIN core.products p ON p.id = d.product_id LEFT JOIN core.organizations pt ON pt.id = d.partner_org_id LEFT JOIN core.organizations su ON su.id = d.supplier_org_id LEFT JOIN core.payables y ON y.id = t.payable_id LEFT JOIN core.tickets ap ON ap.id = t.appeals_id WHERE t.id = $1`, [id]), 'Ticket'),
+      files: await tx.rows(`SELECT id, label, size, created_at FROM core.files WHERE ticket_id = $1 ORDER BY created_at`, [id]),
       messages: await tx.rows(`SELECT m.*, coalesce(u.name, 'Customer') AS sender FROM core.ticket_messages m LEFT JOIN core.users u ON u.id = m.user_id WHERE m.ticket_id = $1 ORDER BY m.created_at`, [id]), team: await this.team(tx),
     }))
   }

@@ -6,9 +6,9 @@ import { z } from 'zod'
 import { FilesService } from '../files/files.service.ts'
 import { PARTNER_TYPES } from '../identity/identity.controller.ts'
 import { IdentityService } from '../identity/identity.service.ts'
-import { type Actor, Db, must } from '../shared/core.ts'
+import { type Actor, Clock, Db, must } from '../shared/core.ts'
 import { Audience, bps, Can, country, email, Id, Input, link, Me, optionalText, tags, text, uuid, when } from '../shared/http.ts'
-import { TICKET_KINDS, TicketsService } from '../support/tickets.service.ts'
+import { stageOf, TICKET_KINDS, TicketsService } from '../support/tickets.service.ts'
 import { AccountService } from './account.service.ts'
 
 export const Upload = z.object({ label: text(200), mime: text(120), data: z.string().min(1, 'Choose a file').max(14_500_000, 'Files can be up to 10 MB') })
@@ -30,7 +30,7 @@ const Permissions = z.array(z.string().max(20)).max(20).default([])
 const CustomRole = z.object({ name: text(60), actions: Permissions })
 @Audience('partner') @Controller('account')
 export class AccountController {
-  constructor(@Inject(Db) private db: Db, @Inject(AccountService) private accounts: AccountService, @Inject(IdentityService) private identity: IdentityService, @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService) {}
+  constructor(@Inject(Db) private db: Db, @Inject(AccountService) private accounts: AccountService, @Inject(IdentityService) private identity: IdentityService, @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService, @Inject(Clock) private clock: Clock) {}
   private read<T>(me: Actor, work: (tx: Tx, api: string) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, (tx) => work(tx, 'partner_api')) }
 
   @Get() account(@Me() me: Actor) {
@@ -100,7 +100,15 @@ export class AccountController {
   @Get('tickets') ticketList(@Me() me: Actor) { return this.read(me, (tx, api) => tx.rows(`SELECT * FROM ${api}.tickets ORDER BY status = 'resolved', created_at DESC LIMIT 200`)) }
   @Post('tickets') openTicket(@Me() me: Actor, @Input(Ticket) b: z.infer<typeof Ticket>) { return this.tickets.open(me, b) }
   @Get('tickets/:id') ticket(@Me() me: Actor, @Id() id: string) {
-    return this.read(me, async (tx, api) => ({ ticket: await must(tx.row(`SELECT * FROM ${api}.tickets WHERE id = $1`, [id]), 'Ticket'), messages: await tx.rows(`SELECT * FROM ${api}.ticket_messages WHERE ticket_id = $1 ORDER BY created_at`, [id]) }))
+    return this.read(me, async (tx, api) => {
+      const t = await must(tx.row(`SELECT * FROM ${api}.tickets WHERE id = $1`, [id]), 'Ticket'), now = this.clock.now(), stage = stageOf(t, now)
+      return { ticket: { ...t, stage, can_reopen: stage === 'resolved' && !!t.mine && t.kind !== 'appeal', can_escalate: t.status !== 'resolved' && !t.escalated_at && new Date(t.due_at) < now },
+        files: await tx.rows(`SELECT id, label, size, created_at FROM ${api}.files WHERE ticket_id = $1 ORDER BY created_at`, [id]),
+        messages: await tx.rows(`SELECT * FROM ${api}.ticket_messages WHERE ticket_id = $1 ORDER BY created_at`, [id]) }
+    })
   }
+  @Post('tickets/:id/files') attach(@Me() me: Actor, @Id() id: string, @Input(Upload) b: z.infer<typeof Upload>) { return this.tickets.attach(me, id, b) }
+  @Post('tickets/:id/escalate') @HttpCode(204) raise(@Me() me: Actor, @Id() id: string) { return this.tickets.raise(me, id) }
+  @Post('tickets/:id/reopen') @HttpCode(204) reopen(@Me() me: Actor, @Id() id: string, @Input(z.object({ body: text(5000) })) b: { body: string }) { return this.tickets.reopen(me, id, b.body) }
   @Post('tickets/:id/messages') reply(@Me() me: Actor, @Id() id: string, @Input(z.object({ body: text(5000) })) b: { body: string }) { return this.tickets.reply(me, id, b.body) }
 }

@@ -31,11 +31,16 @@ export async function Support({ base }: P) {
       {deals.length > 0 && <Field label="Deal"><select name="dealId"><option value="">None</option>{deals.map((d) => <option key={d.id} value={d.id}>{d.customer_name}, {d.ref}</option>)}</select></Field>}
       <Field label="Subject" wide><input name="subject" required /></Field><Field label="What happened?" wide><textarea name="body" rows={4} required /></Field></Form></Open></>
 }
+const STAGES: Record<string, string> = { open: 'Open', assigned: 'Assigned', investigating: 'Under investigation', resolved: 'Solved', closed: 'Closed' }
 export async function Ticket({ base, id }: P & { id: string }) {
-  const { ticket: t, messages } = await load(`/account/tickets/${encodeURIComponent(id)}`)
+  const { ticket: t, messages, files } = await load(`/account/tickets/${encodeURIComponent(id)}`), path = `/account/tickets/${t.id}`
   return <><Head title={t.subject}>{`${KINDS[t.kind] ?? label(t.kind)}, ${t.ref}${t.customer_name ? `, ${t.customer_name}` : ''}`}</Head>
-    <p><Status v={t.status} label={t.status === 'resolved' ? 'Solved' : `Answer due ${day(t.due_at)}`} /></p>{t.opportunity_id && <p><Link href={`${base}/deals/${t.opportunity_id}`}>Open the deal</Link></p>}
-    {t.resolution && <p className="sealed pre">{t.resolution}</p>}<Talk messages={messages} path={`/account/tickets/${t.id}/messages`} />
+    <p><Status v={t.status} label={STAGES[t.stage]} /> {t.status !== 'resolved' && <>Answer due {day(t.due_at)}. </>}{t.status === 'waiting' && 'We are waiting for your reply.'}{t.escalated_at && ` Escalated on ${day(t.escalated_at)}.`}</p>
+    {t.can_escalate && <Form to={{ path: `${path}/escalate`, done: 'Escalated' }} submit="Escalate to a manager" quiet />}{t.opportunity_id && <p><Link href={`${base}/deals/${t.opportunity_id}`}>Open the deal</Link></p>}
+    {t.resolution && <p className="sealed pre">{t.resolution}</p>}<Talk messages={messages} path={`${path}/messages`} />
+    {(files.length > 0 || t.status !== 'resolved') && <section><h2>Files</h2>{files.length > 0 && <ul className="notes">{files.map((f: Row) => <li key={f.id}><a href={`/download/account/files/${f.id}`}>{f.label}</a> <small>{day(f.created_at)}</small></li>)}</ul>}
+      {t.status !== 'resolved' && <Open label="Attach a file"><Form to={{ path: `${path}/files`, done: 'File added' }} submit="Attach"><Field label="Screenshot or document" hint="PDF or picture, up to 10 MB" wide><input type="file" name="_:file" accept="application/pdf,image/png,image/jpeg,image/webp" required /></Field></Form></Open>}</section>}
+    {t.can_reopen && <Open label="Open this again"><Form to={{ path: `${path}/reopen`, done: 'Opened again' }} submit="Open again"><Field label="What is still not right?" wide><textarea name="body" rows={3} required /></Field></Form></Open>}
     {t.status === 'resolved' && t.mine && t.kind !== 'appeal' && <Open label="Appeal this decision"><Form to={{ path: '/account/tickets', next: `${base}/support/:id` }} submit="Send appeal"><input type="hidden" name="kind" value="appeal" /><input type="hidden" name="appealsId" value={t.id} /><input type="hidden" name="subject" value={`Appeal: ${t.subject}`.slice(0, 200)} /><Field label="Why should we look again?" wide><textarea name="body" rows={4} required /></Field></Form></Open>}</>
 }
 

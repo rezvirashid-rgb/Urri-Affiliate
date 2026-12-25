@@ -6,7 +6,7 @@ import { hiddenNames } from '../catalogue/catalogue.service.ts'
 import { type Actor, Clock, Db, must, NotFound, openTask, recordEvent, requireActive, RuleError } from '../shared/core.ts'
 
 export const MAX_FILE = 10 * 1024 * 1024
-export const PURPOSES = ['content', 'image', 'verification', 'requirement', 'proposal', 'contract', 'purchase_order', 'nda', 'other'] as const
+export const PURPOSES = ['content', 'image', 'verification', 'requirement', 'proposal', 'contract', 'purchase_order', 'nda', 'other', 'ticket'] as const
 export type Purpose = (typeof PURPOSES)[number]
 type Side = 'partner' | 'customer'
 const starts = (b: Buffer, ...bytes: number[]) => bytes.every((x, i) => b[i] === x)
