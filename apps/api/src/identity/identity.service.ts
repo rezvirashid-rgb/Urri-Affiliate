@@ -1,11 +1,11 @@
-import { addDays } from '@app/domain'
+import { ACTIONS, type Action, addDays, parseTable } from '@app/domain'
 import { seal, unseal } from '../shared/secrets.ts'
 import { matchStep, newSecret } from './totp.ts'
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { HttpException, Inject, Injectable, UnauthorizedException } from '@nestjs/common'
 import type { Tx } from '@app/db'
-import { ORG_ROLES } from '@app/domain'
+import { effective, ORG_ROLES } from '@app/domain'
 import { type Actor, appUrl, Clock, Db, must, NotFound, type OrgKind, HOUSE, queueEmail, recordEvent, requireActive, RuleError, notify, openTask } from '../shared/core.ts'
 
 const derive = promisify(scrypt) as (password: string, salt: Buffer, length: number) => Promise<Buffer>
@@ -126,7 +126,34 @@ export class IdentityService {
   // Team ----------------------------------------------------------------------------
   /** Invites a colleague, or with `overrideBps` a new partner who will work under this one. */
   async invite(me: Actor<OrgKind>, input: { email: string; role: string; overrideBps?: number; validDays?: number }): Promise<{ link: string }> {
+    return this.db.system((tx) => this.inviteOne(tx, me, input))
+  }
+  /** Checks a list of invitations row by row. Nothing is sent unless every row is right and sending was asked for. */
+  async inviteList(me: Actor<OrgKind>, sheet: string, send: boolean): Promise<{ rows: Array<{ line: number; email: string; role: string; errors: string[] }>; sent: number }> {
+    const table = parseTable(sheet).map((cells, i) => ({ line: i + 1, cells })).filter((r) => r.cells.some(Boolean))
+    if (table[0]?.cells[0]?.toLowerCase() === 'email') table.shift()
+    if (!table.length) throw new RuleError('The list is empty')
+    if (table.length > 200) throw new RuleError('Invite up to 200 people at a time')
+    const roles = Object.entries(ORG_ROLES[me.kind]).filter(([key]) => key !== 'owner')
     return this.db.system(async (tx) => {
+      const seen = new Set<string>(), rows = []
+      for (const { line, cells } of table) {
+        const email = (cells[0] ?? '').toLowerCase(), given = (cells[1] ?? '').toLowerCase()
+        const role = given ? roles.find(([key, r]) => key === given || r.label.toLowerCase() === given)?.[0] : 'member'
+        const errors: string[] = []
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push('This is not an email address')
+        else if (seen.has(email)) errors.push('This address is already in the list above')
+        else if (await tx.row(`SELECT 1 FROM core.users u JOIN core.memberships m ON m.user_id = u.id JOIN core.organizations o ON o.id = m.org_id WHERE u.email = $1 AND (o.kind <> 'partner' OR o.account_type = 'organization')`, [email])) errors.push('This person already belongs to an organization')
+        if (!role) errors.push(`Unknown role "${cells[1]}"`)
+        seen.add(email)
+        rows.push({ line, email, role: role ?? '', errors })
+      }
+      if (!send || rows.some((r) => r.errors.length)) return { rows, sent: 0 }
+      for (const r of rows) await this.inviteOne(tx, me, { email: r.email, role: r.role })
+      return { rows, sent: rows.length }
+    })
+  }
+  private async inviteOne(tx: Tx, me: Actor<OrgKind>, input: { email: string; role: string; overrideBps?: number; validDays?: number }): Promise<{ link: string }> {
       await requireActive(tx, me)
       const own = await tx.row(`SELECT account_type FROM core.organizations WHERE id = $1`, [me.orgId])
       if (me.kind === 'partner' && own?.account_type === 'individual' && input.overrideBps === undefined) throw new RuleError('A personal account has no team. Register your organization to invite people.')
@@ -140,6 +167,7 @@ export class IdentityService {
         if (org.kind !== 'partner' || org.lead_partner_id) throw new RuleError('Only a partner who joined directly can bring in other partners')
       } else {
         if (!ORG_ROLES[me.kind][input.role] || input.role === 'owner') throw new RuleError('Unknown role')
+        this.within(me, effective(me.kind, input.role))
         const plan = await planOf(tx, me.orgId)
         const { n } = await must(tx.row(`SELECT (SELECT count(*) FROM core.memberships WHERE org_id = $1)::int + (SELECT count(*) FROM core.access_links WHERE org_id = $1 AND kind = 'invite' AND override_bps IS NULL AND used_at IS NULL AND expires_at > now())::int AS n`, [me.orgId]), 'Team')
         if (plan?.max_team && n >= plan.max_team) throw new RuleError(`Your ${plan.name} plan allows ${plan.max_team} people. Ask the platform to change your plan.`)
@@ -148,7 +176,6 @@ export class IdentityService {
       const link = await this.sendLink(tx, 'invite', { days: input.validDays, email: input.email, orgId: me.orgId, role: sub ? 'admin' : input.role, overrideBps: input.overrideBps, createdBy: me.userId }, { inviter: me.userName, organization: me.orgName })
       await recordEvent(tx, me, { type: 'team.invited', subject: ['organization', me.orgId], summary: sub ? 'Partner invited' : 'Team member invited', details: { email: input.email, role: input.role, overrideBps: input.overrideBps } })
       return { link }
-    })
   }
   async cancelInvite(me: Actor<OrgKind>, id: string): Promise<void> {
     await must(this.db.system((tx) => tx.row(`UPDATE core.access_links SET used_at = now() WHERE id = $1 AND org_id = $2 AND kind = 'invite' AND used_at IS NULL RETURNING id`, [id, me.orgId])), 'Invitation')
@@ -204,12 +231,14 @@ export class IdentityService {
       if (role !== person.role) await this.keepsOneInCharge(tx, me, person)
       if (role && role !== person.role) await notify(tx, { orgId: me.orgId, userId, category: 'team', title: `Your role is now ${ORG_ROLES[me.kind][role]!.label}`, email: true })
       if (role) {
-        await tx.rows(`UPDATE core.memberships SET role = $3 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, role])
+        this.within(me, effective(me.kind, role))
+        // Choosing a built-in role replaces a custom one. An owner is never restricted, so exceptions are dropped.
+        await tx.rows(`UPDATE core.memberships SET role = $3, custom_role_id = NULL${role === 'owner' ? `, granted = '{}', removed = '{}'` : ''} WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, role])
         await tx.rows(`UPDATE core.api_keys SET role = $3 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, role])
       } else {
         await this.detach(tx, me.orgId, userId)
       }
-      await recordEvent(tx, me, { type: role ? 'team.role_changed' : 'team.removed', subject: ['user', userId], summary: role ? 'Team role changed' : 'Team member removed', details: { from: person.role, to: role } })
+      await recordEvent(tx, me, { type: role ? 'team.role_changed' : 'team.removed', subject: ['user', userId], summary: role ? 'Team role changed' : 'Team member removed', details: { before: person.label, after: role ? ORG_ROLES[me.kind][role]!.label : 'Removed' } })
     })
   }
 
@@ -235,11 +264,17 @@ export class IdentityService {
 
   /** The colleague being changed. Only an owner may change an owner. */
   private async manageable(tx: Tx, me: Actor<OrgKind>, userId: string) {
-    const team = await tx.rows(`SELECT user_id, role, status FROM core.memberships WHERE org_id = $1 FOR UPDATE`, [me.orgId])
+    const team = await tx.rows(`SELECT user_id, role, status, granted, removed, custom_role_id, team_id, (SELECT actions FROM core.custom_roles c WHERE c.id = m.custom_role_id) AS custom,
+      (SELECT name FROM core.custom_roles c WHERE c.id = m.custom_role_id) AS custom_name, (SELECT name FROM core.teams t WHERE t.id = m.team_id) AS team_name FROM core.memberships m WHERE org_id = $1 FOR UPDATE`, [me.orgId])
     const person = team.find((m) => m.user_id === userId)
     if (!person) throw new NotFound('Team member')
     if (person.role === 'owner' && me.role !== 'owner') throw new RuleError('Only an owner can change an owner')
-    return { role: person.role as string, team }
+    this.within(me, effective(me.kind, person.role, person))
+    return { role: person.role as string, team, granted: person.granted as string[], removed: person.removed as string[], teamName: person.team_name as string | null, label: (person.custom_name ?? ORG_ROLES[me.kind][person.role]?.label ?? person.role) as string }
+  }
+  /** Nobody who is not an owner or admin can hand out, or change someone with, more than they may do themselves. */
+  private within(me: Actor<OrgKind>, actions: readonly Action[]): void {
+    if (me.role !== 'owner' && me.role !== 'admin' && actions.some((a) => !(me.can ?? []).includes(a))) throw new RuleError('This goes beyond what your own role allows. Ask an owner.')
   }
   /** A partner always has an owner, and a company always has an admin. */
   private async keepsOneInCharge(tx: Tx, me: Actor<OrgKind>, person: { role: string; team: Array<Record<string, any>> }) {
@@ -260,22 +295,27 @@ export class IdentityService {
   /** Puts someone in a team, or takes them out of it. */
   async setTeam(me: Actor<OrgKind>, userId: string, teamId: string | null): Promise<void> {
     await this.db.system(async (tx) => {
-      await this.manageable(tx, me, userId)
-      if (teamId) await must(tx.row(`SELECT 1 FROM core.teams WHERE id = $1 AND org_id = $2`, [teamId, me.orgId]), 'Team')
+      const person = await this.manageable(tx, me, userId)
+      const unit = teamId ? await must(tx.row(`SELECT name FROM core.teams WHERE id = $1 AND org_id = $2`, [teamId, me.orgId]), 'Team') : undefined
       await tx.rows(`UPDATE core.memberships SET team_id = $3 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, teamId])
       await notify(tx, { orgId: me.orgId, userId, category: 'team', title: teamId ? 'You were added to a team' : 'You were taken out of your team' })
-      await recordEvent(tx, me, { type: 'team.moved', subject: ['user', userId], summary: 'Team member moved', details: { teamId } })
+      await recordEvent(tx, me, { type: 'team.moved', subject: ['user', userId], summary: 'Team member moved', details: { before: person.teamName ?? 'No team', after: unit?.name ?? 'No team' } })
     })
   }
   /** Creates or renames a team. Its leader joins it. */
-  async saveTeam(me: Actor<OrgKind>, input: { id?: string; name: string; leaderId?: string }): Promise<void> {
+  async saveTeam(me: Actor<OrgKind>, input: { id?: string; name: string; leaderId?: string; parentId?: string; kind: string }): Promise<void> {
     await this.db.system(async (tx) => {
       await requireActive(tx, me)
       if (input.leaderId) await must(tx.row(`SELECT 1 FROM core.memberships WHERE org_id = $1 AND user_id = $2`, [me.orgId, input.leaderId]), 'Team member')
       if (await tx.row(`SELECT 1 FROM core.teams WHERE org_id = $1 AND lower(name) = lower($2) AND id IS DISTINCT FROM $3`, [me.orgId, input.name, input.id ?? null])) throw new RuleError('You already have a team with this name')
+      if (input.parentId) {
+        await must(tx.row(`SELECT 1 FROM core.teams WHERE id = $1 AND org_id = $2`, [input.parentId, me.orgId]), 'Unit above')
+        if (input.id && (await tx.row(`SELECT 1 FROM core.unit_tree($1) AS t(id) WHERE t.id = $2`, [input.id, input.parentId]))) throw new RuleError('A unit cannot sit inside itself or inside one of its own units')
+      }
+      const v = [me.orgId, input.name, input.leaderId ?? null, input.parentId ?? null, input.kind]
       const team = input.id
-        ? await must(tx.row(`UPDATE core.teams SET name = $3, leader_id = $4 WHERE id = $1 AND org_id = $2 RETURNING id`, [input.id, me.orgId, input.name, input.leaderId ?? null]), 'Team')
-        : await must(tx.row(`INSERT INTO core.teams (org_id, name, leader_id) VALUES ($1, $2, $3) RETURNING id`, [me.orgId, input.name, input.leaderId ?? null]), 'Team')
+        ? await must(tx.row(`UPDATE core.teams SET name = $2, leader_id = $3, parent_id = $4, kind = $5 WHERE org_id = $1 AND id = $6 RETURNING id`, [...v, input.id]), 'Team')
+        : await must(tx.row(`INSERT INTO core.teams (org_id, name, leader_id, parent_id, kind) VALUES ($1, $2, $3, $4, $5) RETURNING id`, v), 'Team')
       if (input.leaderId) await tx.rows(`UPDATE core.memberships SET team_id = $3, role = CASE WHEN role = 'member' THEN 'leader' ELSE role END WHERE org_id = $1 AND user_id = $2`, [me.orgId, input.leaderId, team.id])
       await recordEvent(tx, me, { type: 'team.saved', subject: ['organization', me.orgId], summary: input.id ? 'Team changed' : 'Team created', details: { name: input.name } })
     })
@@ -285,6 +325,85 @@ export class IdentityService {
       await must(tx.row(`DELETE FROM core.teams WHERE id = $1 AND org_id = $2 RETURNING id`, [id, me.orgId]), 'Team')
       await recordEvent(tx, me, { type: 'team.deleted', subject: ['organization', me.orgId], summary: 'Team removed' })
     })
+  }
+  private picked(actions: string[]): Action[] {
+    return ACTIONS.filter((a) => actions.includes(a))
+  }
+  /** A role made by the owner from the list of permissions. */
+  async saveRole(me: Actor<OrgKind>, input: { id?: string; name: string; actions: string[] }): Promise<void> {
+    const actions = this.picked(input.actions)
+    if (!actions.length) throw new RuleError('Tick at least one permission')
+    await this.db.system(async (tx) => {
+      await this.ownerOnly(tx, me)
+      if (Object.values(ORG_ROLES[me.kind]).some((r) => r.label.toLowerCase() === input.name.toLowerCase()) || (await tx.row(`SELECT 1 FROM core.custom_roles WHERE org_id = $1 AND lower(name) = lower($2) AND id IS DISTINCT FROM $3`, [me.orgId, input.name, input.id ?? null]))) throw new RuleError('A role with this name already exists')
+      const before = input.id ? await must(tx.row(`SELECT actions FROM core.custom_roles WHERE id = $1 AND org_id = $2`, [input.id, me.orgId]), 'Role') : undefined
+      if (input.id) await tx.rows(`UPDATE core.custom_roles SET name = $2, actions = $3 WHERE id = $1`, [input.id, input.name, actions])
+      else await tx.rows(`INSERT INTO core.custom_roles (org_id, name, actions) VALUES ($1, $2, $3)`, [me.orgId, input.name, actions])
+      await recordEvent(tx, me, { type: 'team.role_saved', subject: ['organization', me.orgId], summary: `Role "${input.name}" ${input.id ? 'changed' : 'created'}`, details: { before: before?.actions.join(', '), after: actions.join(', ') } })
+    })
+  }
+  /** A role in use is only deleted once its people have another. */
+  async removeRole(me: Actor<OrgKind>, id: string, replacement?: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      await this.ownerOnly(tx, me)
+      const role = await must(tx.row(`SELECT name FROM core.custom_roles WHERE id = $1 AND org_id = $2 FOR UPDATE`, [id, me.orgId]), 'Role')
+      const holders = await tx.rows(`SELECT user_id FROM core.memberships WHERE org_id = $1 AND custom_role_id = $2`, [me.orgId, id])
+      if (holders.length) {
+        if (!replacement) throw new RuleError(`${holders.length} ${holders.length === 1 ? 'person has' : 'people have'} this role. Choose what they get instead.`)
+        for (const h of holders) await this.give(tx, me, h.user_id, replacement, id)
+      }
+      await tx.rows(`DELETE FROM core.custom_roles WHERE id = $1`, [id])
+      await recordEvent(tx, me, { type: 'team.role_deleted', subject: ['organization', me.orgId], summary: `Role "${role.name}" deleted` })
+    })
+  }
+  /** Gives someone a custom role (by id) or a built-in one (by key). */
+  private async give(tx: Tx, me: Actor<OrgKind>, userId: string, role: string, leaving?: string): Promise<string> {
+    const person = await this.manageable(tx, me, userId)
+    const built = ORG_ROLES[me.kind][role]
+    const custom = built ? undefined : await must(tx.row(`SELECT name FROM core.custom_roles WHERE id::text = $1 AND org_id = $2 AND id::text <> $3`, [role, me.orgId, leaving ?? '']), 'Role')
+    if (role === 'owner') throw new RuleError('Choose a role other than owner')
+    if (person.role === 'owner') await this.keepsOneInCharge(tx, me, person)
+    await tx.rows(`UPDATE core.memberships SET role = $3, custom_role_id = $4 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, built ? role : 'member', built ? null : role])
+    await tx.rows(`UPDATE core.api_keys SET role = $3 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, built ? role : 'member'])
+    const label = (built?.label ?? custom!.name) as string
+    await notify(tx, { orgId: me.orgId, userId, category: 'team', title: `Your role is now ${label}`, email: true })
+    await recordEvent(tx, me, { type: 'team.role_changed', subject: ['user', userId], summary: 'Team role changed', details: { before: person.label, after: label } })
+    return label
+  }
+  async giveRole(me: Actor<OrgKind>, userId: string, role: string): Promise<void> {
+    await this.db.system(async (tx) => { await this.ownerOnly(tx, me); await this.give(tx, me, userId, role) })
+  }
+  /** Adds or takes away single permissions for one person. Where both are asked for, the removal wins. */
+  async setExceptions(me: Actor<OrgKind>, userId: string, granted: string[], removed: string[]): Promise<void> {
+    await this.db.system(async (tx) => {
+      await this.ownerOnly(tx, me)
+      const person = await this.manageable(tx, me, userId)
+      if (person.role === 'owner') throw new RuleError('An owner is never restricted')
+      const no = this.picked(removed), yes = this.picked(granted).filter((a) => !no.includes(a))
+      await tx.rows(`UPDATE core.memberships SET granted = $3, removed = $4 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, yes, no])
+      const said = (g: readonly string[], r: readonly string[]) => [g.length && `added ${g.join(', ')}`, r.length && `removed ${r.join(', ')}`].filter(Boolean).join('; ') || 'none'
+      await recordEvent(tx, me, { type: 'team.exceptions', subject: ['user', userId], summary: 'Permissions of one person changed', details: { before: said(person.granted, person.removed), after: said(yes, no) } })
+    })
+  }
+  private async ownerOnly(tx: Tx, me: Actor<OrgKind>): Promise<void> {
+    await requireActive(tx, me)
+    if (me.role !== 'owner') throw new RuleError('Only an owner can change roles and permissions')
+  }
+  /** The products the people in a unit may promote. An empty list opens everything again. */
+  async setTeamProducts(me: Actor<OrgKind>, teamId: string, productIds: string[]): Promise<void> {
+    await this.db.system(async (tx) => {
+      await requireActive(tx, me)
+      const team = await must(tx.row(`SELECT name FROM core.teams WHERE id = $1 AND org_id = $2 FOR UPDATE`, [teamId, me.orgId]), 'Team')
+      await tx.rows(`DELETE FROM core.team_products WHERE team_id = $1`, [teamId])
+      for (const p of productIds) await tx.rows(`INSERT INTO core.team_products (team_id, product_id) SELECT $1, product_id FROM core.partnerships WHERE partner_org_id = $2 AND product_id = $3 AND status = 'approved' ON CONFLICT DO NOTHING`, [teamId, me.orgId, p])
+      await recordEvent(tx, me, { type: 'team.products', subject: ['organization', me.orgId], summary: `Products of "${team.name}" changed`, details: { after: productIds.length ? `${productIds.length} chosen` : 'All products' } })
+    })
+  }
+  /** Who changed what about people, roles and referrals, newest first. */
+  history(me: Actor<OrgKind>) {
+    return this.db.system((tx) => tx.rows(`SELECT e.id::int, e.at, e.summary, e.details->>'before' AS before, e.details->>'after' AS after, a.name AS by, coalesce(u.name, l.company_name) AS about
+      FROM core.domain_events e LEFT JOIN core.users a ON a.id = e.actor_user_id LEFT JOIN core.users u ON e.subject_type = 'user' AND u.id = e.subject_id LEFT JOIN core.leads l ON e.subject_type = 'lead' AND l.id = e.subject_id
+      WHERE e.actor_org_id = $1 AND (e.type LIKE 'team.%' OR e.type = 'lead.reassigned') ORDER BY e.id DESC LIMIT 200`, [me.orgId]))
   }
   async setVisibility(me: Actor<OrgKind>, memberSees: 'own' | 'team' | 'all'): Promise<void> {
     await this.db.system(async (tx) => {
@@ -444,18 +563,21 @@ export class IdentityService {
   async actorFor(token: string): Promise<Actor<OrgKind> | undefined> {
     if (token.startsWith('key_')) {
       const k = await this.db.system((tx) => tx.row(
-        `UPDATE core.api_keys k SET last_used_at = now() FROM core.users u, core.organizations o WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND u.id = k.user_id AND o.id = k.org_id
-           AND EXISTS (SELECT 1 FROM core.memberships m WHERE m.user_id = k.user_id AND m.org_id = k.org_id AND m.status = 'active')
+        `UPDATE core.api_keys k SET last_used_at = now() FROM core.users u, core.organizations o, core.memberships m LEFT JOIN core.custom_roles cr ON cr.id = m.custom_role_id
+         WHERE k.key_hash = $1 AND k.revoked_at IS NULL AND u.id = k.user_id AND o.id = k.org_id AND m.user_id = k.user_id AND m.org_id = k.org_id AND m.status = 'active'
            AND (SELECT p.api_access FROM core.plans p WHERE p.id = coalesce(o.plan_id, (SELECT d.id FROM core.plans d WHERE d.kind = o.kind AND d.is_default)))
-         RETURNING u.id, u.name, o.id AS org_id, o.name AS org_name, o.kind, k.role`, [hashToken(token)]))
-      return k && { userId: k.id, userName: k.name, orgId: k.org_id, orgName: k.org_name, kind: k.kind, role: k.role }
+         RETURNING u.id, u.name, o.id AS org_id, o.name AS org_name, o.kind, k.role, m.role AS now_role, cr.actions AS custom, m.granted, m.removed`, [hashToken(token)]))
+      if (!k) return undefined
+      // A key never does more than its maker may do today.
+      const now = effective(k.kind, k.now_role, k)
+      return { userId: k.id, userName: k.name, orgId: k.org_id, orgName: k.org_name, kind: k.kind, role: k.role, can: effective(k.kind, k.role).filter((x) => now.includes(x)) }
     }
     const r = await this.db.system((tx) => tx.row(
-      `SELECT u.id, u.name, o.id AS org_id, o.name AS org_name, o.kind, m.role
+      `SELECT u.id, u.name, o.id AS org_id, o.name AS org_name, o.kind, m.role, cr.actions AS custom, m.granted, m.removed
        FROM core.sessions s JOIN core.users u ON u.id = s.user_id JOIN core.organizations o ON o.id = s.org_id
-       JOIN core.memberships m ON m.user_id = u.id AND m.org_id = o.id AND m.status = 'active'
+       JOIN core.memberships m ON m.user_id = u.id AND m.org_id = o.id AND m.status = 'active' LEFT JOIN core.custom_roles cr ON cr.id = m.custom_role_id
        WHERE s.token_hash = $1 AND s.expires_at > now()`, [hashToken(token)]))
-    return r && { userId: r.id, userName: r.name, orgId: r.org_id, orgName: r.org_name, kind: r.kind, role: r.role }
+    return r && { userId: r.id, userName: r.name, orgId: r.org_id, orgName: r.org_name, kind: r.kind, role: r.role, can: effective(r.kind, r.role, r) }
   }
 
   private async startSession(tx: Tx, userId: string, orgId: string, device?: string): Promise<string> {

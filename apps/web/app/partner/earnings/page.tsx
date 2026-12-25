@@ -21,7 +21,7 @@ function How({ e }: { e: Row }) {
 
 export default async function Earnings() {
   const [{ totals, items, payouts, withdrawals, ready, accounts }, user] = await Promise.all([load('/partner/earnings'), me()])
-  const may = user!.can.includes('money')
+  const may = user!.can.includes('pay')
   return <><Head title="Earnings">Money is held after each payment in case of a refund. After that it is ready, and you can withdraw it.</Head>
     <Totals rows={totals} />
     <section><h2>Withdraw</h2>

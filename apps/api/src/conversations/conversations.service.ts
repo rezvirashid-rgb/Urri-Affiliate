@@ -1,5 +1,5 @@
 import type { Row, Tx } from '@app/db'
-import { addBusinessDays, ANSWER_ABOVE, ORG_ROLES, screenText } from '@app/domain'
+import { addBusinessDays, ANSWER_ABOVE, effective, screenText } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { assertHidden, hiddenNames } from '../catalogue/catalogue.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
@@ -136,9 +136,10 @@ export class ConversationsService {
   }
   /** A partner's or the desk's own person who may work on deals. */
   async colleague(tx: Tx, email: string): Promise<Actor | undefined> {
-    const u = await tx.row(`SELECT u.id, u.name, m.role, m.org_id, o.name AS org_name, o.kind FROM core.users u JOIN core.memberships m ON m.user_id = u.id JOIN core.organizations o ON o.id = m.org_id WHERE u.email = $1 AND o.kind IN ('platform', 'partner') AND o.status = 'active' LIMIT 1`, [email])
-    if (!u || !ORG_ROLES[u.kind as 'platform' | 'partner'][u.role]?.can.includes('deals')) return undefined
-    return { userId: u.id, userName: u.name, orgId: u.org_id, orgName: u.org_name, kind: u.kind, role: u.role }
+    const u = await tx.row(`SELECT u.id, u.name, m.role, m.org_id, o.name AS org_name, o.kind, cr.actions AS custom, m.granted, m.removed FROM core.users u JOIN core.memberships m ON m.user_id = u.id JOIN core.organizations o ON o.id = m.org_id LEFT JOIN core.custom_roles cr ON cr.id = m.custom_role_id WHERE u.email = $1 AND o.kind IN ('platform', 'partner') AND o.status = 'active' LIMIT 1`, [email])
+    const can = u && effective(u.kind as 'platform' | 'partner', u.role, u)
+    if (!u || !can?.includes('deals')) return undefined
+    return { userId: u.id, userName: u.name, orgId: u.org_id, orgName: u.org_name, kind: u.kind, role: u.role, can }
   }
 
   async oneFor(me: Actor, id: string): Promise<{ conversation: Row; messages: Row[]; mailed: boolean }> {

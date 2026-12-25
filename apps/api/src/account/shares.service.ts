@@ -1,5 +1,5 @@
 import type { Tx } from '@app/db'
-import { formatMoney, parseMoney } from '@app/domain'
+import { effective, formatMoney, parseMoney } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { IdentityService } from '../identity/identity.service.ts'
 import { type Actor, Clock, Db, must, notify, recordEvent, requireActive, RuleError, toJson } from '../shared/core.ts'
@@ -117,6 +117,7 @@ export class SharesService {
   }
   /** The other people who may approve. */
   private async others(tx: Tx, me: Actor): Promise<string[]> {
-    return (await tx.rows(`SELECT user_id FROM core.memberships WHERE org_id = $1 AND user_id <> $2 AND role IN ('owner', 'admin') AND status = 'active'`, [me.orgId, me.userId])).map((r) => r.user_id as string)
+    const people = await tx.rows(`SELECT m.user_id, m.role, m.granted, m.removed, r.actions AS custom FROM core.memberships m LEFT JOIN core.custom_roles r ON r.id = m.custom_role_id WHERE m.org_id = $1 AND m.user_id <> $2 AND m.status = 'active'`, [me.orgId, me.userId])
+    return people.filter((p) => effective('partner', p.role, p).includes('approve')).map((p) => p.user_id as string)
   }
 }

@@ -8,7 +8,7 @@ export default async function Shares({ searchParams }: { searchParams: Promise<{
   if (user.accountType === 'individual' || user.role === 'viewer') redirect('/partner')
   const { sample = '', currency = 'USD' } = await searchParams
   const { rules, people, shares, balances, payments, exitRule, preview, today } = await load(`/partner/shares${sample ? `?sample=${encodeURIComponent(sample)}&currency=${encodeURIComponent(currency)}` : ''}`)
-  const all = user.can.includes('money'), may = user.can.includes('team')
+  const all = user.can.includes('money'), may = user.can.includes('team'), approves = user.can.includes('approve'), pays = user.can.includes('pay')
   const level = (r: Row, t: Row) => (r.basis === 'wins' ? `${t.from} wins` : `${amountOf(t.from, r.currency)} of commission`)
   const terms = (r: Row) => r.kind === 'percent' ? `${r.share_bps / 100}% of the commission`
     : r.kind === 'fixed' ? `${amountOf(r.amount_minor, r.currency)} for each commission, never more than the commission`
@@ -36,10 +36,10 @@ export default async function Shares({ searchParams }: { searchParams: Promise<{
 
   return <><Head title="Member shares">What you pass on to your own people. It is separate from what the platform pays you, and does not change it.</Head>
     {waiting.length > 0 && <section><h2>Waiting for approval</h2>{waiting.map((r: Row) => <div key={r.id} className="notice"><p><strong>{who(r)}</strong>: {terms(r)}, for referrals from {day(r.starts_on)}. Proposed by {r.proposed_by}.</p>
-      {may && (r.created_by !== people.find((p: Row) => p.me)?.id ? <Form to={{ path: `/partner/share-rules/${r.id}/decision`, done: 'Approved' }} submit="Approve"><input type="hidden" name="approve" value="yes" /></Form>
+      {approves && (r.created_by !== people.find((p: Row) => p.me)?.id ? <Form to={{ path: `/partner/share-rules/${r.id}/decision`, done: 'Approved' }} submit="Approve"><input type="hidden" name="approve" value="yes" /></Form>
         : approvers.length > 1 ? <p><small>Another owner or admin has to approve it.</small></p>
           : <Form to={{ path: `/partner/share-rules/${r.id}/decision`, done: 'Approved' }} submit="Approve my own change"><input type="hidden" name="approve" value="yes" /><Field label="Your password" hint="Asked because there is no second owner or admin"><input name="password" type="password" autoComplete="current-password" required /></Field></Form>)}
-      {may && <Form to={{ path: `/partner/share-rules/${r.id}/decision`, done: 'Declined' }} submit="Decline" quiet confirm="The proposed rule will not apply."><input type="hidden" name="approve" value="no" /></Form>}</div>)}</section>}
+      {approves && <Form to={{ path: `/partner/share-rules/${r.id}/decision`, done: 'Declined' }} submit="Decline" quiet confirm="The proposed rule will not apply."><input type="hidden" name="approve" value="no" /></Form>}</div>)}</section>}
     <section><h2>Rules</h2><Table cols={['For', 'Terms', 'Referrals from', 'Status']} empty="No rules yet. Members get no share until one is approved." keys={rules.map((r: Row) => r.id)}
       rows={rules.map((r: Row) => [who(r), terms(r), day(r.starts_on), <><Status key="s" v={r.status === 'waiting' ? 'pending' : r.status} />{r.decided_by && <small>by {r.decided_by}</small>}</>])} />
       {may && <details className="open"><summary>Propose a rule</summary><div><Form to={{ path: '/partner/share-rules', done: 'Proposed' }} submit="Propose rule">
@@ -62,7 +62,7 @@ export default async function Shares({ searchParams }: { searchParams: Promise<{
         <Table cols={['Person', { label: 'Gets today', num: true }, { label: 'At the top level', num: true }, { label: 'Their leader gets', num: true }, { label: 'Organization keeps', num: true }, ...(waiting.length ? [{ label: 'Gets if approved', num: true as const }] : [])]} empty="" keys={preview.rows.map((p: Row) => p.id)}
           rows={preview.rows.map((p: Row) => [p.name, ...['now_minor', 'top_minor', 'leader_minor', 'keeps_minor'].map((k) => <Money key={k} v={p[k]} c={preview.currency} />), ...(waiting.length ? [<Money key="w" v={p.new_minor} c={preview.currency} />] : [])])} /></>)}</section>
     <section><h2>What you owe your people</h2>{balanceTable('No shares yet.', false)}
-      {balances.some((b: Row) => b.owed_minor !== '0' && !b.owed_minor.startsWith('-')) && <details className="open"><summary>Record a payment you made</summary><div>{balances.filter((b: Row) => b.owed_minor !== '0' && !b.owed_minor.startsWith('-')).map((b: Row) => <Form key={`${b.user_id}${b.currency}`} to={{ path: '/partner/member-payments', done: 'Recorded' }} submit={`Record payment to ${b.member} in ${b.currency}`}>
+      {pays && balances.some((b: Row) => b.owed_minor !== '0' && !b.owed_minor.startsWith('-')) && <details className="open"><summary>Record a payment you made</summary><div>{balances.filter((b: Row) => b.owed_minor !== '0' && !b.owed_minor.startsWith('-')).map((b: Row) => <Form key={`${b.user_id}${b.currency}`} to={{ path: '/partner/member-payments', done: 'Recorded' }} submit={`Record payment to ${b.member} in ${b.currency}`}>
         <input type="hidden" name="userId" value={b.user_id} /><input type="hidden" name="currency" value={b.currency} />
         <Field label="Amount paid" hint={`Owed: ${amountOf(b.owed_minor, b.currency)}`}><input name="amount" inputMode="decimal" required /></Field>
         <Field label="Date paid"><input name="paidOn" type="date" max={today} defaultValue={today} required /></Field>

@@ -1,3 +1,5 @@
+import { InviteSheet } from '@/components/invite-list.tsx'
+import { permissionList, PERMISSIONS } from '@/lib/permissions.ts'
 import Link from 'next/link'
 import { load, me, type Row } from '@/lib/api.ts'
 import { Field, Form, Open, Print } from './form.tsx'
@@ -38,29 +40,52 @@ export async function Ticket({ base, id }: P & { id: string }) {
 }
 
 export async function Team({ base }: P) {
-  const [{ members, invites, roles, subPartners, teams = [], memberSees }, user] = await Promise.all([load('/account/team'), me()])
-  const may = user!.can.includes('team'), name = (k: string) => roles.find((r: Row) => r.key === k)?.label ?? k, partner = base === '/partner'
+  const [{ members, invites, roles, subPartners, teams = [], memberSees, customRoles = [], products = [] }, user] = await Promise.all([load('/account/team'), me()])
+  const may = user!.can.includes('team'), owner = user!.role === 'owner', name = (k: string) => roles.find((r: Row) => r.key === k)?.label ?? k, partner = base === '/partner'
+  // A unit and everything inside it, listed under the unit above.
+  const tree = (parent: string | null, depth: number): Row[] => teams.filter((t: Row) => (t.parent_id ?? null) === parent).flatMap((t: Row) => [{ ...t, depth }, ...tree(t.id, depth + 1)])
+  const units = partner ? tree(null, 0) : []
+  const under = (id: string): string[] => [id, ...teams.filter((t: Row) => t.parent_id === id).flatMap((t: Row) => under(t.id))]
+  const unitForm = (t?: Row) => <><Field label="Name"><input name="name" defaultValue={t?.name} required /></Field><Field label="Kind"><select name="kind" defaultValue={t?.kind ?? 'team'}><option value="department">Department</option><option value="branch">Branch</option><option value="team">Team</option></select></Field>
+    <Field label="Sits inside"><select name="parentId" defaultValue={t?.parent_id ?? ''}><option value="">Nothing above it</option>{units.filter((u: Row) => !t || !under(t.id).includes(u.id)).map((u: Row) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
+    <Field label="Leader"><select name="leaderId" defaultValue={t?.leader_id ?? ''}><option value="">Nobody</option>{members.map((m: Row) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field></>
   // Only an owner hands out ownership, and nobody is invited straight into it.
   const pick = (now?: string) => <select name="role" defaultValue={now ?? (partner ? 'member' : undefined)}>{roles.filter((r: Row) => r.key !== 'owner' || (now && user!.role === 'owner')).map((r: Row) => <option key={r.key} value={r.key}>{r.label}</option>)}</select>
-  const shown = user!.role === 'leader' ? members.filter((m: Row) => m.team_id && m.team_id === members.find((x: Row) => x.me)?.team_id) : members
+  const mine = members.find((x: Row) => x.me)?.team_id
+  const shown = user!.role === 'leader' ? members.filter((m: Row) => m.team_id && mine && under(mine).includes(m.team_id)) : members
   return <><Head title="Team" />
     <Table cols={['Name', 'Role', ...(partner ? ['Team', { label: 'Leads', num: true as const }, { label: 'Won', num: true as const }] : []), 'Since', ...(may ? ['Change'] : [])]} empty={user!.role === 'leader' ? 'You are not in a team yet. An admin can add you.' : 'Nobody yet.'} keys={shown.map((m: Row) => m.id)} rows={shown.map((m: Row) => [
-      <><strong>{m.name}{m.me ? ' (you)' : ''}</strong><small>{m.email}</small>{m.status === 'suspended' && <Status v="suspended" />}</>, name(m.role), ...(partner ? [m.team_name ?? '', m.leads ?? '', m.won ?? ''] : []), day(m.joined_at),
+      <><strong>{m.name}{m.me ? ' (you)' : ''}</strong><small>{m.email}</small>{m.status === 'suspended' && <Status v="suspended" />}</>,
+      <>{m.custom_role ?? name(m.role)}{m.granted?.length > 0 && <small>Also: {permissionList(m.granted)}</small>}{m.removed?.length > 0 && <small>Not: {permissionList(m.removed)}</small>}</>, ...(partner ? [m.team_name ?? '', m.leads ?? '', m.won ?? ''] : []), day(m.joined_at),
       ...(may ? [<Open key="o" label="Change">
         <Form to={{ method: 'PUT', path: `/account/team/${m.id}`, done: 'Role saved' }} submit="Save role"><Field label="Role">{pick(m.role)}</Field></Form>
-        {partner && teams.length > 0 && <Form to={{ method: 'PUT', path: `/account/team/${m.id}/group`, done: 'Team saved' }} submit="Save team" quiet><Field label="Team"><select name="teamId" defaultValue={m.team_id ?? ''}><option value="">No team</option>{teams.map((t: Row) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field></Form>}
+        {partner && owner && m.role !== 'owner' && customRoles.length > 0 && <Form to={{ method: 'PUT', path: `/account/team/${m.id}/custom-role`, done: 'Role saved' }} submit="Save custom role" quiet><Field label="Custom role"><select name="role" defaultValue={m.custom_role_id ?? m.role}>{[...roles.filter((r: Row) => r.key !== 'owner'), ...customRoles.map((r: Row) => ({ key: r.id, label: r.name }))].map((r: Row) => <option key={r.key} value={r.key}>{r.label}</option>)}</select></Field></Form>}
+        {partner && owner && m.role !== 'owner' && <Form to={{ method: 'PUT', path: `/account/team/${m.id}/exceptions`, done: 'Permissions saved' }} submit="Save exceptions" quiet keep>
+          <Ticks name="granted" legend="Also allow this person to" now={m.granted} /><Ticks name="removed" legend="Do not allow, even if the role does" now={m.removed} /></Form>}
+        {partner && teams.length > 0 && <Form to={{ method: 'PUT', path: `/account/team/${m.id}/group`, done: 'Team saved' }} submit="Save team" quiet><Field label="Team"><select name="teamId" defaultValue={m.team_id ?? ''}><option value="">No team</option>{units.map((t: Row) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field></Form>}
         {!m.me && partner && <Form to={{ method: 'PUT', path: `/account/team/${m.id}/status`, done: m.status === 'suspended' ? 'Access restored' : 'Access suspended' }} submit={m.status === 'suspended' ? 'Restore access' : 'Suspend access'} danger={m.status !== 'suspended'} confirm="They are signed out at once and cannot sign in until you restore access. Nothing they did is removed."><input type="hidden" name="status" value={m.status === 'suspended' ? 'active' : 'suspended'} /></Form>}
         {!m.me && <Form to={{ method: 'DELETE', path: `/account/team/${m.id}`, done: 'Removed' }} submit="Remove from team" danger confirm="They lose access at once. Their past referrals stay with your organization." />}</Open>] : [])])} />
-    {partner && may && <section><h2>Teams</h2>
-      <Table cols={['Team', 'Leader', 'Change']} empty="No teams yet. A team leader sees the referrals of their own team." keys={teams.map((t: Row) => t.id)} rows={teams.map((t: Row) => [t.name, t.leader ?? 'Nobody', <Open key="t" label="Edit team"><Form to={{ method: 'PUT', path: `/account/teams/${t.id}`, done: 'Team saved' }} submit="Save"><Field label="Team name"><input name="name" defaultValue={t.name} required /></Field><Field label="Leader"><select name="leaderId" defaultValue={t.leader_id ?? ''}><option value="">Nobody</option>{members.map((m: Row) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field></Form><Form to={{ method: 'DELETE', path: `/account/teams/${t.id}`, done: 'Team removed' }} submit="Delete team" danger confirm="People in it stay in your organization, without a team." /></Open>])} />
-      <Open label="Create a team"><Form to={{ path: '/account/teams', done: 'Team created' }} submit="Create team"><Field label="Team name"><input name="name" required /></Field><Field label="Leader"><select name="leaderId"><option value="">Nobody yet</option>{members.map((m: Row) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field></Form></Open>
+    {partner && may && <section><h2>Structure</h2>
+      <Table cols={['Unit', 'Leader', 'Products it promotes', 'Change']} empty="No units yet. Add departments, branches or teams. A team leader sees the referrals of their own unit and those inside it." keys={units.map((t: Row) => t.id)} rows={units.map((t: Row) => [
+        <span key="n" style={{ paddingLeft: `${t.depth * 1.2}rem` }}>{t.name} <small>{({ department: 'Department', branch: 'Branch', team: 'Team' } as Row)[t.kind]}</small></span>, t.leader ?? 'Nobody',
+        t.product_ids.length ? products.filter((p: Row) => t.product_ids.includes(p.id)).map((p: Row) => p.name).join(', ') : 'As the unit above',
+        <Open key="t" label="Edit"><Form to={{ method: 'PUT', path: `/account/teams/${t.id}`, done: 'Saved' }} submit="Save">{unitForm(t)}</Form>
+          <Form to={{ method: 'PUT', path: `/account/teams/${t.id}/products`, done: 'Products saved' }} submit="Save products" quiet keep><fieldset className="wide"><legend>Only these products. Tick none to follow the unit above.</legend>{products.map((p: Row) => <label key={p.id} className="check"><input type="checkbox" name="productIds:many" value={p.id} defaultChecked={t.product_ids.includes(p.id)} /> {p.name}</label>)}</fieldset></Form>
+          <Form to={{ method: 'DELETE', path: `/account/teams/${t.id}`, done: 'Removed' }} submit="Delete" danger confirm="People in it stay in your organization, without a team. Units inside it move to the top." /></Open>])} />
+      <Open label="Add a unit"><Form to={{ path: '/account/teams', done: 'Added' }} submit="Add unit">{unitForm()}</Form></Open>
       <Form to={{ method: 'PUT', path: '/account/visibility', done: 'Saved' }} submit="Save" quiet keep><Field label="Team members see" hint="Owners, admins, finance and viewers see everything. Team leaders see their own team."><select name="memberSees" key={memberSees} defaultValue={memberSees}><option value="own">Only their own referrals</option><option value="team">Their team's referrals</option><option value="all">All referrals</option></select></Field></Form></section>}
     {may && <Open label="Invite someone"><Form to={{ path: '/account/team/invites', done: 'Invitation sent by email' }} submit="Send invitation" linkLabel="You can also share this link"><Field label="Email"><input name="email" type="email" required /></Field><Field label="Role">{pick()}</Field><Field label="Link works for, days"><input name="validDays" type="number" min={1} max={30} defaultValue={14} /></Field></Form></Open>}
     {invites.length > 0 && <section><h2>Open invitations</h2><Table cols={['Email', 'Role', 'Valid until', 'Action']} empty="" keys={invites.map((i: Row) => i.id)} rows={invites.map((i: Row) => [i.email, i.override_bps !== null && i.override_bps !== undefined ? `Partner, you earn ${i.override_bps / 100}%` : name(i.role), day(i.expires_at), may ? <Form key="d" to={{ method: 'DELETE', path: `/account/team/invites/${i.id}`, done: 'Withdrawn' }} submit="Withdraw" quiet /> : ''])} /></section>}
-    <section><h2>What each role can do</h2><DealFacts rows={roles.map((r: Row) => [r.label, r.can.map((c: string) => ({ team: 'manage the team', account: 'change the account', catalogue: 'products and sales material', leads: 'leads', deals: 'deals', delivery: 'delivery', support: 'support', money: 'payments', insights: 'results' })[c] ?? c).join(', ')])} /></section>
+    <section><h2>What each role can do</h2><DealFacts rows={roles.map((r: Row) => [r.label, permissionList(r.can)])} />{partner && owner && <p><Link href="/partner/team/roles">Make your own roles</Link></p>}</section>
+    {partner && may && <Open label="Invite many at once"><InviteSheet roles={roles} /></Open>}
     {base === '/partner' && <section><h2>Partners you brought</h2><p>Invite another sales business and earn a part of their commission. This works for one level only.</p>
       <Table cols={['Partner', 'Status', { label: 'Your part', num: true }, { label: 'Leads', num: true }, { label: 'Active deals', num: true }, { label: 'Won', num: true }]} empty="Nobody yet." rows={subPartners.map((s: Row) => [<><strong>{s.name}</strong><small>{countryName(s.country)}</small></>, <Status key="s" v={s.status} />, `${s.override_bps / 100}%`, s.leads, s.active, s.won])} />
       {may && <Open label="Invite a partner business"><Form to={{ path: '/account/team/partners', done: 'Invitation sent by email' }} submit="Send invitation" linkLabel="You can also share this link"><Field label="Email"><input name="email" type="email" required /></Field><Field label="Your part of their commission, %" hint="Up to 50%"><input name="overrideBps:percent" inputMode="decimal" required /></Field></Form></Open>}</section>}</>
+}
+
+/** Tick boxes for the list of permissions. */
+export function Ticks({ name, legend, now = [] }: { name: string; legend: string; now?: string[] }) {
+  return <fieldset className="wide"><legend>{legend}</legend>{Object.entries(PERMISSIONS).map(([k, label]) => <label key={k} className="check"><input type="checkbox" name={`${name}:many`} value={k} defaultChecked={now.includes(k)} /> {label}</label>)}</fieldset>
 }
 
 const TYPES = ['individual', 'freelancer', 'consultant', 'agency', 'implementer', 'reseller', 'distributor', 'creator', 'specialist', 'customer']

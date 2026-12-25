@@ -1,4 +1,3 @@
-import { roleCan } from '@app/domain'
 import { Controller, Get, HttpCode, Inject, Param, Post, Res } from '@nestjs/common'
 import type { Response } from 'express'
 import { z } from 'zod'
@@ -21,7 +20,7 @@ export class InsightsController {
     return this.insights.statement(me, month)
   }
   @Get('export/:list') async export(@Me() me: Actor, @Param('list') list: string, @Res() res: Response) {
-    if (MONEY.includes(list) && !(me.kind === 'platform' ? ['admin', 'finance'].includes(me.role) : roleCan(me.kind, me.role, 'money'))) throw new RuleError('Your role does not allow this export')
+    if (MONEY.includes(list) && !(me.kind === 'platform' ? ['admin', 'finance'].includes(me.role) : (me.can ?? []).includes('money'))) throw new RuleError('Your role does not allow this export')
     const csv = await this.insights.export(me, list)
     // The mark at the start lets spreadsheet programs read letters such as Bangla correctly.
     res.set({ 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${list}.csv"`, 'cache-control': 'private, no-store' }).send(`\uFEFF${csv}`)

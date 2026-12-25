@@ -72,7 +72,7 @@ export class PartnerController {
   @Get('links') links(@Me() me: Actor) {
     return this.read(me, async (tx) => ({
       links: await tx.rows(`SELECT * FROM partner_api.referral_links ORDER BY state = 'active' DESC, created_at DESC`), codes: await tx.rows(`SELECT * FROM partner_api.referral_codes ORDER BY user_id IS NOT NULL, mine DESC, owner`),
-      products: await tx.rows(`SELECT id, name FROM partner_api.products WHERE partnership_status = 'approved' AND availability = 'active' ORDER BY name`),
+      products: await tx.rows(`SELECT id, name FROM partner_api.products WHERE partnership_status = 'approved' AND availability = 'active' AND team_open ORDER BY name`),
     }))
   }
   @Get('attributions/:leadId') attribution(@Me() me: Actor, @Param('leadId') leadId: string) { return this.read(me, (tx) => tx.rows(`SELECT * FROM partner_api.attributions WHERE lead_id = $1 ORDER BY recorded_at`, [uuid.parse(leadId)])) }
@@ -129,6 +129,7 @@ export class PartnerController {
 
   @Get('leads') leads(@Me() me: Actor) { return this.read(me, (tx) => tx.rows(`SELECT * FROM partner_api.leads ORDER BY submitted_at DESC`)) }
   @Post('leads') @Can('leads') register(@Me() me: Actor, @Input(Lead) b: z.infer<typeof Lead>) { return this.leadsService.register(me, b) }
+  @Put('leads/:id/owner') @Can('leads') @HttpCode(204) reassign(@Me() me: Actor, @Id() id: string, @Input(z.object({ userId: uuid })) b: { userId: string }) { return this.leadsService.reassign(me, id, b.userId) }
   @Post('leads/:id/info') @Can('leads') @HttpCode(204) info(@Me() me: Actor, @Id() id: string, @Input(z.object({ requirement: text() })) b: { requirement: string }) { return this.leadsService.addInfo(me, id, b.requirement) }
 
   @Get('deals') deals(@Me() me: Actor) { return this.read(me, (tx) => tx.rows(`SELECT * FROM partner_api.deals ORDER BY created_at DESC`)) }
@@ -212,10 +213,10 @@ export class PartnerController {
     }
   }
   @Post('share-rules') @Can('team') @HttpCode(204) proposeRule(@Me() me: Actor, @Input(NewRule) b: z.infer<typeof NewRule>) { return this.shares.propose(me, b) }
-  @Post('share-rules/:id/decision') @Can('team') @HttpCode(204) decideRule(@Me() me: Actor, @Id() id: string, @Input(z.object({ approve: z.enum(['yes', 'no']), password: optionalText(200) })) b: { approve: 'yes' | 'no'; password?: string }) { return this.shares.decide(me, id, b.approve === 'yes', b.password) }
+  @Post('share-rules/:id/decision') @Can('approve') @HttpCode(204) decideRule(@Me() me: Actor, @Id() id: string, @Input(z.object({ approve: z.enum(['yes', 'no']), password: optionalText(200) })) b: { approve: 'yes' | 'no'; password?: string }) { return this.shares.decide(me, id, b.approve === 'yes', b.password) }
 
   @Put('exit-rule') @Can('team') @HttpCode(204) exitRule(@Me() me: Actor, @Input(z.object({ keepPending: z.enum(['yes', 'no']) })) b: { keepPending: 'yes' | 'no' }) { return this.shares.setExitRule(me, b.keepPending === 'yes') }
-  @Post('member-payments') @Can('money') @HttpCode(204) payMember(@Me() me: Actor, @Input(z.object({ userId: uuid, amount, currency: z.string().length(3), paidOn: day, reference: text(120) })) b: { userId: string; amount: string; currency: string; paidOn: string; reference: string }) { return this.shares.pay(me, b) }
+  @Post('member-payments') @Can('pay') @HttpCode(204) payMember(@Me() me: Actor, @Input(z.object({ userId: uuid, amount, currency: z.string().length(3), paidOn: day, reference: text(120) })) b: { userId: string; amount: string; currency: string; paidOn: string; reference: string }) { return this.shares.pay(me, b) }
 
   @Get('earnings') @Can('money') earnings(@Me() me: Actor) {
     return this.read(me, async (tx) => ({ totals: await this.totals(tx), items: await tx.rows(`SELECT * FROM partner_api.earnings ORDER BY created_at DESC, id LIMIT 500`), payouts: await tx.rows(`SELECT * FROM partner_api.payouts ORDER BY created_at DESC`),

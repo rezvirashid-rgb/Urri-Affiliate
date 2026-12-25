@@ -23,7 +23,7 @@ const NAV: Record<Me['kind'], Entry[]> = {
     ['Planner', 'planner', [['/partner/tasks', 'Tasks', 'support'], ['/partner/meetings', 'Meetings', 'deals']]],
     ['Messages', 'messages', [['/partner/messages', 'Messages', 'deals']]],
     ['Reports', 'reports', [['/partner/insights', 'Reports', 'insights']]],
-    ['Team', 'team', [['/partner/team', 'Team', 'people']]],
+    ['Team', 'team', [['/partner/team', 'People', 'people'], ['/partner/team/roles', 'Roles', 'team'], ['/partner/team/history', 'History', 'team']]],
   ],
   customer: [
     ['Home', 'home', [['/my', 'Home']]],
@@ -51,7 +51,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   if (user.kind !== kind) redirect('/')
   const home = homeOf(kind)
   const sections = NAV[kind].flatMap(([label, icon, pages, also]): Section[] => {
-    const tabs = pages.filter(([href]) => !(href === '/partner/team' && user.accountType === 'individual')).filter(([href]) => href !== '/partner/shares' || (user.accountType !== 'individual' && user.role !== 'viewer')).filter(([, , needs]) => !needs || user.can.includes(needs) || (needs === 'people' && (user.can.includes('team') || user.role === 'leader'))).map(([href, label]) => ({ href, label: href === '/partner/shares' && !user.can.includes('money') ? 'My share' : label }))
+    const tabs = pages.filter(([href]) => !(href.startsWith('/partner/team') && user.accountType === 'individual')).filter(([href]) => href !== '/partner/shares' || (user.accountType !== 'individual' && user.role !== 'viewer')).filter(([, , needs]) => !needs || user.can.includes(needs) || (needs === 'people' && (user.can.includes('team') || user.role === 'leader'))).map(([href, label]) => ({ href, label: href === '/partner/shares' && !user.can.includes('money') ? 'My share' : label }))
     return tabs.length ? [{ label, icon, tabs, also }] : []
   })
   const account = <>

@@ -119,3 +119,59 @@ describe('the rule for members who leave', () => {
     expect((await owner.ok('GET', '/partner/shares')).shares).toEqual([])
   })
 })
+
+describe('units, roles and handing over', () => {
+  it('keeps a lead with whoever registered it while a colleague looks after it, and applies custom roles, exceptions and product lists', async () => {
+    const { id: product } = await h.product({ offer: { billing: 'one_time' }, product: { slug: 'structure', commission: [{ key: 'sale', kind: 'percent', rateBps: 1000, triggers: ['first_sale'] }] } })
+    const { id: second } = await h.product({ offer: { billing: 'one_time' }, product: { slug: 'structure-two' } })
+    const owner = await h.partnerFor(product, second)
+    await h.db.system((tx) => tx.rows(`UPDATE core.plans SET max_team = NULL WHERE kind = 'partner'`))
+
+    const list = 'email,role\nhead@units.test,Team leader\none@units.test\ntwo@units.test,member\none@units.test\nbad,member'
+    const checked = await owner.ok('POST', '/account/team/invite-list', { sheet: list, send: true })
+    expect(checked.sent).toBe(0)
+    expect(checked.rows.map((r: Json) => r.errors.length)).toEqual([0, 0, 0, 1, 1])
+    expect((await owner.ok('GET', '/account/team')).invites).toHaveLength(0)
+
+    const head = await join(owner, 'head@units.test', 'leader'), one = await join(owner, 'one@units.test', 'member'), two = await join(owner, 'two@units.test', 'member'), boss = await join(owner, 'boss@units.test', 'admin')
+    const team = async () => owner.ok('GET', '/account/team'), id = async (email: string) => (await team()).members.find((m: Json) => m.email === email).id
+    await owner.ok('POST', '/account/teams', { name: 'Sales', kind: 'department', leaderId: await id('head@units.test') })
+    const sales = (await team()).teams[0]
+    await owner.ok('POST', '/account/teams', { name: 'North', parentId: sales.id })
+    const north = (await team()).teams.find((t: Json) => t.name === 'North')
+    expect(await owner.no('PUT', `/account/teams/${sales.id}`, { name: 'Sales', parentId: north.id })).toMatch(/inside itself/)
+    await owner.ok('PUT', `/account/team/${await id('one@units.test')}/group`, { teamId: north.id })
+    await owner.ok('PUT', `/account/team/${await id('two@units.test')}/group`, { teamId: north.id })
+
+    // The leader of the unit above sees the leads of the units inside it, and can hand one over.
+    await h.deal(one, product, { companyName: 'Delta', contactEmail: 'buyer@delta.example', website: 'https://delta.example' })
+    const [lead] = await head.ok('GET', '/partner/leads')
+    expect(lead.company_name).toBe('Delta')
+    expect(await two.ok('GET', '/partner/leads')).toEqual([])
+    expect((await one.req('PUT', `/partner/leads/${lead.id}/owner`, { userId: await id('one@units.test') })).status).toBe(422)
+    await head.ok('PUT', `/partner/leads/${lead.id}/owner`, { userId: await id('two@units.test') })
+    expect((await two.ok('GET', '/partner/leads'))[0]).toMatchObject({ handler: 'two', registrar: 'one' })
+    expect(await one.ok('GET', '/partner/leads')).toHaveLength(1)
+
+    // A unit's product list applies to the units inside it.
+    await owner.ok('PUT', `/account/teams/${sales.id}/products`, { productIds: [second] })
+    expect(await one.no('POST', '/partner/links', { productId: product, campaign: 'Spring' })).toMatch(/Your team does not promote/)
+
+    // A custom role, and one exception on top of it. A removal wins over a grant.
+    await owner.ok('POST', '/account/roles', { name: 'Bookkeeper', actions: ['money', 'insights'] })
+    const role = (await team()).customRoles[0]
+    expect((await boss.req('POST', '/account/roles', { name: 'Other', actions: ['money'] })).status).not.toBe(204)
+    await owner.ok('PUT', `/account/team/${await id('two@units.test')}/custom-role`, { role: role.id })
+    expect((await two.ok('GET', '/auth/me')).can).toEqual(['money', 'insights'])
+    expect((await two.req('GET', '/partner/earnings')).status).toBe(200)
+    await owner.ok('PUT', `/account/team/${await id('two@units.test')}/exceptions`, { granted: ['leads', 'money'], removed: ['money'] })
+    expect((await two.ok('GET', '/auth/me')).can).toEqual(['leads', 'insights'])
+    expect((await two.req('GET', '/partner/earnings')).status).toBe(403)
+
+    expect(await owner.no('POST', `/account/roles/${role.id}/delete`, {})).toMatch(/1 person has this role/)
+    await owner.ok('POST', `/account/roles/${role.id}/delete`, { replacement: 'member' })
+    const history = await owner.ok('GET', '/account/team/history')
+    expect(history.find((e: Json) => e.summary === 'Lead handed to a colleague')).toMatchObject({ before: 'one', after: 'two', about: 'Delta' })
+    expect(history.find((e: Json) => e.summary === 'Team role changed' && e.after === 'Team member')).toMatchObject({ before: 'Bookkeeper', about: 'two' })
+  })
+})

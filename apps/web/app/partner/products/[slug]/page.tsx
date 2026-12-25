@@ -14,13 +14,14 @@ export default async function Product({ params }: { params: Promise<{ slug: stri
     {p.availability !== 'active' && <p className="notice">{p.availability === 'discontinued' ? 'This product is discontinued. Your earlier referrals and earnings stay as they are.' : p.availability === 'paused' ? 'This product is paused. New links and referrals are not taken.' : 'This product is temporarily unavailable. Do not start new referrals for now.'}</p>}
     <div className="split">
       <div>
+        {sells && !p.team_open && <p className="notice">Your team does not promote this product.</p>}
         {sells && p.training_required && !p.certified && <p className="notice">Pass the training before you register a lead for this product. {courses[0] && <Link href={`/partner/training/${courses[0].id}`}>Start the course</Link>}</p>}
         <About p={p}>
           {options.length > 0 && <section><h2>Options</h2><ul className="notes">{options.map((o: Row) => <li key={o.id}><strong>{o.name}</strong>, {amountOf(o.unit_price_minor, p.currency)} {o.recurring ? billing(p.billing) : 'once'}{o.description && <p>{o.description}</p>}</li>)}</ul></section>}
           {(p.delivery_steps.length > 0 || p.delivery_days) && <section><h2>After the order</h2>{p.delivery_days && <p>Delivery usually takes about {p.delivery_days} {p.delivery_days === 1 ? 'day' : 'days'}.</p>}{p.delivery_steps.length > 0 && <ol className="notes">{p.delivery_steps.map((x: string) => <li key={x}>{x}</li>)}</ol>}</section>}
           <Open label="Report a problem with this product"><Form to={{ path: '/account/tickets', next: '/partner/support/:id' }} submit="Send report"><input type="hidden" name="kind" value="complaint" /><input type="hidden" name="subject" value={`Problem with ${p.name}`} /><Field label="What happened?" hint="Say which customer, if one is affected" wide><textarea name="body" rows={4} required /></Field></Form></Open>
           {content.length > 0 && <section><h2>Sales material</h2><Material items={content} files="account/files" /></section>}</About>
-        {p.availability !== 'active' ? null : sells ? (
+        {p.availability !== 'active' || (sells && !p.team_open) ? null : sells ? (
           <section><h2>Register a lead</h2>
             <p><small>The first accepted registration of a customer is protected for you while you work on it. If someone may already be theirs, we check before we accept. Your own duplicate is refused.</small></p>
             <Form to={{ path: '/partner/leads', done: 'Lead registered. You will see the decision under Leads.' }} submit="Register lead">

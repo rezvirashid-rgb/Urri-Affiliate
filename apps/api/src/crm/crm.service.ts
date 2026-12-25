@@ -76,6 +76,7 @@ export class CrmService {
   private async assertSells(tx: Tx, me: Actor, productId: string): Promise<void> {
     if (!(await tx.row(`SELECT 1 FROM core.partnerships ps JOIN core.products p ON p.id = ps.product_id WHERE ps.product_id = $1 AND ps.partner_org_id = $2 AND ps.status = 'approved' AND p.status = 'published'`, [productId, me.orgId]))) throw new RuleError('You need approval to sell this product first')
     if (!(await tx.row(`SELECT 1 FROM core.products WHERE id = $1 AND availability = 'active'`, [productId]))) throw new RuleError('This product is not available for new referrals right now')
+    if (!(await tx.row(`SELECT 1 WHERE core.team_allows($1, $2, $3)`, [me.orgId, me.userId, productId]))) throw new RuleError('Your team does not promote this product')
   }
 
   // Enquiries ---------------------------------------------------------------------------

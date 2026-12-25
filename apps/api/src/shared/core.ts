@@ -1,5 +1,5 @@
 import { Database, databaseUrls, type Row, type Tx } from '@app/db'
-import { type Action, ORG_ROLES } from '@app/domain'
+import { type Action, effective } from '@app/domain'
 import { HttpException, Injectable } from '@nestjs/common'
 
 /** The one place the API reads the time, so tests can move it. */
@@ -28,7 +28,7 @@ export const HOUSE = 'd1ec7000-0000-4000-8000-000000000001'
 /** One of the roles listed for this kind of organization in the domain library. */
 export type Role = string
 /** Without a type argument: someone who sells, on the desk or for a partner. */
-export interface Actor<K extends OrgKind = 'platform' | 'partner'> { userId: string; userName: string; orgId: string; orgName: string; kind: K; role: Role }
+export interface Actor<K extends OrgKind = 'platform' | 'partner'> { userId: string; userName: string; orgId: string; orgName: string; kind: K; role: Role; can?: readonly Action[] }
 
 export async function must<T extends Row = Row>(row: Promise<T | undefined>, what: string): Promise<T> {
   const found = await row
@@ -81,9 +81,9 @@ export interface Notice { category?: (typeof CATEGORIES)[number] | 'security'; o
 /** Tells the people in an organization whose role covers this kind of work. */
 export async function notify(tx: Tx, n: Notice): Promise<void> {
   if (n.orgId === HOUSE) return notifyDesk(tx, n)
-  const people = await tx.rows(`SELECT u.id, u.email, u.notify_email, m.role, o.kind FROM core.memberships m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id WHERE m.org_id = $1 AND m.status = 'active' AND ($3::uuid IS NULL OR o.kind <> 'partner' OR EXISTS (SELECT 1 FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id WHERE d.id = $3 AND (l.partner_org_id <> m.org_id OR core.member_sees(m.org_id, m.user_id, l.created_by) OR core.member_sees(m.org_id, m.user_id, d.partner_user_id)))) AND ($2::uuid IS NULL OR u.id = $2)`, [n.orgId, n.userId ?? null, n.opportunityId ?? null])
+  const people = await tx.rows(`SELECT u.id, u.email, u.notify_email, m.role, o.kind, cr.actions AS custom, m.granted, m.removed FROM core.memberships m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id LEFT JOIN core.custom_roles cr ON cr.id = m.custom_role_id WHERE m.org_id = $1 AND m.status = 'active' AND ($3::uuid IS NULL OR o.kind <> 'partner' OR EXISTS (SELECT 1 FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id WHERE d.id = $3 AND (l.partner_org_id <> m.org_id OR core.member_sees(m.org_id, m.user_id, l.created_by) OR core.member_sees(m.org_id, m.user_id, d.partner_user_id)))) AND ($2::uuid IS NULL OR u.id = $2)`, [n.orgId, n.userId ?? null, n.opportunityId ?? null])
   for (const p of people) {
-    if (n.action && !ORG_ROLES[p.kind as OrgKind]?.[p.role]?.can.includes(n.action)) continue
+    if (n.action && !effective(p.kind as OrgKind, p.role, p).includes(n.action)) continue
     const category = n.category ?? CATEGORY_OF[n.place ?? ''] ?? 'referrals'
     const chosen = category === 'security' ? undefined : await tx.row(`SELECT in_app, email FROM core.notification_prefs WHERE user_id = $1 AND category = $2`, [p.id, category])
     if (chosen?.in_app !== false) await tx.rows(`INSERT INTO core.notifications (user_id, org_id, title, opportunity_id, place) VALUES ($1, $2, $3, $4, $5)`, [p.id, n.orgId, n.title, n.opportunityId ?? null, n.place ?? ''])

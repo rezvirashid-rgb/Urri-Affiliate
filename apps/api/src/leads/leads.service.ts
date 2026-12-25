@@ -1,10 +1,10 @@
 import type { Row, Tx } from '@app/db'
-import { addBusinessDays, addDays, canMoveLead, type CustomerKeys, customerKeys, domainKey, leadRisks, type LeadStatus, matchCustomer, protectionUntil, scoreLead, type Workflow } from '@app/domain'
+import { effective, addBusinessDays, addDays, canMoveLead, type CustomerKeys, customerKeys, domainKey, leadRisks, type LeadStatus, matchCustomer, protectionUntil, scoreLead, type Workflow } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { assertHidden } from '../catalogue/catalogue.service.ts'
 import { money } from '../catalogue/policy.ts'
 import { followToDeal } from '../conversations/follow.ts'
-import { type Actor, Clock, closeTask, Db, HOUSE, must, openTask, recordEvent, requireActive, RuleError, setting } from '../shared/core.ts'
+import { notify, type Actor, Clock, closeTask, Db, HOUSE, must, openTask, recordEvent, requireActive, RuleError, setting } from '../shared/core.ts'
 
 /** The entity that sells to this country. The order, its invoices and its payouts all belong to it. */
 export async function entityFor(tx: Tx, country: string, currency: string): Promise<Row> {
@@ -30,6 +30,29 @@ export class LeadsService {
     const { id, ref } = await this.add(actor, input, false)
     return { id, ref, status: 'submitted' }
   }
+  /** Hands the follow-up to a colleague. Who registered it, and so who earns on it, does not change. */
+  async reassign(me: Actor, leadId: string, userId: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      await requireActive(tx, me)
+      const manager = me.can?.includes('team')
+      if (!manager && me.role !== 'leader') throw new RuleError('Only an owner, admin or team leader can hand a lead to someone else')
+      const lead = await must(tx.row(`SELECT l.company_name, l.created_by, coalesce(l.handled_by, o.partner_user_id, l.created_by) AS holder, o.id AS deal_id FROM core.leads l LEFT JOIN core.opportunities o ON o.lead_id = l.id WHERE l.id = $1 AND l.partner_org_id = $2 FOR UPDATE OF l`, [leadId, me.orgId]), 'Lead')
+      const to = await must(tx.row(`SELECT u.name, m.status, m.team_id, m.role, m.granted, m.removed, r.actions AS custom FROM core.memberships m JOIN core.users u ON u.id = m.user_id LEFT JOIN core.custom_roles r ON r.id = m.custom_role_id WHERE m.org_id = $1 AND m.user_id = $2`, [me.orgId, userId]), 'Team member')
+      if (to.status !== 'active') throw new RuleError('This person is suspended and cannot take on leads')
+      if (!effective('partner', to.role, to).includes('leads')) throw new RuleError("This person's role does not include leads")
+      if (!manager) {
+        const mine = await tx.rows(`SELECT m.user_id FROM core.memberships m WHERE m.org_id = $1 AND m.team_id IN (SELECT core.unit_tree(x.team_id) FROM core.memberships x WHERE x.org_id = $1 AND x.user_id = $2)`, [me.orgId, me.userId])
+        const inside = (id: string | null) => mine.some((m) => m.user_id === id)
+        if (!inside(userId) || !inside(lead.holder)) throw new RuleError('You can move leads between the people of your own team')
+      }
+      if (lead.holder === userId) throw new RuleError(`${to.name} already looks after this lead`)
+      const before = await must(tx.row(`SELECT name FROM core.users WHERE id = $1`, [lead.holder]), 'Person')
+      await tx.rows(`UPDATE core.leads SET handled_by = $2 WHERE id = $1`, [leadId, userId])
+      if (lead.deal_id) await tx.rows(`UPDATE core.opportunities SET partner_user_id = $2 WHERE id = $1`, [lead.deal_id, userId])
+      if (userId !== me.userId) await notify(tx, { orgId: me.orgId, userId, title: `${lead.company_name} was handed to you`, opportunityId: lead.deal_id, place: 'customers', email: true })
+      await recordEvent(tx, me, { type: 'lead.reassigned', subject: ['lead', leadId], summary: 'Lead handed to a colleague', details: { before: before.name, after: to.name } })
+    })
+  }
   private async add(actor: Actor, input: LeadInput, direct: boolean): Promise<{ id: string; ref: string; level: string }> {
     const now = this.clock.now(), partnerId = direct ? HOUSE : actor.orgId
     return this.db.system(async (tx) => {
@@ -41,6 +64,7 @@ export class LeadsService {
          LEFT JOIN core.partnerships ps ON ps.product_id = p.id AND ps.partner_org_id = $2 WHERE p.id = $1 AND p.status = 'published'`, [input.productId, partnerId]), 'Product')
       if (product.availability !== 'active') throw new RuleError('This product is not available for new referrals right now')
       if (!direct && product.partnership !== 'approved') throw new RuleError('You need approval to sell this product first')
+      if (!direct && !(await tx.row(`SELECT 1 WHERE core.team_allows($1, $2, $3)`, [actor.orgId, actor.userId, product.id]))) throw new RuleError('Your team does not promote this product')
       if (!input.consent) throw new RuleError('Confirm that the customer agreed to be contacted')
       await entityFor(tx, input.country, product.currency)
       if (product.regulated && !(await tx.row(`SELECT 1 FROM core.category_countries WHERE category_id = $1 AND country = $2`, [product.category_id, input.country]))) throw new RuleError(`This product cannot be sold in ${input.country} yet`)

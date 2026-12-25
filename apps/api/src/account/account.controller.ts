@@ -24,7 +24,10 @@ export const Done = z.object({ evidence: optionalText() })
 const Ticket = z.object({ kind: z.enum(TICKET_KINDS), subject: text(200), body: text(5000), priority, dealId: uuid.optional(), orderId: uuid.optional(), leadId: uuid.optional(), payableId: uuid.optional(), appealsId: uuid.optional() })
 
 /** What a partner manages about itself. Reads use the partner's own views. */
-const Group = z.object({ name: text(80), leaderId: z.uuid().or(z.literal('')).optional().transform((v) => v || undefined) })
+const optionalId = z.uuid().or(z.literal('')).optional().transform((v) => v || undefined)
+const Group = z.object({ name: text(80), leaderId: optionalId, parentId: optionalId, kind: z.enum(['department', 'branch', 'team']).default('team') })
+const Permissions = z.array(z.string().max(20)).max(20).default([])
+const CustomRole = z.object({ name: text(60), actions: Permissions })
 @Audience('partner') @Controller('account')
 export class AccountController {
   constructor(@Inject(Db) private db: Db, @Inject(AccountService) private accounts: AccountService, @Inject(IdentityService) private identity: IdentityService, @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService) {}
@@ -48,10 +51,20 @@ export class AccountController {
       roles: Object.entries(ORG_ROLES[me.kind]).map(([key, r]) => ({ key, label: r.label, can: r.can })),
       subPartners: await tx.rows(`SELECT * FROM partner_api.sub_partners ORDER BY name`),
       teams: me.kind === 'partner' ? await tx.rows(`SELECT * FROM partner_api.teams ORDER BY name`) : [],
+      customRoles: await this.db.system((s) => s.rows(`SELECT r.id, r.name, r.actions, (SELECT count(*)::int FROM core.memberships m WHERE m.custom_role_id = r.id) AS people FROM core.custom_roles r WHERE r.org_id = $1 ORDER BY r.name`, [me.orgId])),
+      products: await tx.rows(`SELECT id, name FROM partner_api.products WHERE partnership_status = 'approved' ORDER BY name`),
       memberSees: me.kind === 'partner' ? (await this.db.system((s) => s.row(`SELECT member_sees FROM core.organizations WHERE id = $1`, [me.orgId])))?.member_sees : undefined,
     }))
   }
   @Post('leave') @Audience('partner') @HttpCode(204) leave(@Me() me: Actor, @Input(z.object({ password: text(200) })) b: { password: string }) { return this.identity.leave(me, b.password) }
+  @Get('team/history') @Can('team') history(@Me() me: Actor) { return this.identity.history(me) }
+  @Post('team/invite-list') @Can('team') @HttpCode(200) inviteList(@Me() me: Actor, @Input(z.object({ sheet: text(20_000), send: z.boolean() })) b: { sheet: string; send: boolean }) { return this.identity.inviteList(me, b.sheet, b.send) }
+  @Post('roles') @Can('team') @HttpCode(204) addRole(@Me() me: Actor, @Input(CustomRole) b: z.infer<typeof CustomRole>) { return this.identity.saveRole(me, b) }
+  @Put('roles/:id') @Can('team') @HttpCode(204) editRole(@Me() me: Actor, @Id() id: string, @Input(CustomRole) b: z.infer<typeof CustomRole>) { return this.identity.saveRole(me, { id, ...b }) }
+  @Post('roles/:id/delete') @Can('team') @HttpCode(204) dropRole(@Me() me: Actor, @Id() id: string, @Input(z.object({ replacement: optionalText(40) })) b: { replacement?: string }) { return this.identity.removeRole(me, id, b.replacement) }
+  @Put('team/:id/custom-role') @Can('team') @HttpCode(204) giveRole(@Me() me: Actor, @Id() id: string, @Input(z.object({ role: text(40) })) b: { role: string }) { return this.identity.giveRole(me, id, b.role) }
+  @Put('team/:id/exceptions') @Can('team') @HttpCode(204) exceptions(@Me() me: Actor, @Id() id: string, @Input(z.object({ granted: Permissions, removed: Permissions })) b: { granted: string[]; removed: string[] }) { return this.identity.setExceptions(me, id, b.granted, b.removed) }
+  @Put('teams/:id/products') @Can('team') @HttpCode(204) teamProducts(@Me() me: Actor, @Id() id: string, @Input(z.object({ productIds: z.array(uuid).max(200).default([]) })) b: { productIds: string[] }) { return this.identity.setTeamProducts(me, id, b.productIds) }
   @Post('team/invites') @Can('team') invite(@Me() me: Actor, @Input(z.object({ email, role: text(40), validDays: z.coerce.number().int().min(1).max(30).optional() })) b: { email: string; role: string; validDays?: number }) { return this.identity.invite(me, b) }
   @Post('team/partners') @Can('team') invitePartner(@Me() me: Actor, @Input(z.object({ email, overrideBps: bps.max(5000, 'Up to 50%') })) b: { email: string; overrideBps: number }) { return this.identity.invite(me, { ...b, role: 'admin' }) }
   @Delete('team/invites/:id') @Can('team') @HttpCode(204) cancelInvite(@Me() me: Actor, @Id() id: string) { return this.identity.cancelInvite(me, id) }
@@ -71,9 +84,9 @@ export class AccountController {
   @Put('webhooks/:id') @Can('account') @HttpCode(204) setWebhook(@Me() me: Actor, @Id() id: string, @Input(z.object({ active: z.boolean() })) b: { active: boolean }) { return this.accounts.setWebhook(me, id, b.active) }
 
   @Post('payout-accounts') @Can('account') @HttpCode(204) payoutAccount(@Me() me: Actor, @Input(PayoutAccount) b: z.infer<typeof PayoutAccount>) { return this.accounts.addPayoutAccount(me, b) }
-  @Put('payout-schedule') @Can('money') @HttpCode(204) schedule(@Me() me: Actor, @Input(z.object({ schedule: z.enum(['automatic', 'on_request']) })) b: { schedule: 'automatic' | 'on_request' }) { return this.accounts.setSchedule(me, b.schedule) }
-  @Post('payout-requests') @Can('money') @HttpCode(204) request(@Me() me: Actor, @Input(z.object({ currency: z.string().length(3).optional(), accountId: uuid.optional() })) b: { currency?: string; accountId?: string }) { return this.accounts.requestPayout(me, b) }
-  @Delete('payout-requests/:id') @Can('money') @HttpCode(204) cancelRequest(@Me() me: Actor, @Id() id: string) { return this.accounts.cancelWithdrawal(me, id) }
+  @Put('payout-schedule') @Can('pay') @HttpCode(204) schedule(@Me() me: Actor, @Input(z.object({ schedule: z.enum(['automatic', 'on_request']) })) b: { schedule: 'automatic' | 'on_request' }) { return this.accounts.setSchedule(me, b.schedule) }
+  @Post('payout-requests') @Can('pay') @HttpCode(204) request(@Me() me: Actor, @Input(z.object({ currency: z.string().length(3).optional(), accountId: uuid.optional() })) b: { currency?: string; accountId?: string }) { return this.accounts.requestPayout(me, b) }
+  @Delete('payout-requests/:id') @Can('pay') @HttpCode(204) cancelRequest(@Me() me: Actor, @Id() id: string) { return this.accounts.cancelWithdrawal(me, id) }
   @Put('payout-accounts/:id/default') @Can('account') @HttpCode(204) defaultAccount(@Me() me: Actor, @Id() id: string) { return this.accounts.setDefaultAccount(me, id) }
   @Delete('payout-accounts/:id') @Can('account') @HttpCode(204) removeAccount(@Me() me: Actor, @Id() id: string) { return this.accounts.removeAccount(me, id) }
 

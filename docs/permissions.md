@@ -37,7 +37,11 @@ A partner account is personal (one person) or an organization. One sign-in can h
 | Finance | | | ✓ | | |
 | Viewer | | Read, within their scope | | | |
 
-Member shares are set by owners and admins (Team), recorded as paid by owners, admins and finance (Money), and each member sees only their own.
+An owner can also make custom roles from the list of permissions, and add or remove single permissions for one person. A removal wins over a grant, and an owner is never restricted. Seeing money, withdrawing or recording payments, and approving share rules are separate permissions. Nobody other than an owner or admin can hand out more than they may do themselves.
+
+Units (departments, branches, teams) can sit inside one another. A team leader sees their unit and everything inside it. A unit can be limited to chosen products; the nearest list above a person applies. Handing a lead to a colleague changes who looks after it, never who registered it.
+
+Member shares are set by owners and admins (Team), recorded as paid by owners, admins and finance (Pay), and each member sees only their own.
 
 The last owner cannot be removed, demoted or suspended. A suspended member can sign in to nothing in that organization. What a person may see is enforced in the `partner_api` views, not only hidden on screen.
 
