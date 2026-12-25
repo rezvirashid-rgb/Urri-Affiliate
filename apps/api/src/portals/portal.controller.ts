@@ -1,3 +1,4 @@
+import { formatMoney } from '@app/domain'
 import type { Tx } from '@app/db'
 import { Controller, Get, HttpCode, Inject, Ip, Post, Put, Res } from '@nestjs/common'
 import type { Response } from 'express'
@@ -25,6 +26,7 @@ import { limit } from '../shared/limits.ts'
 const Rating = z.object({ stars: z.number().int().min(1).max(5), comment: optionalText(1000) })
 const Request = z.object({ kind: z.enum(['support', 'expansion', 'change', 'cancel', 'renewal', 'privacy', 'other']), subject: text(200), body: text(5000), priority, orderId: uuid.optional(), dealId: uuid.optional() })
   .refine((r) => r.orderId || (r.kind !== 'change' && r.kind !== 'cancel'), { path: ['orderId'], message: 'Choose the order' })
+const More = z.object({ quantity: z.number().int().min(1).max(100_000) })
 const Consent = z.object({ email: z.boolean().optional(), phone: z.boolean().optional(), whatsapp: z.boolean().optional() })
 
 /** The customer's own pages. A private link or the customer's account is the key, and every record is looked up through the customer's own views first. */
@@ -102,6 +104,16 @@ export class PortalController {
   @Post('deals/:id/bookings') async book(@Key() key: PortalKey, @Id() id: string, @Input(Booking) b: z.infer<typeof Booking>) { await this.own(key, 'deals', id, 'Order'); await limit(`booking:${id}`, 20, 60); return this.booking.forDeal('customer', id, b) }
   @Post('demos/:id/rating') @HttpCode(204) async rateDemo(@Key() key: PortalKey, @Id() id: string, @Input(Rating) b: z.infer<typeof Rating>) { await this.own(key, 'demos', id, 'Demo'); await this.demos.rate(id, b.stars, b.comment) }
   @Post('orders/:id/rating') @HttpCode(204) async rateOrder(@Key() key: PortalKey, @Id() id: string, @Input(Rating) b: z.infer<typeof Rating>) { await this.own(key, 'account_orders', id, 'Order'); await this.portal.rateOrder(id, b.stars, b.comment) }
+  @Post('orders/:id/more/price') @HttpCode(200) async morePrice(@Key() key: PortalKey, @Id() id: string, @Input(More) b: z.infer<typeof More>) {
+    await this.own(key, 'account_orders', id, 'Order')
+    const c = await this.orders.moreUsers(id, b.quantity)
+    return { text: `${formatMoney(c.now, c.currency)} now, for ${c.days} of ${c.of} days. From ${c.from.toISOString().slice(0, 10)}, ${formatMoney(c.later, c.currency)} each period for the added users.`, amount: String(c.now) }
+  }
+  @Post('orders/:id/more') @HttpCode(204) async more(@Key() key: PortalKey, @Id() id: string, @Input(More.extend({ expected: z.string().regex(/^\d{1,15}$/) })) b: { quantity: number; expected: string }) {
+    await this.own(key, 'account_orders', id, 'Order')
+    await limit(`more:${id}`, 5, 60)
+    await this.orders.moreUsers(id, b.quantity, BigInt(b.expected))
+  }
   @Post('steps/:id/done') @HttpCode(204) async step(@Key() key: PortalKey, @Id() id: string) { const { row } = await this.own(key, 'onboarding_steps', id, 'Step'); await must(Promise.resolve(row.yours ? row : undefined), 'Step'); await this.orders.finishStep('customer', id) }
 
   @Post('deals/:id/files') async upload(@Key() key: PortalKey, @Id() id: string, @Input(Upload.extend({ purpose: z.enum(['requirement', 'purchase_order', 'contract', 'nda', 'other']) })) b: z.infer<typeof Upload> & { purpose: 'requirement' | 'purchase_order' | 'contract' | 'nda' | 'other' }) {

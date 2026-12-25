@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { api, homeOf, refCode, SESSION } from './api.ts'
 import { toBody } from './form.ts'
 
-export interface FormState { needCode?: boolean; error?: string; done?: string; link?: string; secret?: string; text?: string }
+export interface FormState { needCode?: boolean; error?: string; done?: string; link?: string; secret?: string; text?: string; amount?: string }
 /** `done` and `next` may use :id, :ref or another value from the answer. */
 export interface Target { method?: 'POST' | 'PUT' | 'DELETE'; path: string; done?: string; next?: string }
 /** "Chrome on Android", from the long name a browser gives itself. */
@@ -25,7 +25,7 @@ export async function send(target: Target, _previous: FormState, form: FormData)
   const text = await r.text()
   const body = text ? JSON.parse(text) : {}
   if (!r.ok) return { error: String(body.message ?? 'Something went wrong. Please try again.') }
-  if (body.text !== undefined) return { text: body.text, done: `${body.left} more today` }
+  if (body.text !== undefined) return { text: body.text, amount: body.amount, ...(body.left !== undefined && { done: `${body.left} more today` }) }
   revalidatePath('/', 'layout')
   const fill = (s: string) => s.replace(/:([a-z]\w*)/gi, (all, key) => (body[key] === undefined ? all : String(body[key])))
   if (target.next && /^\/[^/]/.test(target.next)) redirect(fill(target.next))

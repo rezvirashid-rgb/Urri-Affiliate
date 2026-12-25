@@ -11,6 +11,8 @@ import { type Actor, Clock, closeTask, Db, must, openTask, queueEmail, recordEve
 
 const PAYMENT_DAYS = 7
 
+interface Part { start: Date; days: number; of: number; priceId: string; orderId: string }
+
 @Injectable()
 export class OrdersService {
   constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(PipelineService) private pipeline: PipelineService) {}
@@ -46,15 +48,15 @@ export class OrdersService {
     return must(tx.row(`SELECT * FROM core.opportunities WHERE id = $1 FOR UPDATE`, [dealId]), 'Deal')
   }
 
-  private async createOrder(tx: Tx, actor: Actor | 'customer', deal: Row, country: string, input: { productId: string; quantity: number; taxBps: number; kind: string; quote?: Row }): Promise<{ orderId: string; customerToken: string }> {
+  private async createOrder(tx: Tx, actor: Actor | 'customer', deal: Row, country: string, input: { productId: string; quantity: number; taxBps: number; kind: string; quote?: Row; part?: Part }): Promise<{ orderId: string; customerToken: string }> {
     const p = await must(tx.row(
       `SELECT p.currency, p.billing, p.onboarding, pr.id AS price_id, s.offer_id FROM core.products p JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id WHERE p.id = $1 AND p.status <> 'draft'`, [input.productId]), 'Product')
     const entity = await entityFor(tx, country, p.currency)
     const customerToken = randomBytes(32).toString('base64url')
     const order = await must(tx.row(
-      `INSERT INTO core.orders (opportunity_id, entity_id, customer_id, product_id, offer_id, price_version_id, kind, billing, currency, quantity, tax_bps, starts_at, customer_token_hash, quote_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
-      [deal.id, entity.id, deal.customer_id, input.productId, p.offer_id, input.quote?.price_version_id ?? p.price_id, input.kind, p.billing, p.currency, input.quantity, input.taxBps, this.clock.now(), hashToken(customerToken), input.quote?.id ?? null]), 'Order')
+      `INSERT INTO core.orders (opportunity_id, entity_id, customer_id, product_id, offer_id, price_version_id, kind, billing, currency, quantity, tax_bps, starts_at, customer_token_hash, quote_id, part_days, period_days, added_to)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *`,
+      [deal.id, entity.id, deal.customer_id, input.productId, p.offer_id, input.part?.priceId ?? input.quote?.price_version_id ?? p.price_id, input.kind, p.billing, p.currency, input.quantity, input.taxBps, input.part?.start ?? this.clock.now(), hashToken(customerToken), input.quote?.id ?? null, input.part?.days ?? null, input.part?.of ?? null, input.part?.orderId ?? null]), 'Order')
     // "Customer: Send your staff list" is the customer's step. Every other step is the company's.
     for (const [i, step] of (p.onboarding as string[]).entries()) {
       const mine = /^customer:\s*(.+)$/i.exec(step)
@@ -63,6 +65,38 @@ export class OrdersService {
     await recordEvent(tx, actor, { type: 'order.created', subject: ['order', order.id], opportunityId: deal.id, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, visibleTo: ['partner'], summary: `Order ${order.ref} created`, details: { kind: input.kind, quantity: input.quantity } })
     await this.issueInvoice(tx, order, this.clock.now())
     return { orderId: order.id, customerToken }
+  }
+
+  /**
+   * More users on a running subscription. They join the same billing dates, pay for the days left now,
+   * and the full amount from the next period. Without `agreed`, only says what it would cost.
+   */
+  async moreUsers(orderId: string, quantity: number, agreed?: bigint): Promise<{ currency: string; now: bigint; later: bigint; days: number; of: number; from: Date; orderId?: string }> {
+    return this.db.system(async (tx) => {
+      const o = await must(tx.row(`SELECT o.*, p.name, p.availability FROM core.orders o JOIN core.products p ON p.id = o.product_id WHERE o.id = $1 FOR UPDATE OF o`, [orderId]), 'Order')
+      if (o.status !== 'active' || o.billing === 'one_time' || o.periods_billed < 1) throw new RuleError('Users can be added to a running subscription only')
+      // A quoted price may carry options and discounts, so the team prices the change.
+      if (o.quote_id) throw new RuleError('This order was priced in a quote. Ask us and we send you the new price.')
+      if (o.availability !== 'active') throw new RuleError('This product is not taking new users just now')
+      const now = this.clock.now(), step = o.billing === 'annual' ? 12 : 1
+      if (await tx.row(`SELECT 1 FROM core.invoices WHERE order_id = $1 AND status = 'open' AND due_at < $2`, [o.id, now])) throw new RuleError('Pay the invoice that is overdue first')
+      // The period running today, counted from the order’s own start so month ends stay put.
+      let n = 0
+      while (addMonths(o.starts_at, (n + 1) * step) <= now) n++
+      const start = addMonths(o.starts_at, n * step), end = addMonths(o.starts_at, (n + 1) * step), day = 86_400_000
+      const of = Math.round((end.getTime() - start.getTime()) / day), days = Math.min(of, Math.max(1, Math.ceil((end.getTime() - now.getTime()) / day)))
+      const offer = await must(tx.row(`SELECT f.* FROM core.current_sources s JOIN core.supplier_offers f ON f.id = s.offer_id WHERE s.product_id = $1`, [o.product_id]), 'Offer')
+      const { lines, discountBps } = await this.linesOf(tx, { ...o, quantity }, offer)
+      const full = priceLines({ lines, discountBps, terms: termsOf(offer), first: true }).baseMinor
+      const later = priceLines({ lines, discountBps, terms: termsOf(offer), first: false }).baseMinor
+      const cost = { currency: o.currency as string, now: invoiceTotals((full * BigInt(days) + BigInt(of) / 2n) / BigInt(of), o.tax_bps).totalMinor, later: invoiceTotals(later, o.tax_bps).totalMinor, days, of, from: end }
+      if (agreed === undefined) return cost
+      if (agreed !== cost.now) throw new RuleError('The price changed while you were deciding. Check the new amount.')
+      const deal = await this.deal(tx, o.opportunity_id)
+      const lead = await must(tx.row(`SELECT country FROM core.leads WHERE id = $1`, [deal.lead_id]), 'Lead')
+      const made = await this.createOrder(tx, 'customer', deal, lead.country, { productId: o.product_id, quantity, taxBps: o.tax_bps, kind: 'upsell', part: { start, days, of, priceId: o.price_version_id, orderId: o.id } })
+      return { ...cost, orderId: made.orderId }
+    })
   }
 
   /** Issues the next invoice. The supplier's share is fixed here, so replacing a supplier only affects later periods. */
@@ -76,14 +110,20 @@ export class OrdersService {
     const { taxMinor, totalMinor } = invoiceTotals(baseMinor, order.tax_bps)
     // The copy on the invoice is for the customer, so it never carries what the company receives.
     const shown = lines.filter((l) => first || l.recurring).map((l) => ({ name: l.name, quantity: l.quantity, unitPriceMinor: l.unitPriceMinor }))
+    // Users added part-way through pay the first time only for the days left. Both sides of the price shrink alike.
+    const part = first && order.part_days ? { days: order.part_days as number, of: order.period_days as number } : null
+    const share = (v: bigint) => (part ? (v * BigInt(part.days) + BigInt(part.of) / 2n) / BigInt(part.of) : v)
+    const due = { base: share(baseMinor), supplier: share(supplierMinor), discount: share(discountMinor) }
+    const tax = part ? invoiceTotals(due.base, order.tax_bps) : { taxMinor, totalMinor }
+    if (part) for (const l of shown) l.name = `${l.name} (charged for ${part.days} of ${part.of} days)`
     const invoice = await must(tx.row(
       `INSERT INTO core.invoices (order_id, period_no, trigger, offer_id, currency, base_minor, tax_minor, total_minor, supplier_minor, due_at, created_at, lines, discount_minor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id, ref`,
-      [order.id, period, trigger, offer.id, order.currency, baseMinor, taxMinor, totalMinor, supplierMinor, addDays(periodStart, PAYMENT_DAYS), periodStart, toJson(shown), discountMinor]), 'Invoice')
+      [order.id, period, trigger, offer.id, order.currency, due.base, tax.taxMinor, tax.totalMinor, due.supplier, addDays(periodStart, PAYMENT_DAYS), periodStart, toJson(shown), due.discount]), 'Invoice')
     order.periods_billed = period
     await tx.rows(`UPDATE core.orders SET periods_billed = $2 WHERE id = $1`, [order.id, period])
     await recordEvent(tx, 'system', { type: 'invoice.issued', subject: ['invoice', invoice.id], opportunityId: order.opportunity_id, visibleTo: ['partner'], summary: `Invoice ${invoice.ref} issued` })
     const to = await must(tx.row(`SELECT l.contact_email, l.contact_name, d.partner_org_id FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id WHERE d.id = $1`, [order.opportunity_id]), 'Deal')
-    await queueEmail(tx, { to: to.contact_email, template: 'invoice', values: { name: to.contact_name, invoice: invoice.ref, amount: formatMoney(totalMinor, order.currency), link: await portalLink(tx, order.customer_id, to.partner_org_id, this.clock.now()) } })
+    await queueEmail(tx, { to: to.contact_email, template: 'invoice', values: { name: to.contact_name, invoice: invoice.ref, amount: formatMoney(tax.totalMinor, order.currency), link: await portalLink(tx, order.customer_id, to.partner_org_id, this.clock.now()) } })
   }
 
   private async linesOf(tx: Tx, order: Row, offer: Row): Promise<{ lines: Line[]; discountBps: number }> {

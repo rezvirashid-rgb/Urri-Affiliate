@@ -1,0 +1,42 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { bookFaults } from '../src/billing/books.ts'
+import { portalLink } from '../src/customers/links.ts'
+import { Harness, type Json } from './harness.ts'
+
+describe('adding users part-way through a period', () => {
+  const h = new Harness()
+  const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params)) as Promise<any[]>
+  beforeAll(() => h.start('partner_platform_test_part'))
+  afterAll(() => h.stop())
+
+  it('shows the price first, bills the days used, then joins the same billing dates', async () => {
+    const product = await h.product()
+    const partner = await h.partnerFor(product.id)
+    const sale = await h.win(await h.deal(partner, product.id))
+    await h.pay(sale.customerToken)
+    const [first] = await sql(`SELECT o.billing, i.base_minor::int AS base, o.quantity, o.starts_at FROM core.orders o JOIN core.invoices i ON i.order_id = o.id WHERE o.id = $1`, [sale.orderId])
+    expect(first.billing).not.toBe('one_time')
+    h.now = new Date(first.starts_at.getTime() + 10 * 86_400_000)
+    const [o] = await sql(`SELECT customer_id FROM core.orders WHERE id = $1`, [sale.orderId])
+    const token = (await h.db.system((tx) => portalLink(tx, o.customer_id, partner.id, h.now))).split('/c/')[1]
+    const path = `/portal/${token}/orders/${sale.orderId}/more`
+    const answer = await h.call('POST', `${path}/price`, { quantity: first.quantity })
+    expect(answer.status, answer.text).toBe(200)
+    const price = answer.body as Json
+    expect(price.text).toMatch(/now, for \d+ of \d+ days/)
+    expect((await h.call('POST', path, { quantity: first.quantity, expected: '1' })).status).toBe(422)
+    expect((await h.call('POST', path, { quantity: first.quantity, expected: price.amount })).status).toBe(204)
+    const [added] = await sql(`SELECT o.id, o.part_days, o.period_days, i.base_minor::int AS base, i.total_minor::text AS total, i.lines::text AS lines FROM core.orders o JOIN core.invoices i ON i.order_id = o.id WHERE o.added_to = $1`, [sale.orderId])
+    expect(added.total).toBe(price.amount)
+    expect(added.base).toBe(Math.round((first.base * added.part_days) / added.period_days))
+    expect(added.lines).toContain(`charged for ${added.part_days} of ${added.period_days} days`)
+
+    h.now = new Date(first.starts_at.getTime() + 40 * 86_400_000)
+    await h.sweep()
+    const next = await sql(`SELECT order_id, base_minor::int AS base, created_at FROM core.invoices WHERE period_no = 2 AND order_id = ANY ($1)`, [[sale.orderId, added.id]])
+    expect(next).toHaveLength(2)
+    expect(next[0].created_at).toEqual(next[1].created_at)
+    expect(next.find((i) => i.order_id === added.id).base).toBe(first.base)
+    expect(await h.db.system(bookFaults)).toEqual([])
+  })
+})

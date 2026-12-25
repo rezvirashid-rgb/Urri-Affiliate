@@ -1,3 +1,4 @@
+import { MoreUsers } from './more.tsx'
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { Book, freeTimes, Meeting } from '@/components/booking.tsx'
@@ -43,6 +44,7 @@ export async function Portal({ token, top }: { token: string; top?: ReactNode })
         <div className="title"><h3>{o.product_name}</h3><Status v={o.delivered_at ? 'delivered' : o.status} label={o.status === 'active' ? (o.delivered_at ? `Delivered ${day(o.delivered_at)}` : 'In progress') : undefined} /><small>{o.ref}, sold by {o.seller_name}</small></div>
         <p>Quantity {o.quantity}, {o.billing === 'one_time' ? 'one payment' : `billed every ${o.billing === 'monthly' ? 'month' : 'year'}`}{o.renews_at ? `, next period starts ${day(o.renews_at)}` : ''}</p>
         <Steps steps={p.steps.filter((s: Row) => s.order_id === o.id)} base={`${api}/steps`} others="we do this for you" />
+        {o.status === 'active' && o.billing !== 'one_time' && <MoreUsers path={`${api}/orders/${o.id}/more`} />}
         {o.status === 'active' && <Change api={api} here={here} o={o} asked={p.tickets.find((t: Row) => t.order_id === o.id && t.status !== 'resolved' && ['expansion', 'change', 'cancel'].includes(t.kind))} />}
         {o.stars ? <p>Your rating: <Stars v={o.stars} /></p> : o.delivered_at && <Rate path={`${api}/orders/${o.id}/rating`} />}</li>)}</ul>}</section>
       <section id="demos"><h2>Meetings</h2>{p.demos.length === 0 ? <Empty>No meetings yet.</Empty> : <ul className="review">{p.demos.map((d: Row) => <li key={d.id}>
