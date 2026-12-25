@@ -125,7 +125,11 @@ try {
   await sell(lumen, hr, 'We serve 60 retail chains.')
   for (const lesson of [0, 1]) await lumen('POST', `/partner/courses/${course}/lessons`, { lesson })
   await lumen('POST', `/partner/courses/${course}/test`, { answers: [1, 0] })
+  await lumen('POST', '/partner/commitments', { productId: hr, name: 'Lumen Advisory', accept: true })
   await rafi('POST', `/partner/courses/${course}/lessons`, { lesson: 0 })
+  await rafi('POST', `/partner/courses/${course}/lessons`, { lesson: 1 })
+  await rafi('POST', `/partner/courses/${course}/test`, { answers: [1, 0] })
+  await rafi('POST', '/partner/commitments', { productId: hr, name: 'Rafi Ahmed', accept: true })
   await sell(lumen, route, 'Logistics is our main practice.')
   await sell(lumen, erp, 'Two clients are expanding to Bangladesh.')
 
