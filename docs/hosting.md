@@ -25,7 +25,7 @@ Use a second settings file and name: `ENV_FILE=.env.test deploy/deploy.sh test`,
 
 ## Backups
 
-Every day, from the server (for example with cron): `deploy/backup.sh /var/backups/platform`. Keep a copy away from the server.
+Every day, from the server (for example with cron): `deploy/backup.sh /var/backups/platform`. Keep a copy away from the server, and keep `SECRETS_KEY` somewhere else.
 
 To put a backup back into a new, empty installation: `deploy/restore.sh <file>`, then `deploy/deploy.sh`.
 
