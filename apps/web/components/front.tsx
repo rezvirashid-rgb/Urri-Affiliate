@@ -1,3 +1,4 @@
+import { Suggestions } from './suggest.tsx'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { Book } from '@/components/booking.tsx'
@@ -79,7 +80,7 @@ const Wants = () => <><label className="check wide"><input type="checkbox" name=
 export function Ask({ products, chosen, next }: { products: Row[]; chosen?: string; next?: string }) {
   return <Form to={{ path: '/my/enquiries', next, done: 'Thank you. You will find our answer in your account (:ref).' }} submit="Send">
     {products.length === 1 ? <input type="hidden" name="product" value={products[0]!.slug} /> : <Field label="Product" wide><select name="product" defaultValue={chosen}>{products.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}</select></Field>}
-    <Field label="What do you need?" wide><textarea name="message" rows={4} required /></Field><Wants />
+    <Field label="What do you need?" wide><textarea name="message" rows={4} required /></Field><Suggestions field="message" who="customer" /><Wants />
     <label className="check wide"><input type="checkbox" name="consent:bool" required /><span>You may contact me about this product.</span></label></Form>
 }
 

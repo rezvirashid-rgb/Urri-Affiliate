@@ -1,9 +1,9 @@
-import { Controller, Get, HttpCode, Inject, Post } from '@nestjs/common'
+import { Controller, Get, HttpCode, Inject, Post, Put } from '@nestjs/common'
 import { addDays } from '@app/domain'
 import { z } from 'zod'
 import { CatalogueService } from '../catalogue/catalogue.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
-import { type Actor, Clock, Db, openTask, setting } from '../shared/core.ts'
+import { type Actor, Clock, Db, must, openTask, RuleError, setting } from '../shared/core.ts'
 import { Audience, Id, Input, Me, optionalText, Query } from '../shared/http.ts'
 
 const Ids = z.array(z.uuid()).min(1, 'Choose at least one').max(50)
@@ -40,6 +40,20 @@ export class OfficeController {
   }
   @Post('partnerships/bulk/decision') @HttpCode(200) bulkPartnerships(@Me() me: Actor, @Input(z.object({ ids: Ids, status: z.enum(['approved', 'rejected']) })) b: { ids: string[]; status: 'approved' | 'rejected' }) {
     return Many(b.ids, (id) => this.catalogue.decidePartnership(me, id, b.status))
+  }
+
+  /** A second supplier kept ready for a product. Nothing changes until someone switches. */
+  @Put('products/:id/backup') @HttpCode(204) async backup(@Id() id: string, @Input(z.object({ offerId: z.union([z.uuid(), z.literal('')]) })) b: { offerId: string }) {
+    await this.db.system(async (tx) => {
+      if (!b.offerId) return void (await tx.rows(`DELETE FROM core.product_backups WHERE product_id = $1`, [id]))
+      const p = await must(tx.row(`SELECT p.currency, p.billing, p.brand_mode, s.offer_id, s.supplier_org_id FROM core.products p JOIN core.current_sources s ON s.product_id = p.id WHERE p.id = $1`, [id]), 'Product')
+      const o = await must(tx.row(`SELECT * FROM core.supplier_offers WHERE id = $1 AND status = 'approved'`, [b.offerId]), 'Offer')
+      if (o.id === p.offer_id || o.supplier_org_id === p.supplier_org_id) throw new RuleError('Choose a different supplier from the one in use')
+      if (o.currency !== p.currency || o.billing !== p.billing) throw new RuleError('The backup must use the same currency and billing period')
+      if (p.brand_mode === 'supplier') throw new RuleError('This product is sold under the supplier’s name, so its supplier cannot be swapped')
+      if (!o.white_label_allowed) throw new RuleError('This supplier has not allowed sales under another name')
+      await tx.rows(`INSERT INTO core.product_backups VALUES ($1, $2) ON CONFLICT (product_id) DO UPDATE SET offer_id = excluded.offer_id`, [id, o.id])
+    })
   }
 
   @Get('overdue') overdue() { return overdueItems(this.db, this.clock.now()).then((items) => ({ items })) }

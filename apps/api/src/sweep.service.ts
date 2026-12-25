@@ -116,6 +116,13 @@ export class SweepService {
       await openTask(tx, { key: `late_step:${s.id}`, kind: 'late_delivery', title: `Late setup step on ${s.ref}: ${s.title}, due ${s.due}`, opportunityId: s.deal, dueAt: now })
       if (s.partner_org_id) await notify(tx, { orgId: s.partner_org_id, title: `Setup is late on ${s.ref}: ${s.title}`, opportunityId: s.deal })
     }
+    // When a supplier slips and another is ready for that product, say so once.
+    for (const s of steps) {
+      const b = await tx.row(`SELECT p.id, p.name, b.offer_id, o.name AS backup FROM core.onboarding_steps st JOIN core.orders r ON r.id = st.order_id JOIN core.products p ON p.id = r.product_id
+        JOIN core.current_sources c ON c.product_id = p.id AND c.offer_id = r.offer_id JOIN core.product_backups b ON b.product_id = p.id JOIN core.supplier_offers f ON f.id = b.offer_id JOIN core.organizations o ON o.id = f.supplier_org_id
+        WHERE st.id = $1 AND st.owner = 'supplier'`, [s.id])
+      if (b) await openTask(tx, { key: `backup:${b.id}:${b.offer_id}`, kind: 'supplier_backup', title: `The supplier of ${b.name} is late. ${b.backup} is ready as backup.`, dueAt: now })
+    }
     const documents = await tx.rows(`UPDATE core.document_requests r SET flagged_at = $1 FROM core.organizations o WHERE o.id = r.org_id AND r.done_at IS NULL AND r.flagged_at IS NULL AND r.due_on < $2::date
       RETURNING r.id, r.label, r.due_on::text AS due, o.name`, [now, today])
     for (const d of documents) await openTask(tx, { key: `late_document:${d.id}`, kind: 'late_document', title: `Late document from ${d.name}: ${d.label}, due ${d.due}`, dueAt: now })

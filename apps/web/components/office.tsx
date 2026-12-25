@@ -1,3 +1,4 @@
+import { Suggestions } from './suggest.tsx'
 import { InviteSheet } from '@/components/invite-list.tsx'
 import { permissionList, PERMISSIONS } from '@/lib/permissions.ts'
 import Link from 'next/link'
@@ -29,7 +30,7 @@ export async function Support({ base }: P) {
       <Field label="About"><select name="kind"><Choices from={Object.entries(KINDS).filter(([k]) => k !== 'appeal')} /></select></Field>
       <Field label="Priority"><select name="priority" defaultValue="normal"><Choices from={['low', 'normal', 'high']} /></select></Field>
       {deals.length > 0 && <Field label="Deal"><select name="dealId"><option value="">None</option>{deals.map((d) => <option key={d.id} value={d.id}>{d.customer_name}, {d.ref}</option>)}</select></Field>}
-      <Field label="Subject" wide><input name="subject" required /></Field><Field label="What happened?" wide><textarea name="body" rows={4} required /></Field></Form></Open></>
+      <Field label="Subject" wide><input name="subject" required /></Field><Suggestions field="subject" /><Field label="What happened?" wide><textarea name="body" rows={4} required /></Field></Form></Open></>
 }
 const STAGES: Record<string, string> = { open: 'Open', assigned: 'Assigned', investigating: 'Under investigation', resolved: 'Solved', closed: 'Closed' }
 export async function Ticket({ base, id }: P & { id: string }) {

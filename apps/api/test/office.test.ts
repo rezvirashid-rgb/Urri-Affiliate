@@ -46,3 +46,38 @@ describe('helpers for the desk', () => {
     expect(await sql(`SELECT 1 FROM core.tasks WHERE kind = 'overdue_approval'`)).toHaveLength(1)
   })
 })
+
+describe('help answers and backup suppliers', () => {
+  const h = new Harness()
+  const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params)) as Promise<any[]>
+  let product: any, other: any, partner: any
+
+  beforeAll(async () => {
+    await h.start('partner_platform_test_help')
+    product = await h.product()
+    other = await h.product()
+    partner = await h.partnerFor(product.id)
+  })
+  afterAll(() => h.stop())
+
+  it('suggests answers for what is being written, keeping partner answers from customers', async () => {
+    await h.admin.ok('POST', '/desk/help-articles', { title: 'When is my commission paid?', body: 'After the refund period ends.', audience: 'partner' })
+    await h.admin.ok('POST', '/desk/help-articles', { title: 'How do I get a refund?', body: 'Open a request on your order.', audience: 'customer' })
+    expect((await partner.ok('GET', '/help?q=commission%20not%20paid')).articles.map((a: Json) => a.title)).toEqual(['When is my commission paid?'])
+    expect((await h.call('GET', '/public/help?q=commission')).body.articles).toEqual([])
+    expect((await h.call('GET', '/public/help?q=refund')).body.articles).toHaveLength(1)
+    expect((await partner.req('POST', '/desk/help-articles', { title: 'x', body: 'y', audience: 'both' })).status).toBe(403)
+  })
+
+  it('warns that a backup is ready when the supplier is late, without changing anything', async () => {
+    const [same] = await sql(`SELECT offer_id FROM core.current_sources WHERE product_id = $1`, [product.id])
+    expect(await h.admin.no('PUT', `/desk/products/${product.id}/backup`, { offerId: same.offer_id })).toMatch(/different supplier/)
+    await h.admin.ok('PUT', `/desk/products/${product.id}/backup`, { offerId: other.offerId })
+    const sale = await h.win(await h.deal(partner, product.id))
+    await h.pay(sale.customerToken)
+    await sql(`INSERT INTO core.onboarding_steps (order_id, position, title, owner, due_on) VALUES ($1, 90, 'Create the account', 'supplier', '2000-01-01')`, [sale.orderId])
+    await h.sweep()
+    expect(await sql(`SELECT title FROM core.tasks WHERE kind = 'supplier_backup'`)).toHaveLength(1)
+    expect((await sql(`SELECT offer_id FROM core.current_sources WHERE product_id = $1`, [product.id]))[0].offer_id).toBe(same.offer_id)
+  })
+})

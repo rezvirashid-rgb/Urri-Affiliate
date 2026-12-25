@@ -37,9 +37,10 @@ export class DeskCatalogueController {
         JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_policies pol ON pol.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id JOIN core.supplier_offers f ON f.id = s.offer_id JOIN core.organizations o ON o.id = f.supplier_org_id WHERE p.id = $1`, [id]), 'Product')
       const partners = await tx.rows(`SELECT o.id, o.name, o.country, o.industries, o.segments, o.coverage, ps.status, st.won, st.stars, (SELECT count(*)::int FROM core.opportunities d JOIN core.products x ON x.id = d.product_id WHERE d.partner_org_id = o.id AND d.stage_type = 'won' AND x.category_id = $2) AS won_in_category
         FROM core.organizations o JOIN core.partner_stats st ON st.partner_org_id = o.id LEFT JOIN core.partnerships ps ON ps.partner_org_id = o.id AND ps.product_id = $1 WHERE o.kind = 'partner' AND o.status = 'active' ORDER BY o.name`, [id, product.category_id])
+      const backup = await tx.row(`SELECT b.offer_id, f.title, o.name AS supplier_name FROM core.product_backups b JOIN core.supplier_offers f ON f.id = b.offer_id JOIN core.organizations o ON o.id = f.supplier_org_id WHERE b.product_id = $1`, [id])
       const reports = await tx.rows(`SELECT t.id, t.ref, t.subject, t.kind, t.created_at FROM core.tickets t WHERE t.product_id = $1 AND t.kind IN ('complaint', 'violation') AND t.status <> 'resolved' ORDER BY t.created_at DESC`, [id])
       return {
-        reports,
+        reports, backup: backup ?? null,
         product, options: await tx.rows(`SELECT * FROM core.product_options WHERE product_id = $1 AND active ORDER BY name`, [id]),
         exclusivities: await tx.rows(`SELECT e.*, o.name AS partner_name FROM core.exclusivities e JOIN core.organizations o ON o.id = e.partner_org_id WHERE product_id = $1 ORDER BY ends_at`, [id]),
         content: await tx.rows(`SELECT id, kind, title, body, link, file_id, industry, status FROM core.content_items WHERE product_id = $1 AND status = 'published' ORDER BY kind, title`, [id]), courses: await tx.rows(`SELECT id, title, status FROM core.courses WHERE product_id = $1 AND status <> 'retired'`, [id]),
