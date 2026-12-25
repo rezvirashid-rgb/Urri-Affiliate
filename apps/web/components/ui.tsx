@@ -34,7 +34,7 @@ const NAV: Record<Me['kind'], Entry[]> = {
   ],
   platform: [
     ['Home', 'home', [['/desk', 'Home']]],
-    ['Approvals', 'approvals', [['/desk/approvals', 'Approvals']], ['/desk/organizations']],
+    ['Approvals', 'approvals', [['/desk/approvals', 'Approvals'], ['/desk/fraud', 'Fraud checks']], ['/desk/organizations']],
     ['Sales', 'sales', [['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/enquiries', 'Enquiries'], ['/desk/quotes', 'Quotes'], ['/desk/demos', 'Meetings']]],
     ['Inbox', 'inbox', [['/desk/messages', 'Messages'], ['/desk/support', 'Support']]],
     ['Catalogue', 'catalogue', [['/desk/products', 'Products'], ['/desk/campaigns', 'Campaigns'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training']]],

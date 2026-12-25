@@ -6,6 +6,7 @@ import { hiddenNames } from '../catalogue/catalogue.service.ts'
 import { ConversationsService } from '../conversations/conversations.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { type Actor, Clock, closeTask, Db, must, notify, openTask, queueEmail, recordEvent, requireActive, RuleError } from '../shared/core.ts'
+import { badCode } from '../support/fraud.service.ts'
 
 export interface ProspectInput {
   name: string; country: string; website?: string; regNo?: string; industry?: string; size?: string; city?: string
@@ -82,7 +83,11 @@ export class CrmService {
   // Enquiries ---------------------------------------------------------------------------
   /** Counts a visit to a referral page. Only daily totals are kept, nothing about the visitor. */
   async visited(code: string): Promise<void> {
-    await this.db.system((tx) => tx.rows(`INSERT INTO core.link_visits (link_id, day, visits) SELECT id, $2, 1 FROM core.referral_links WHERE code = $1 ON CONFLICT (link_id, day) DO UPDATE SET visits = core.link_visits.visits + 1`, [code, this.clock.now()]))
+    await this.db.system(async (tx) => {
+      const now = this.clock.now()
+      const known = await tx.row(`INSERT INTO core.link_visits (link_id, day, visits) SELECT id, $2, 1 FROM core.referral_links WHERE code = $1 AND active AND (ends_on IS NULL OR ends_on >= $2::date) ON CONFLICT (link_id, day) DO UPDATE SET visits = core.link_visits.visits + 1 RETURNING link_id`, [code, now])
+      if (!known) await badCode(tx, code, now)
+    })
   }
   /** Someone asked about a product. Through a referral page it goes straight to that partner; otherwise the platform picks one. */
   enquire(slug: string, e: EnquiryInput, from: EnquirySource = {}): Promise<{ ref: string; id: string }> { return this.db.system((tx) => this.receive(tx, slug, e, from)) }
@@ -94,6 +99,7 @@ export class CrmService {
     const link = account ?? (from.code ? await tx.row(`SELECT id, partner_org_id, user_id FROM core.referral_links WHERE code = $1 AND active AND (ends_on IS NULL OR ends_on >= $2::date)`, [from.code, this.clock.now()]) : undefined)
     // One referral has one code. A link the visitor came through wins over a code they type.
     const typed = !link && e.referralCode ? await tx.row(`SELECT c.code, c.org_id AS partner_org_id, c.user_id FROM core.referral_codes c WHERE c.code = upper($1) AND (c.user_id IS NULL OR EXISTS (SELECT 1 FROM core.memberships m WHERE m.org_id = c.org_id AND m.user_id = c.user_id AND m.status = 'active'))`, [e.referralCode.trim()]) : undefined
+    if (!link && e.referralCode && !typed) await this.db.system((other) => badCode(other, e.referralCode!.trim(), this.clock.now()))
     if (!link && e.referralCode && !typed) throw new RuleError('That referral code is not valid. Check it, or leave the field empty.')
     const wanted = link?.partner_org_id ?? typed?.partner_org_id ?? from.partnerOrgId
     // A partner who may no longer sell this product does not receive the enquiry.

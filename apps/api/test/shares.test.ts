@@ -338,3 +338,40 @@ describe('the platform team', () => {
     expect(await suppliers.no('PUT', `/desk/products/${product}/price`, {})).toMatch(/does not include/)
   })
 })
+
+describe('fraud checks', () => {
+  it('logs codes that fail, lists accounts that share a payout account, and pauses payouts while a case is open', async () => {
+    const one = await h.org('partner'), two = await h.org('partner')
+    const bank = { method: 'bank', holder: 'Org', institution: 'Bank', country: 'US', accountNumber: '998877665544' }
+    await one.ok('POST', '/account/payout-accounts', bank)
+    await two.ok('POST', '/account/payout-accounts', bank)
+    await h.call('GET', '/public/links/madeup12')
+    let view = await h.admin.ok('GET', '/desk/fraud')
+    expect(view.codes).toMatchObject([{ code: 'madeup12', reason: 'unknown', tries: 1 }])
+    expect(view.related).toEqual([expect.objectContaining({ what: 'Same payout account' })])
+    const { id } = await h.admin.ok('POST', '/desk/fraud/cases', { orgId: one.id, subject: 'Shared bank account' })
+    expect(await h.admin.no('POST', '/desk/fraud/cases', { orgId: one.id, subject: 'Again' })).toMatch(/already/)
+    expect(await one.no('POST', '/account/payout-requests', {})).toMatch(/paused/)
+    await h.admin.ok('POST', `/desk/fraud/cases/${id}/close`, { outcome: 'cleared', reason: 'Two brothers, one bank account' })
+    expect(await one.no('POST', '/account/payout-requests', {})).toMatch(/nothing ready/)
+    view = await h.admin.ok('GET', '/desk/fraud')
+    expect(view.cases[0]).toMatchObject({ outcome: 'cleared' })
+  })
+
+  it('keeps a customer with the partner whose link they used, once the same email is confirmed', async () => {
+    const { id: productId } = await h.product({ product: { slug: 'two-devices' } })
+    const partner = await h.partnerFor(productId)
+    const { slug } = (await h.db.system((tx) => tx.row(`SELECT slug FROM core.products WHERE id = $1`, [productId])))!
+    await partner.ok('POST', '/partner/links', { productId, campaign: 'Flyer' })
+    const code = (await partner.ok('GET', '/partner/links')).links[0].code
+    const asked = await h.call('POST', '/public/enquiries', { code, product: slug, companyName: 'Phone First', country: 'US', contactName: 'Pia', contactEmail: 'pia@first.example', message: 'Tell me more', consent: true })
+    expect(asked.body).toMatchObject({ ref: expect.any(String) })
+    await h.call('POST', '/auth/register', { kind: 'customer', orgName: 'Phone First', country: 'US', name: 'Pia', email: 'pia@first.example', password: PASSWORD })
+    const referrer = () => h.db.system((tx) => tx.row(`SELECT referred_partner_id AS id FROM core.organizations WHERE name = 'Phone First'`))
+    expect((await referrer())!.id).toBeNull()
+    const { body } = (await h.db.system((tx) => tx.row(`SELECT body FROM core.outbox WHERE recipient = 'pia@first.example' AND body LIKE '%/verify/%' ORDER BY created_at DESC LIMIT 1`)))!
+    const laptop = await h.login('pia@first.example')
+    await laptop.ok('POST', `/auth/verify/${/\/verify\/([\w-]+)/.exec(body)![1]}`)
+    expect((await referrer())!.id).toBe(partner.id)
+  })
+})

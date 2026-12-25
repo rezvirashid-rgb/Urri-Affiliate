@@ -1,3 +1,4 @@
+import { FraudService } from '../support/fraud.service.ts'
 import { type AnnouncementInput, OrganizationService } from '../account/organization.service.ts'
 import type { Tx } from '@app/db'
 import { WORKFLOW_TEMPLATES } from '@app/domain'
@@ -48,8 +49,14 @@ const Campaign = z.object({ productId: uuid, title: text(120), terms: text(4000)
 export class DeskController {
   constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
     @Inject(PipelineService) private pipeline: PipelineService, @Inject(OrdersService) private orders: OrdersService, @Inject(PaymentsService) private payments: PaymentsService, @Inject(PayoutsService) private payouts: PayoutsService,
-    @Inject(QuotesService) private quotes: QuotesService, @Inject(CrmService) private crm: CrmService) {}
+    @Inject(QuotesService) private quotes: QuotesService, @Inject(CrmService) private crm: CrmService, @Inject(FraudService) private fraud: FraudService) {}
   private read<T>(work: (tx: Tx) => Promise<T>) { return this.db.system(work) }
+
+  @Get('fraud') fraudView() { return this.fraud.overview() }
+  @Post('fraud/cases') @Roles('finance') openCase(@Me() me: Actor, @Input(z.object({ orgId: uuid, subject: text(300) })) b: { orgId: string; subject: string }) { return this.fraud.open(me, b.orgId, b.subject) }
+  @Post('fraud/cases/:id/notes') @Roles('finance') @HttpCode(204) caseNote(@Me() me: Actor, @Id() id: string, @Input(z.object({ body: text(2000) })) b: { body: string }) { return this.fraud.note(me, id, b.body) }
+  @Post('fraud/cases/:id/close') @Roles('finance') @HttpCode(204) closeCase(@Me() me: Actor, @Id() id: string, @Input(z.object({ outcome: z.enum(['cleared', 'confirmed']), reason: text(2000) })) b: { outcome: 'cleared' | 'confirmed'; reason: string }) { return this.fraud.close(me, id, b.outcome, b.reason) }
+  @Post('fraud/leads/:id/clear') @Roles('finance') @HttpCode(204) clearFlags(@Me() me: Actor, @Id() id: string, @Input(Reason) b: { reason: string }) { return this.fraud.clearFlags(me, id, b.reason) }
 
   @Get('home') home() {
     return this.read(async (tx) => ({

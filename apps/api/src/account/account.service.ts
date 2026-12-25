@@ -117,6 +117,7 @@ export class AccountService {
   async requestPayout(me: Actor, input: { currency?: string; accountId?: string } = {}): Promise<void> {
     await this.db.system(async (tx) => {
       await requireActive(tx, me)
+      if (await tx.row(`SELECT 1 WHERE core.under_review($1)`, [me.orgId])) throw new RuleError('Payouts are paused while we check some activity on your account')
       if (await tx.row(`SELECT 1 WHERE core.documents_lapsed($1, $2::date)`, [me.orgId, this.clock.now()])) throw new RuleError('One of your documents has expired. Send a new one under Account, then ask again.')
       const ready = await tx.rows(`SELECT currency, sum(amount_minor)::bigint AS total FROM core.payables WHERE org_id = $1 AND status = 'payable' AND ($2::text IS NULL OR currency = $2) GROUP BY currency HAVING sum(amount_minor) > 0`, [me.orgId, input.currency ?? null])
       if (ready.length === 0) throw new RuleError('There is nothing ready to be paid yet')

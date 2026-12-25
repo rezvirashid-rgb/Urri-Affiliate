@@ -97,6 +97,12 @@ export class IdentityService {
       // A confirmed customer address opens past orders. Someone else may have typed this address, so the owner of the mailbox must also know the password.
       if (me?.userId !== link.user_id && (await tx.row(`SELECT 1 FROM core.memberships m JOIN core.organizations o ON o.id = m.org_id WHERE m.user_id = $1 AND o.kind = 'customer'`, [link.user_id]))) throw new RuleError('Sign in first, then open the link in the email again')
       await tx.rows(`UPDATE core.users SET email_verified_at = now() WHERE id = $1`, [link.user_id])
+      // Someone who asked through a partner's link on one device and registered on another stays with that partner.
+      // Only the confirmed email joins the two, so nobody can claim another person's referral.
+      await tx.rows(`UPDATE core.organizations o SET referral_link_id = found.link_id, referred_partner_id = found.partner_org_id
+        FROM core.memberships m, core.users u,
+          LATERAL (SELECT e.link_id, l.partner_org_id FROM core.enquiries e JOIN core.referral_links l ON l.id = e.link_id WHERE lower(e.contact_email) = lower(u.email) AND e.created_at > $2::timestamptz - interval '90 days' ORDER BY e.created_at DESC LIMIT 1) found
+        WHERE u.id = $1 AND m.user_id = u.id AND o.id = m.org_id AND o.kind = 'customer' AND o.referred_partner_id IS NULL`, [link.user_id, this.clock.now()])
     })
   }
   async resendVerification(me: Actor<OrgKind>): Promise<void> {

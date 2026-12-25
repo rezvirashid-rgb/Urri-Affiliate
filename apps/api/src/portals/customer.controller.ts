@@ -58,7 +58,8 @@ export class CustomerController {
   }
   private async whyBroken(code: string): Promise<'unknown' | 'paused' | 'expired' | 'unavailable'> {
     const l = await this.db.system((tx) => tx.row(`SELECT l.active, l.ends_on < current_date AS expired FROM core.referral_links l WHERE l.code = $1`, [code]))
-    if (l?.expired) await this.crm.visited(code).catch(() => undefined)
+    // Counted as a code that did not work, for the fraud checks.
+    if (!l || !l.active || l.expired) await this.crm.visited(code).catch(() => undefined)
     return !l ? 'unknown' : !l.active ? 'paused' : l.expired ? 'expired' : 'unavailable'
   }
   @Post('public/enquiries') enquire(@Ip() ip: string, @Input(Enquiry.extend({ code: optionalText(40) })) b: z.infer<typeof Enquiry> & { code?: string }) { limit(`enquiry:${ip}`, 10, 60); return this.crm.enquire(b.product, b, { code: b.code }).then(({ ref }) => ({ ref })) }
