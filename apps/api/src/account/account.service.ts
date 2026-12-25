@@ -25,6 +25,33 @@ export async function saveAccount(tx: Tx, clock: Clock, me: Actor, org: { id: st
 export class AccountService {
   constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(FilesService) private files: FilesService) {}
 
+  async terms(me: Actor): Promise<{ due: boolean; version: number }> {
+    return this.db.system(async (tx) => {
+      const version = await setting(tx, 'terms_version')
+      return { version, due: !(await tx.row(`SELECT 1 FROM core.terms_acceptances WHERE org_id = $1 AND version >= $2`, [me.orgId, version])) }
+    })
+  }
+  async acceptTerms(me: Actor): Promise<void> {
+    await this.db.system(async (tx) => {
+      const version = await setting(tx, 'terms_version')
+      await tx.rows(`INSERT INTO core.terms_acceptances (org_id, version, user_id, accepted_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [me.orgId, version, me.userId, this.clock.now()])
+      await recordEvent(tx, me, { type: 'terms.accepted', subject: ['organization', me.orgId], summary: `Terms accepted, version ${version}` })
+    })
+  }
+  /** What the account still lacks. An item leaves the list once it is filled in. */
+  async progress(me: Actor): Promise<{ missing: string[]; ownership: string | null; ownershipNote: string | null }> {
+    return this.db.system(async (tx) => {
+      const o = await must(tx.row(`SELECT o.*, u.phone, u.email_verified_at,
+          EXISTS (SELECT 1 FROM core.files f WHERE f.org_id = o.id AND f.purpose = 'verification') AS has_document,
+          EXISTS (SELECT 1 FROM core.payout_accounts a WHERE a.org_id = o.id AND a.status IN ('submitted', 'verified')) AS has_payout
+        FROM core.organizations o, core.users u WHERE o.id = $1 AND u.id = $2`, [me.orgId, me.userId]), 'Account')
+      const need: Array<[unknown, string]> = [[o.email_verified_at, 'Confirm your email address'], [o.phone, 'Your mobile number'], [o.about, 'About you'], [o.industries.length, 'Industries you know'],
+        [o.coverage.length, 'Countries you cover'], [o.has_document, 'A document for the identity check'], [o.has_payout, 'Where we send your money']]
+      if (o.account_type === 'organization') need.push([o.legal_name, 'Legal name'], [o.address, 'Business address'], [o.representative_name, 'Authorized representative'])
+      return { missing: need.filter(([filled]) => !filled).map(([, label]) => label), ownership: o.ownership, ownershipNote: o.ownership_note }
+    })
+  }
+
   async updateProfile(me: Actor, p: ProfileInput): Promise<void> {
     await this.db.system(async (tx) => {
       await tx.rows(`UPDATE core.organizations SET website = $2, about = $3, industries = $4, segments = $5, coverage = $6, partner_type = CASE WHEN kind = 'partner' THEN $7 END, public_profile = $8 WHERE id = $1`,
@@ -39,6 +66,7 @@ export class AccountService {
 
   async submitVerification(me: Actor, u: Upload & { expiresOn?: string }): Promise<{ id: string }> {
     return this.db.system(async (tx) => {
+      if (u.label === 'Trade licence' && !u.expiresOn) throw new RuleError('Give the date the trade licence runs out')
       if (u.expiresOn && u.expiresOn < this.clock.now().toISOString().slice(0, 10)) throw new RuleError('This document has already expired. Send a current one.')
       const id = await this.files.store(tx, u, { orgId: me.orgId, userId: me.userId, purpose: 'verification' })
       await tx.rows(`UPDATE core.files SET expires_on = $2 WHERE id = $1`, [id, u.expiresOn ?? null])

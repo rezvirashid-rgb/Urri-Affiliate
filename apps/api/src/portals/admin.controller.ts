@@ -10,7 +10,7 @@ import { CatalogueService } from '../catalogue/catalogue.service.ts'
 import { ListingService } from '../catalogue/listing.service.ts'
 import { FilesService } from '../files/files.service.ts'
 import { IdentityService } from '../identity/identity.service.ts'
-import { type Actor, Db, must } from '../shared/core.ts'
+import { type Actor, Db, must, RuleError, notify, recordEvent } from '../shared/core.ts'
 import { amount, Audience, bps, country, currency, email, Id, Input, Me, offset, Paging, optionalText, Query, Roles, text, uuid } from '../shared/http.ts'
 import { SweepService } from '../sweep.service.ts'
 import { TicketsService } from '../support/tickets.service.ts'
@@ -39,6 +39,14 @@ export class AdminController {
       subPartners: await tx.rows(`SELECT id, name, override_bps FROM core.organizations WHERE lead_partner_id = $1 ORDER BY name`, [id]),
       tickets: await tx.rows(`SELECT id, ref, kind, subject, status, created_at FROM core.tickets WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20`, [id]),
     }))
+  }
+  @Post('organizations/:id/ownership') @HttpCode(204) async ownership(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['approved', 'rejected']), note: optionalText(500) })) b: { status: 'approved' | 'rejected'; note?: string }) {
+    if (b.status === 'rejected' && !b.note) throw new RuleError('Tell them why')
+    await this.db.system(async (tx) => {
+      await must(tx.row(`UPDATE core.organizations SET ownership = $2, ownership_note = $3 WHERE id = $1 AND ownership IS NOT NULL RETURNING id`, [id, b.status, b.note ?? null]), 'Organization account')
+      await recordEvent(tx, me, { type: `ownership.${b.status}`, subject: ['organization', id], partnerOrgId: id, summary: `Ownership ${b.status}` })
+      await notify(tx, { orgId: id, action: 'account', title: b.status === 'approved' ? 'Ownership of your organization is approved' : `Ownership was not approved: ${b.note}`, place: 'account', email: true })
+    })
   }
   @Post('organizations/:id/verification') @HttpCode(204) verify(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['verified', 'rejected']), note: optionalText(500) })) b: { status: 'verified' | 'rejected'; note?: string }) { return this.admin.decideVerification(me, id, b.status, b.note) }
   @Put('organizations/:id/terms') @Roles('finance') @HttpCode(204) terms(@Me() me: Actor, @Id() id: string, @Input(z.object({ planId: uuid, withholdingBps: bps })) b: { planId: string; withholdingBps: number }) { return this.admin.setTerms(me, id, b) }

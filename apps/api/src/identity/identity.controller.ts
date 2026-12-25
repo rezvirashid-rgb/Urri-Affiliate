@@ -25,6 +25,8 @@ const Person = z.object({ name: text(120), phone: optionalText(40), notifyEmail:
 export class IdentityController {
   constructor(@Inject(IdentityService) private identity: IdentityService, @Inject(Db) private db: Db) {}
 
+  @Public() @Post('register/drafts') @HttpCode(204) async saveDraft(@Ip() ip: string, @Input(z.object({ email, data: z.record(z.string().max(60), z.string().max(2000)).refine((d) => Object.keys(d).length <= 30, 'Too much') })) b: { email: string; data: Record<string, string> }) { await limit(`draft:${ip}`, 5, 60); await this.identity.saveDraft(b.email, b.data) }
+  @Public() @Get('register/drafts/:token') async draft(@Ip() ip: string, @Param('token') token: string) { await limit(`draft-read:${ip}`, 30, 10); return this.identity.readDraft(token.slice(0, 100)) }
   @Public() @Post('register') async register(@Ip() ip: string, @Input(Register) body: z.infer<typeof Register>) { await limit(`register:${ip}`, 20, 60); return this.identity.register({ ...body, orgName: body.accountType === 'individual' && body.kind === 'partner' ? body.name : body.orgName ?? body.name }) }
   @Public() @Post('login') @HttpCode(200) login(@Ip() ip: string, @Input(Login) body: z.infer<typeof Login>, @Headers('x-device') device?: string) { return this.identity.login(body.email, body.password, body.code, device, ip) }
   @Public() @Post('forgot') @HttpCode(204) async forgot(@Ip() ip: string, @Input(z.object({ email })) b: { email: string }) { await limit(`forgot:${ip}`, 20, 60); await limit(`forgot:${b.email}`, 3, 60); return this.identity.forgotPassword(b.email) }

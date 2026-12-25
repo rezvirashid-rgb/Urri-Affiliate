@@ -50,6 +50,9 @@ export class AccountController {
       payoutAccounts: await tx.rows(`SELECT * FROM ${api}.payout_accounts ORDER BY created_at DESC`),
     }))
   }
+  @Get('terms') terms(@Me() me: Actor) { return this.accounts.terms(me) }
+  @Post('terms') @Can('account') @HttpCode(204) acceptTerms(@Me() me: Actor, @Input(z.object({ accept: z.literal(true, { message: 'Tick the box to accept' }) })) _: unknown) { return this.accounts.acceptTerms(me) }
+  @Get('progress') progress(@Me() me: Actor) { return this.accounts.progress(me) }
   @Put() @Can('account') @HttpCode(204) profile(@Me() me: Actor, @Input(Profile) b: z.infer<typeof Profile>) { return this.accounts.updateProfile(me, b) }
   @Post('reactivation') @Can('account') @HttpCode(204) reactivation(@Me() me: Actor, @Input(z.object({ reason: text(500) })) b: { reason: string }) { return this.identity.ask(me, 'reactivation', b.reason) }
   @Post('closing') @Can('account') @HttpCode(204) closing(@Me() me: Actor, @Input(z.object({ reason: text(500) })) b: { reason: string }) { return this.identity.ask(me, 'closing', b.reason) }

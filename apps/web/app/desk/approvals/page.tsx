@@ -28,7 +28,7 @@ export default async function Approvals() {
         <Open label="Decline"><Form to={{ path: `/desk/transfers/${t.id}`, done: 'Declined' }} submit="Send decision" quiet><input type="hidden" name="approve:bool" value="false" /><Field label="Reason" wide><input name="note" required /></Field></Form></Open></div></li>)}</ul></section>}
     <section><h2>Partner accounts</h2><ul className="review">{organizations.map((o: Row) => <li key={o.id}>
       <div className="title"><h3><Link href={`/desk/organizations/${o.id}`}>{o.name}</Link></h3><Status v={o.status} label={o.status === 'pending' ? 'To review' : undefined} /><small>{countryName(o.country)}, {o.contact}, {o.email}</small></div>
-      {o.about && <p>{o.about}</p>}{o.verification === 'submitted' && <p><Link href={`/desk/organizations/${o.id}`}>Identity documents to check</Link></p>}
+      {o.same_name && <p className="notice">Same legal name as {o.same_name}. Check that this is not a second account.</p>}{o.ownership === 'pending' && <p><Link href={`/desk/organizations/${o.id}`}>Ownership to approve</Link></p>}{o.about && <p>{o.about}</p>}{o.verification === 'submitted' && <p><Link href={`/desk/organizations/${o.id}`}>Identity documents to check</Link></p>}
       {o.status !== 'active' ? <div className="inline"><Form to={{ path: `/desk/organizations/${o.id}/approve` }} submit="Approve account" /></div> : <Open label="Suspend account"><Form to={{ path: `/desk/organizations/${o.id}/suspend` }} submit="Suspend account" danger>{reason}</Form></Open>}
     </li>)}</ul></section></>
 }

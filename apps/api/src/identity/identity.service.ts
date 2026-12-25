@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { HttpException, Inject, Injectable, UnauthorizedException } from '@nestjs/common'
 import type { Row, Tx } from '@app/db'
 import { effective, ORG_ROLES } from '@app/domain'
-import { type Actor, appUrl, Clock, Db, must, NotFound, type OrgKind, HOUSE, queueEmail, recordEvent, requireActive, RuleError, notify, openTask } from '../shared/core.ts'
+import { type Actor, appUrl, Clock, Db, must, NotFound, type OrgKind, HOUSE, queueEmail, recordEvent, requireActive, RuleError, notify, openTask, setting, toJson } from '../shared/core.ts'
 
 const derive = promisify(scrypt) as (password: string, salt: Buffer, length: number) => Promise<Buffer>
 const SESSION_DAYS = 14
@@ -56,6 +56,10 @@ export class IdentityService {
       await tx.rows(`UPDATE core.organizations SET account_type = $2, legal_name = $3, business_type = $4, contact_email = $5, contact_phone = $6, address = $7, representative_name = $8, representative_role = $9, terms_accepted_at = CASE WHEN $10 THEN now() END, partner_type = coalesce(partner_type, $11) WHERE id = $1`,
         [org.id, input.accountType ?? 'organization', input.legalName ?? null, input.businessType ?? null, input.contactEmail ?? null, input.contactPhone ?? null, input.address ?? null, input.representativeName ?? null, input.representativeRole ?? null, !!input.acceptTerms, person ? 'individual' : null])
     }
+    if (input.kind === 'partner') {
+      if (input.accountType !== 'individual') await tx.rows(`UPDATE core.organizations SET ownership = 'pending' WHERE id = $1`, [org.id])
+      if (input.acceptTerms) await tx.rows(`INSERT INTO core.terms_acceptances (org_id, version, user_id, accepted_at) VALUES ($1, $2, $3, $4)`, [org.id, await setting(tx, 'terms_version'), user.id, this.clock.now()])
+    }
     if (input.mobile) await tx.rows(`UPDATE core.users SET phone = $2 WHERE id = $1`, [user.id, input.mobile])
     const role = input.kind === 'partner' ? 'owner' : 'admin'
     await tx.rows(`INSERT INTO core.memberships (user_id, org_id, role) VALUES ($1, $2, $3)`, [user.id, org.id, role])
@@ -63,6 +67,21 @@ export class IdentityService {
       { type: 'organization.registered', subject: ['organization', org.id], summary: `New ${input.kind} registered`, details: { name: input.orgName, leadPartner: lead?.orgId } })
     await this.sendLink(tx, 'verify', { email: input.email, userId: user.id, orgId: org.id }, { name: input.name })
     return { token: await this.startSession(tx, user.id, org.id) }
+  }
+
+  // Sign-up finished later ------------------------------------------------------
+  /** Keeps what was typed for 7 days and emails a link to carry on anywhere. Never a password or a tick. */
+  async saveDraft(email: string, data: Record<string, string>): Promise<void> {
+    const token = randomBytes(32).toString('base64url')
+    await this.db.system(async (tx) => {
+      await tx.rows(`DELETE FROM core.registration_drafts WHERE email = $1 OR expires_at < $2`, [email, this.clock.now()])
+      const kept = Object.fromEntries(Object.entries(data).filter(([k]) => !/password|accept|code/i.test(k)))
+      await tx.rows(`INSERT INTO core.registration_drafts (token_hash, email, data, expires_at) VALUES ($1, $2, $3, $4)`, [hashToken(token), email, toJson(kept), addDays(this.clock.now(), 7)])
+      await queueEmail(tx, { to: email, template: 'resume', values: { link: appUrl(`/register/partner?resume=${token}`) } })
+    })
+  }
+  async readDraft(token: string): Promise<unknown> {
+    return (await must(this.db.system((tx) => tx.row(`SELECT data FROM core.registration_drafts WHERE token_hash = $1 AND expires_at > $2`, [hashToken(token), this.clock.now()])), 'Saved sign-up')).data
   }
 
   // Links sent by email -----------------------------------------------------------
