@@ -36,7 +36,7 @@ const NAV: Record<Me['kind'], Entry[]> = {
   ],
   platform: [
     ['Home', 'home', [['/desk', 'Home']]],
-    ['Approvals', 'approvals', [['/desk/approvals', 'Approvals'], ['/desk/fraud', 'Fraud checks']], ['/desk/organizations']],
+    ['Approvals', 'approvals', [['/desk/approvals', 'Approvals'], ['/desk/fraud', 'Fraud checks'], ['/desk/connections', 'Connections']], ['/desk/organizations']],
     ['Sales', 'sales', [['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/enquiries', 'Enquiries'], ['/desk/quotes', 'Quotes'], ['/desk/demos', 'Meetings']]],
     ['Inbox', 'inbox', [['/desk/messages', 'Messages'], ['/desk/support', 'Support']]],
     ['Catalogue', 'catalogue', [['/desk/products', 'Products'], ['/desk/campaigns', 'Campaigns'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training']]],
@@ -54,7 +54,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   const home = homeOf(kind)
   const t = await translator()
   const sections = NAV[kind].flatMap(([label, icon, pages, also]): Section[] => {
-    const tabs = pages.filter(([href]) => !(href.startsWith('/partner/team') && user.accountType === 'individual')).filter(([href]) => href !== '/partner/shares' || (user.accountType !== 'individual' && user.role !== 'viewer')).filter(([, , needs]) => !needs || user.can.includes(needs) || (needs === 'people' && (user.can.includes('team') || user.role === 'leader'))).map(([href, label]) => ({ href, label: t(href === '/partner/shares' && !user.can.includes('money') ? 'My share' : label) }))
+    const tabs = pages.filter(([href]) => !(href.startsWith('/partner/team') && user.accountType === 'individual')).filter(([href]) => href !== '/desk/connections' || user.role === 'admin').filter(([href]) => href !== '/partner/shares' || (user.accountType !== 'individual' && user.role !== 'viewer')).filter(([, , needs]) => !needs || user.can.includes(needs) || (needs === 'people' && (user.can.includes('team') || user.role === 'leader'))).map(([href, label]) => ({ href, label: t(href === '/partner/shares' && !user.can.includes('money') ? 'My share' : label) }))
     return tabs.length ? [{ label: t(label), icon, tabs, also }] : []
   })
   const account = <>
@@ -97,8 +97,8 @@ export const day = (v: string | null | undefined) => (v ? new Date(v).toLocaleDa
 export const moment = (v: string) => new Date(v).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
 export const billing = (b: string) => ({ monthly: 'a month', annual: 'a year', one_time: 'one-time' })[b] ?? b
 
-const GOOD = new Set(['verified', 'confirmed', 'scheduled', 'sent', 'viewed', 'resolved', 'interested', 'active', 'approved', 'accepted', 'published', 'paid', 'won', 'delivered', 'completed', 'payable'])
-const BAD = new Set(['rejected', 'suspended', 'lost', 'reversed', 'clawed_back', 'refunded', 'charged_back', 'declined', 'no_show', 'blocked', 'failed', 'cancelled', 'disputed', 'expired', 'void'])
+const GOOD = new Set(['connected', 'verified', 'confirmed', 'scheduled', 'sent', 'viewed', 'resolved', 'interested', 'active', 'approved', 'accepted', 'published', 'paid', 'won', 'delivered', 'completed', 'payable'])
+const BAD = new Set(['failing', 'rejected', 'suspended', 'lost', 'reversed', 'clawed_back', 'refunded', 'charged_back', 'declined', 'no_show', 'blocked', 'failed', 'cancelled', 'disputed', 'expired', 'void'])
 const WORDS: Record<string, string> = { pending: 'Waiting', approved: 'Approved', payable: 'Ready to pay', processing: 'Being paid', on_hold: 'On hold', clawed_back: 'Taken back', part_refunded: 'Partly refunded', info_requested: 'Needs information', applied: 'Applied', open: 'Unpaid', waiting_approval: 'Being checked', replaced: 'Replaced', no_show: 'Did not take place', none: 'Not checked', submitted: 'Submitted', not_now: 'Not now' }
 export function Status({ v, label }: { v: string; label?: string }) {
   const word = label ?? WORDS[v] ?? v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' ')

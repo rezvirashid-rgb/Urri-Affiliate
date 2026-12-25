@@ -1,0 +1,70 @@
+import { createServer as createHttp } from 'node:http'
+import { createServer, type AddressInfo } from 'node:net'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { signS3 } from '../src/files/storage.ts'
+import { Harness } from './harness.ts'
+
+/** Stand-ins that answer the way the real services are documented to. */
+const stored = new Map<string, Buffer>(), refused: string[] = []
+const clam = createServer((socket) => {
+  let got = Buffer.alloc(0)
+  socket.on('data', (d) => {
+    got = Buffer.concat([got, d])
+    if (got.toString('latin1').startsWith('zPING')) return void socket.end('PONG\0')
+    if (got.subarray(-4).equals(Buffer.alloc(4))) socket.end(got.includes('EICAR-STANDARD-ANTIVIRUS-TEST-FILE') ? 'stream: Eicar-Test-Signature FOUND\0' : 'stream: OK\0')
+  })
+})
+const s3 = createHttp((req, res) => {
+  const parts: Buffer[] = []
+  req.on('data', (d) => parts.push(d))
+  req.on('end', () => {
+    const body = Buffer.concat(parts), at = String(req.headers['x-amz-date'] ?? '').replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/, '$1-$2-$3T$4:$5:$6Z')
+    const expected = signS3(req.method!, new URL(req.url!, `http://${req.headers.host}`), body, new Date(at), 'test-key', 'test-secret', 'us-east-1').authorization
+    if (req.headers.authorization !== expected) { refused.push(req.url!); return void res.writeHead(403).end() }
+    if (req.method === 'PUT') stored.set(req.url!, body)
+    else if (req.method === 'DELETE') stored.delete(req.url!)
+    else if (!stored.has(req.url!)) return void res.writeHead(404).end()
+    res.end(req.method === 'GET' ? stored.get(req.url!) : '')
+  })
+})
+
+describe('outside services', () => {
+  const h = new Harness()
+  const file = (text: string) => ({ label: 'Note', mime: 'text/plain', data: Buffer.from(text).toString('base64') })
+  beforeAll(async () => {
+    await Promise.all([clam, s3].map((s) => new Promise<void>((done) => s.listen(0, done))))
+    await h.start('partner_platform_test_connections')
+  })
+  afterAll(async () => {
+    for (const k of ['CLAMAV_ADDRESS', 'S3_ENDPOINT', 'S3_BUCKET', 'S3_ACCESS_KEY', 'S3_SECRET_KEY']) delete process.env[k]
+    clam.close(); s3.close()
+    await h.stop()
+  })
+  const verify = (partner: any, text: string) => partner.req('POST', '/account/verification', { ...file(text), label: 'Proof of address' })
+  const states = async () => Object.fromEntries((await h.admin.ok('GET', '/desk/connections')).map((c: any) => [c.id, c.state]))
+
+  it('is hidden until set, then refuses a virus and keeps files outside the database', async () => {
+    expect((await states()).scanner).toBe('ready')
+    process.env.CLAMAV_ADDRESS = `127.0.0.1:${(clam.address() as AddressInfo).port}`
+    Object.assign(process.env, { S3_ENDPOINT: `http://127.0.0.1:${(s3.address() as AddressInfo).port}`, S3_BUCKET: 'files', S3_ACCESS_KEY: 'test-key', S3_SECRET_KEY: 'test-secret' })
+    await h.admin.ok('POST', '/desk/connections/scanner/test', {})
+    await h.admin.ok('POST', '/desk/connections/storage/test', {})
+    expect(await states()).toMatchObject({ scanner: 'connected', storage: 'connected', email: 'ready' })
+
+    const partner = await h.org('partner')
+    const virus = await verify(partner, 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*')
+    expect(virus.body.message).toMatch(/virus scanner found Eicar/)
+    expect(stored.size).toBe(0)
+    expect((await verify(partner, 'A clean proof of address')).status).toBeLessThan(300)
+    const [row] = await h.db.system((tx) => tx.rows(`SELECT id, bytes, storage_key FROM core.files`)) as any
+    expect(row.bytes).toBeNull()
+    expect(stored.get(`/files/${row.storage_key}`)!.toString()).toBe('A clean proof of address')
+    expect((await partner.req('GET', `/account/files/${row.id}`)).text).toBe('A clean proof of address')
+    expect(refused).toEqual([])
+
+    process.env.CLAMAV_ADDRESS = '127.0.0.1:1'
+    expect((await verify(partner, 'x')).body.message).toMatch(/cannot be checked/)
+    expect(await h.admin.no('POST', '/desk/connections/scanner/test', {})).toMatch(/test failed/)
+    expect((await states()).scanner).toBe('failing')
+  })
+})
