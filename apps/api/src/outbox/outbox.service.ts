@@ -32,7 +32,7 @@ export class OutboxService {
     const secrets = new Map((await this.db.system((tx) => tx.rows(`SELECT id, secret, active FROM core.webhooks WHERE id = ANY ($1)`, [due.map((m) => m.webhook_id).filter(Boolean)]))).map((w) => [w.id, w]))
     const results = await Promise.all(due.map(async (m) => {
       try {
-        if (m.channel === 'email') await this.mail!.sendMail({ from: process.env.MAIL_FROM ?? 'no-reply@localhost', to: m.recipient, subject: m.subject, text: m.body })
+        if (m.channel === 'email') await this.mail!.sendMail({ from: process.env.MAIL_FROM ?? 'no-reply@localhost', to: m.recipient, replyTo: m.reply_to ?? process.env.INBOUND_ADDRESS, subject: m.subject, text: m.body })
         else {
           const hook = secrets.get(m.webhook_id)
           if (!hook?.active) throw new Error('This webhook was turned off')

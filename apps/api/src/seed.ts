@@ -147,6 +147,7 @@ try {
   await rafi('POST', `/partner/deals/${abc}/stage`, { to: 'qualified', evidence: { need: 'Budget approved by the owner' } })
   await desk('POST', `/desk/deals/${abc}/messages`, { body: 'Happy to demo the stock module. Does the customer use barcode scanners today?' })
   await rafi('POST', `/partner/deals/${abc}/messages`, { body: 'Yes, in two of the five branches.' })
+  await rafi('POST', `/partner/deals/${abc}/messages`, { to: 'customer', body: 'Thank you for meeting me. Shall we show the stock module to your branch managers next week?' })
   await days(3)
   await desk('POST', `/desk/deals/${abc}/stage`, { to: 'demo_done', evidence: { demoDate: new Date(now).toISOString().slice(0, 10), outcome: 'Customer asked for a custom quote' } })
   await rafi('POST', `/partner/deals/${abc}/stage`, { to: 'proposal' })

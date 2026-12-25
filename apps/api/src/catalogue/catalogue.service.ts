@@ -10,17 +10,16 @@ export const termsOf = (offer: Row): SupplyTerms =>
   offer.pricing_model === 'net' ? { model: 'net', netPriceMinor: offer.net_price_minor } : { model: 'share', totalCommissionBps: offer.total_commission_bps }
 
 /** Every word that would reveal who stands, or has stood, behind a product. Empty when the brand is public. */
-export async function hiddenNames(tx: Tx, productId: string): Promise<string[]> {
+export async function hiddenNames(tx: Tx, productId: string | null): Promise<string[]> {
   const rows = await tx.rows(
-    `SELECT DISTINCT o.name, o.website, o.brand_words, p.brand_mode FROM core.products p
+    `SELECT DISTINCT o.name, o.website, o.brand_words FROM core.products p
      JOIN core.product_sources s ON s.product_id = p.id JOIN core.supplier_offers f ON f.id = s.offer_id JOIN core.organizations o ON o.id = f.supplier_org_id
-     WHERE p.id = $1`, [productId])
-  if (rows[0]?.brand_mode !== 'platform') return []
+     WHERE p.brand_mode = 'platform' AND ($1::uuid IS NULL OR p.id = $1)`, [productId])
   return rows.flatMap((r) => supplierIdentifiers({ name: r.name, website: r.website, extra: r.brand_words }))
 }
 
 /** Stops platform staff from accidentally naming the supplier in text a partner will read. */
-export async function assertHidden(tx: Tx, productId: string, texts: Array<string | null | undefined>): Promise<void> {
+export async function assertHidden(tx: Tx, productId: string | null, texts: Array<string | null | undefined>): Promise<void> {
   const names = await hiddenNames(tx, productId)
   const hit = texts.flatMap((t) => (t ? screenText(t, { supplierIdentifiers: names }) : [])).find((f) => f.kind === 'supplier_name')
   if (hit) throw new RuleError(`This text would reveal the supplier ("${hit.match}"). Please reword it.`)

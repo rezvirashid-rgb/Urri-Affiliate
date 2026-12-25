@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import type { Row, Tx } from '@app/db'
-import { addDays } from '@app/domain'
+import { addDays, screenText } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
+import { hiddenNames } from '../catalogue/catalogue.service.ts'
+import { ConversationsService } from '../conversations/conversations.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { type Actor, Clock, closeTask, Db, must, notify, openTask, queueEmail, recordEvent, requireActive, RuleError } from '../shared/core.ts'
 
@@ -15,7 +17,7 @@ export interface EnquiryInput { companyName: string; country: string; website?: 
 /** A partner's own customer list, its referral links, and the enquiries they bring in. */
 @Injectable()
 export class CrmService {
-  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(LeadsService) private leads: LeadsService) {}
+  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(LeadsService) private leads: LeadsService, @Inject(ConversationsService) private talks: ConversationsService) {}
 
   // Prospects -------------------------------------------------------------------------
   async saveProspect(me: Actor, p: ProspectInput, id?: string): Promise<{ id: string }> {
@@ -80,7 +82,7 @@ export class CrmService {
     await this.db.system((tx) => tx.rows(`INSERT INTO core.link_visits (link_id, day, visits) SELECT id, $2, 1 FROM core.referral_links WHERE code = $1 AND active ON CONFLICT (link_id, day) DO UPDATE SET visits = core.link_visits.visits + 1`, [code, this.clock.now()]))
   }
   /** Someone asked about a product. Through a referral page it goes straight to that partner; otherwise the platform picks one. */
-  async enquire(slug: string, e: EnquiryInput, from: { code?: string; customerId?: string; partnerOrgId?: string; accountId?: string } = {}): Promise<{ ref: string }> {
+  async enquire(slug: string, e: EnquiryInput, from: { code?: string; customerId?: string; partnerOrgId?: string; accountId?: string; conversationId?: string } = {}): Promise<{ ref: string; id: string }> {
     return this.db.system(async (tx) => {
       const p = await must(tx.row(`SELECT id, name FROM core.products WHERE slug = $1 AND status = 'published'`, [slug]), 'Product')
       // A customer who came through a partner's link stays with that partner for every product the partner sells.
@@ -91,13 +93,27 @@ export class CrmService {
       const partner = wanted ? await tx.row(`SELECT o.id, o.name FROM core.organizations o JOIN core.partnerships ps ON ps.partner_org_id = o.id AND ps.product_id = $2 AND ps.status = 'approved' WHERE o.id = $1 AND o.status = 'active'`, [wanted, p.id]) : undefined
       const row = await must(tx.row(`INSERT INTO core.enquiries (product_id, link_id, referred_by_customer_id, company_name, country, website, contact_name, contact_email, contact_phone, message, wants_demo, created_at, wants_quote) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
         [p.id, link?.id ?? null, from.customerId ?? null, e.companyName, e.country, e.website ?? null, e.contactName, e.contactEmail, e.contactPhone ?? null, e.message, e.wantsDemo, this.clock.now(), e.wantsQuote ?? false]), 'Enquiry')
+      // Someone who wrote by email is already in a conversation. Everyone else starts one with this question.
+      if (from.conversationId) await must(tx.row(`UPDATE core.conversations SET enquiry_id = $2, product_id = $3, subject = $4, contact_name = $5 WHERE id = $1 AND enquiry_id IS NULL RETURNING id`, [from.conversationId, row.id, p.id, `${p.name} (${row.ref})`, e.contactName]), 'Conversation')
+      else {
+        const user = from.accountId ? await tx.row(`SELECT id FROM core.users WHERE email = $1`, [e.contactEmail]) : undefined
+        const talk = await this.talks.open(tx, { kind: 'customer', subject: `${p.name} (${row.ref})`, productId: p.id, enquiryId: row.id, contactName: e.contactName, contactEmail: e.contactEmail })
+        // A recommendation is not the contact person's own text.
+        if (!from.customerId) await this.talks.add(tx, { kind: 'customer', name: e.contactName, email: e.contactEmail, userId: user?.id, orgId: from.accountId }, talk, e.message, { quiet: true })
+      }
       if (partner) await this.give(tx, row, partner.id, p.name)
       else await openTask(tx, { key: `enquiry:${row.id}`, kind: 'assign_enquiry', title: `Answer ${row.ref}, or choose a partner for it (${p.name}, ${e.country})`, dueAt: addDays(this.clock.now(), 1) })
       const { name: platform } = await must(tx.row(`SELECT name FROM core.organizations WHERE kind = 'platform'`), 'Platform')
-      await queueEmail(tx, { to: e.contactEmail, template: 'enquiry', values: { name: e.contactName, product: p.name, ref: row.ref, partner: partner?.name ?? platform } })
+      if (!from.conversationId) await queueEmail(tx, { to: e.contactEmail, template: 'enquiry', values: { name: e.contactName, product: p.name, ref: row.ref, partner: partner?.name ?? platform } })
       await recordEvent(tx, 'customer', { type: 'enquiry.received', subject: ['enquiry', row.id], partnerOrgId: partner?.id, summary: `Enquiry ${row.ref} received` })
-      return { ref: row.ref }
+      return { ref: row.ref, id: row.id }
     })
+  }
+  /** Someone wrote by email without saying which product. The desk fills in the rest, and it becomes an enquiry like any other. */
+  async enquiryFromMail(conversationId: string, e: { product: string; companyName: string; country: string; contactName: string }): Promise<{ ref: string; id: string }> {
+    const c = await must(this.db.system((tx) => tx.row(`SELECT c.*, (SELECT m.body FROM core.messages m WHERE m.conversation_id = c.id AND m.sender_kind = 'customer' ORDER BY m.created_at, m.seq LIMIT 1) AS message, (SELECT a.org_id FROM core.account_emails a JOIN core.organizations o ON o.id = a.org_id AND o.kind = 'customer' WHERE a.email = c.contact_email) AS account_id FROM core.conversations c WHERE c.id = $1 AND c.kind = 'customer'`, [conversationId])), 'Conversation')
+    if (c.enquiry_id || c.opportunity_id) throw new RuleError('This conversation already belongs to an enquiry or a deal')
+    return this.enquire(e.product, { companyName: e.companyName, country: e.country, contactName: e.contactName, contactEmail: c.contact_email, message: c.message ?? c.subject, wantsDemo: false }, { accountId: c.account_id ?? undefined, conversationId })
   }
   async assignEnquiry(me: Actor, id: string, partnerOrgId: string): Promise<void> {
     await this.db.system(async (tx) => {
@@ -118,10 +134,13 @@ export class CrmService {
     })
   }
   private async give(tx: Tx, e: Row, partnerOrgId: string, product: string): Promise<void> {
+    // A question that names the hidden supplier waits for the desk, here as well as in the conversation.
+    const named = screenText(e.message, { supplierIdentifiers: await hiddenNames(tx, e.product_id) }).some((f) => f.kind === 'supplier_name')
     const p = await must(tx.row(`INSERT INTO core.prospects (partner_org_id, name, country, website, requirement, origin, product_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [partnerOrgId, e.company_name, e.country, e.website, e.message, e.link_id ? 'Referral link' : e.referred_by_customer_id ? 'Customer recommendation' : 'Platform enquiry', e.product_id, this.clock.now()]), 'Customer')
+      [partnerOrgId, e.company_name, e.country, e.website, named ? 'Our team is checking this question. You will see it under Messages.' : e.message, e.link_id ? 'Referral link' : e.referred_by_customer_id ? 'Customer recommendation' : 'Platform enquiry', e.product_id, this.clock.now()]), 'Customer')
     await tx.rows(`INSERT INTO core.prospect_contacts (prospect_id, name, email, phone, consent, consent_at) VALUES ($1, $2, $3, $4, true, $5)`, [p.id, e.contact_name, e.contact_email, e.contact_phone, this.clock.now()])
     await tx.rows(`UPDATE core.enquiries SET partner_org_id = $2, prospect_id = $3 WHERE id = $1`, [e.id, partnerOrgId, p.id])
+    await tx.rows(`UPDATE core.conversations SET partner_org_id = $2 WHERE enquiry_id = $1`, [e.id, partnerOrgId])
     await notify(tx, { orgId: partnerOrgId, action: 'leads', title: `New enquiry about ${product} from ${e.company_name}${e.wants_demo ? ', asking for a demo' : e.wants_quote ? ', asking for a quote' : ''}`, place: 'prospects', email: true })
   }
 }

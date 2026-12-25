@@ -23,7 +23,7 @@ describe('a hidden supplier stays hidden', () => {
     await h.admin.ok('POST', `/desk/suppliers/${product.supplier.id}/files`, { label: 'Orbit Systems contract', mime: 'text/plain', data: Buffer.from('Orbit Systems').toString('base64') })
     await h.admin.ok('POST', `/desk/deals/${deal}/stage`, { to: 'qualified', evidence: { need: 'Wants OrbitERP' } })
     await h.admin.ok('POST', `/desk/deals/${deal}/messages`, { body: 'We can show the stock module on Monday.' })
-    expect(await partner.ok('POST', `/partner/deals/${deal}/messages`, { body: 'Good. Call the buyer on +1 555 010 7777.' })).toEqual({ status: 'delivered' })
+    expect(await partner.ok('POST', `/partner/deals/${deal}/messages`, { body: 'Good. Call the buyer on +1 555 010 7777.' })).toMatchObject({ status: 'delivered' })
     const won = await h.win(deal)
     token = won.customerToken
     await look('pay', h.call('GET', `/pay/${token}`))
@@ -66,7 +66,7 @@ describe('a hidden supplier stays hidden', () => {
     const mine = await h.partnerFor(p.id)
     const d = await h.deal(mine, p.id)
     expect((await mine.ok('GET', `/partner/deals/${d}`)).deal.brand_name).toBe(HIDDEN.name)
-    expect(await h.admin.ok('POST', `/desk/deals/${d}/messages`, { body: 'Orbit Systems will send an engineer.' })).toEqual({ status: 'delivered' })
+    expect(await h.admin.ok('POST', `/desk/deals/${d}/messages`, { body: 'Orbit Systems will send an engineer.' })).toMatchObject({ status: 'delivered' })
   })
 })
 

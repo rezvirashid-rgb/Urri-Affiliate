@@ -6,6 +6,7 @@ import { priority, Upload } from '../account/account.controller.ts'
 import { TestProvider } from '../billing/providers.ts'
 import { OrdersService } from '../billing/orders.service.ts'
 import { QuotesService } from '../billing/quotes.service.ts'
+import { ConversationsService, type CustomerWriter } from '../conversations/conversations.service.ts'
 import { CrmService } from '../crm/crm.service.ts'
 import { PortalService, type Visitor } from '../customers/portal.service.ts'
 import { FilesService } from '../files/files.service.ts'
@@ -24,11 +25,11 @@ const Consent = z.object({ email: z.boolean().optional(), phone: z.boolean().opt
 @Public() @Controller('portal/:token')
 export class PortalController {
   constructor(@Inject(Db) private db: Db, @Inject(PortalService) private portal: PortalService, @Inject(QuotesService) private quotes: QuotesService, @Inject(DemosService) private demos: DemosService, @Inject(OrdersService) private orders: OrdersService,
-    @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService, @Inject(CrmService) private crm: CrmService, @Inject(TestProvider) private test: TestProvider) {}
+    @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService, @Inject(CrmService) private crm: CrmService, @Inject(TestProvider) private test: TestProvider, @Inject(ConversationsService) private talks: ConversationsService) {}
 
   private view<T>(v: Visitor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'customer', ...v }, work) }
   /** The link and the record must belong together before anything is read or changed. */
-  private async own(key: PortalKey, view: 'quotes' | 'demos' | 'account_orders' | 'account_invoices' | 'onboarding_steps' | 'files' | 'tickets' | 'deals', id: string, what: string) {
+  private async own(key: PortalKey, view: 'quotes' | 'demos' | 'account_orders' | 'account_invoices' | 'onboarding_steps' | 'files' | 'tickets' | 'deals' | 'conversations', id: string, what: string) {
     const v = await this.portal.visitor(key)
     return { v, row: await must(this.view(v, (tx) => tx.row(`SELECT * FROM customer_api.${view} WHERE id = $1`, [id])), what) }
   }
@@ -38,9 +39,34 @@ export class PortalController {
       deals: await tx.rows(`SELECT * FROM customer_api.deals ORDER BY created_at DESC`), demos: await tx.rows(`SELECT * FROM customer_api.demos ORDER BY coalesce(starts_at, 'infinity') DESC`), quotes: await tx.rows(`SELECT * FROM customer_api.quotes ORDER BY sent_at DESC`),
       orders: await tx.rows(`SELECT * FROM customer_api.account_orders ORDER BY created_at DESC`), invoices: await tx.rows(`SELECT * FROM customer_api.account_invoices ORDER BY created_at DESC`), steps: await tx.rows(`SELECT * FROM customer_api.onboarding_steps ORDER BY order_id, position`),
       files: await tx.rows(`SELECT * FROM customer_api.files ORDER BY created_at DESC`), tickets: await tx.rows(`SELECT * FROM customer_api.tickets ORDER BY created_at DESC`), consents: await tx.rows(`SELECT * FROM customer_api.consents`),
-      products: await tx.rows(`SELECT slug, name FROM customer_api.products ORDER BY name`), testPayments: this.test.enabled,
+      conversations: await tx.rows(`SELECT c.*, m.body, m.sender, m.mine FROM customer_api.conversations c JOIN LATERAL (SELECT body, sender, mine FROM customer_api.messages WHERE conversation_id = c.id ORDER BY created_at DESC, seq DESC LIMIT 1) m ON true ORDER BY c.last_at DESC`), products: await tx.rows(`SELECT slug, name FROM customer_api.products ORDER BY name`), testPayments: this.test.enabled,
     }))
   }
+
+  @Get('messages/:id') async conversation(@Key() key: PortalKey, @Id() id: string) {
+    const { v, row } = await this.own(key, 'conversations', id, 'Conversation')
+    if (v.userId) await this.talks.markRead(id, v.userId)
+    return { conversation: row, messages: await this.view(v, (tx) => tx.rows(`SELECT * FROM customer_api.messages WHERE conversation_id = $1 ORDER BY created_at, seq`, [id])) }
+  }
+  @Post('messages/:id') async answer(@Key() key: PortalKey, @Id() id: string, @Input(z.object({ body: text(5000) })) b: { body: string }) {
+    const { v } = await this.own(key, 'conversations', id, 'Conversation')
+    limit(`message:${id}`, 60, 60)
+    return this.sent(await this.talks.post(await this.writer(v, `SELECT contact_name, contact_email FROM core.conversations WHERE id = $1`, id), id, b.body))
+  }
+  /** About a deal. Without a choice, about the newest one. */
+  @Post('messages') async write(@Key() key: PortalKey, @Input(z.object({ body: text(5000), dealId: uuid.optional() })) b: { body: string; dealId?: string }) {
+    const v = await this.portal.visitor(key)
+    const { id } = await must(this.view(v, (tx) => tx.row(`SELECT id FROM customer_api.deals WHERE $1::uuid IS NULL OR id = $1 ORDER BY created_at DESC LIMIT 1`, [b.dealId ?? null])), 'Order')
+    limit(`message:${id}`, 60, 60)
+    return this.sent(await this.talks.toDeal(await this.writer(v, `SELECT l.contact_name, l.contact_email FROM core.leads l JOIN core.opportunities o ON o.lead_id = l.id WHERE o.id = $1`, id), id, 'customer', b.body))
+  }
+  /** Behind a private link, the deal's contact person is the writer. */
+  private async writer(v: Visitor, contact: string, id: string): Promise<CustomerWriter> {
+    const c = await must(this.db.system((tx) => tx.row(contact, [id])), 'Contact')
+    return { kind: 'customer', name: v.userName ?? c.contact_name, email: c.contact_email, userId: v.userId, orgId: v.accountId }
+  }
+  /** A held text is not mentioned to the customer. */
+  private sent = ({ id }: { id: string }) => ({ id })
 
   @Get('quotes/:id') async quote(@Key() key: PortalKey, @Id() id: string) {
     const { row } = await this.own(key, 'quotes', id, 'Quote')

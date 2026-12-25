@@ -74,7 +74,7 @@ export async function recordEvent(tx: Tx, actor: Actor<OrgKind> | 'system' | 'cu
 /** Events worth an email. Everything else is only shown in the app. */
 const EMAILED = new Set(['deal.opened', 'order.created', 'payment.received', 'payment.refunded', 'quote.accepted', 'quote.declined', 'demo.scheduled', 'demo.requested', 'lead.expired', 'order.cancelled', 'demo.confirmed', 'demo.completed'])
 
-export interface Notice { orgId: string; action?: Action; userId?: string; title: string; opportunityId?: string | null; place?: string; email?: boolean }
+export interface Notice { orgId: string; action?: Action; userId?: string; title: string; opportunityId?: string | null; place?: string; email?: boolean; mail?: Omit<Mail, 'to' | 'orgId'> }
 /** Tells the people in an organization whose role covers this kind of work. */
 export async function notify(tx: Tx, n: Notice): Promise<void> {
   if (n.orgId === HOUSE) return notifyDesk(tx, n)
@@ -82,7 +82,8 @@ export async function notify(tx: Tx, n: Notice): Promise<void> {
   for (const p of people) {
     if (n.action && !ORG_ROLES[p.kind as OrgKind]?.[p.role]?.can.includes(n.action)) continue
     await tx.rows(`INSERT INTO core.notifications (user_id, org_id, title, opportunity_id, place) VALUES ($1, $2, $3, $4, $5)`, [p.id, n.orgId, n.title, n.opportunityId ?? null, n.place ?? ''])
-    if (n.email && p.notify_email) await queueEmail(tx, { to: p.email, orgId: n.orgId, template: 'update', values: { title: n.title } })
+    if (n.mail && p.notify_email) await queueEmail(tx, { to: p.email, orgId: n.orgId, ...n.mail })
+    else if (n.email && p.notify_email) await queueEmail(tx, { to: p.email, orgId: n.orgId, template: 'update', values: { title: n.title } })
   }
 }
 
@@ -95,12 +96,14 @@ export async function notifyDesk(tx: Tx, n: Omit<Notice, 'orgId'>): Promise<void
 /** Address of the web app, used in links that leave the platform. */
 export const appUrl = (path = ''): string => `${(process.env.APP_URL ?? 'http://localhost:3000').replace(/\/$/, '')}${path}`
 
+/** `above` is printed before the template, where an answer ends. */
+export interface Mail { to: string; orgId?: string | null; template: string; values: Record<string, string>; replyTo?: string; above?: string }
 /** Fills a template the platform can edit, and queues it. Delivery happens after the transaction, with retries. */
-export async function queueEmail(tx: Tx, m: { to: string; orgId?: string | null; template: string; values: Record<string, string> }): Promise<void> {
+export async function queueEmail(tx: Tx, m: Mail): Promise<void> {
   const t = await must(tx.row(`SELECT t.subject, t.body, o.name AS platform FROM core.message_templates t, core.organizations o WHERE t.key = $1 AND o.kind = 'platform'`, [m.template]), 'Message template')
   const values: Record<string, string> = { platform: t.platform, app: appUrl(), ...m.values }
   const fill = (s: string) => s.replace(/\{(\w+)\}/g, (all, k) => values[k] ?? all)
-  await tx.rows(`INSERT INTO core.outbox (channel, recipient, org_id, subject, body) VALUES ('email', $1, $2, $3, $4)`, [m.to, m.orgId ?? null, fill(t.subject).replace(/[\r\n]+/g, ' '), fill(t.body)])
+  await tx.rows(`INSERT INTO core.outbox (channel, recipient, org_id, subject, body, reply_to) VALUES ('email', $1, $2, $3, $4, $5)`, [m.to, m.orgId ?? null, fill(t.subject).replace(/[\r\n]+/g, ' '), (m.above ? `${m.above}\n\n` : '') + fill(t.body), m.replyTo ?? null])
 }
 async function queueWebhooks(tx: Tx, orgId: string, event: Record<string, unknown>): Promise<void> {
   await tx.rows(`INSERT INTO core.outbox (channel, recipient, webhook_id, org_id, subject, body) SELECT 'webhook', url, id, org_id, $2, $3 FROM core.webhooks WHERE org_id = $1 AND active`, [orgId, event.type, toJson({ ...event, at: new Date().toISOString() })])

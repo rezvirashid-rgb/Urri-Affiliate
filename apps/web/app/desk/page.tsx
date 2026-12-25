@@ -2,15 +2,15 @@ import Link from 'next/link'
 import { AddTask, Head, Money, Table, Todo } from '@/components/ui.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
-const PLACE: Record<string, string> = { customer_credit: '/desk/money', payout_request: '/desk/money', verify_payout_account: '/desk/approvals', verify_organization: '/desk/approvals', invite_partner: '/desk/products', assign_enquiry: '/desk/enquiries', approve_quote: '/desk/quotes', overdue_ticket: '/desk/support', review_file: '/desk/support', review_message: '/desk/support' }
+const PLACE: Record<string, string> = { customer_credit: '/desk/money', payout_request: '/desk/money', verify_payout_account: '/desk/approvals', verify_organization: '/desk/approvals', invite_partner: '/desk/products', assign_enquiry: '/desk/enquiries', approve_quote: '/desk/quotes', overdue_ticket: '/desk/support', review_file: '/desk/support', review_message: '/desk/messages', answer_customer: '/desk/messages' }
 export default async function Today() {
   const { tasks, counts: c, money, team } = await load('/desk/home')
   const queue: Array<[number, string, string]> = [
     [c.pending_orgs, 'accounts to approve', '/desk/approvals'], [c.pending_partnerships, 'partner applications', '/desk/approvals'],
-    [c.open_leads, 'open leads', '/desk/leads'], [c.held_messages, 'held messages', '/desk/messages'], [c.active_deals, 'active deals', '/desk/deals']]
+    [c.open_leads, 'open leads', '/desk/leads'], [c.to_answer, 'customers to answer', '/desk/messages'], [c.held_messages, 'messages to check', '/desk/messages'], [c.active_deals, 'active deals', '/desk/deals']]
   return <><Head title="Today" />
-    <ul className="queue">{queue.map(([n, label, href]) => <li key={label} className={n === 0 ? 'none' : ''}><Link href={href}><strong>{n}</strong> {n === 1 ? label.replace(/^(accounts)|(applications|leads|messages|deals)$/, (w) => w.slice(0, -1)) : label}</Link></li>)}</ul>
-    <section><h2>To do</h2><Todo tasks={tasks} base="/desk/tasks" hrefOf={(t) => (t.account_org_id ? `/desk/${t.account_kind === 'supplier' ? 'suppliers' : 'organizations'}/${t.account_org_id}` : t.opportunity_id ? `/desk/deals/${t.opportunity_id}` : PLACE[t.kind] ?? '/desk/leads')} /><AddTask path="/desk/tasks" team={team} /></section>
+    <ul className="queue">{queue.map(([n, label, href]) => <li key={label} className={n === 0 ? 'none' : ''}><Link href={href}><strong>{n}</strong> {n === 1 ? label.replace(/^(accounts)|(applications|leads|deals)$|^customers|^messages/, (w) => w.slice(0, -1)) : label}</Link></li>)}</ul>
+    <section><h2>To do</h2><Todo tasks={tasks} base="/desk/tasks" hrefOf={(t) => (t.kind === 'answer_customer' || t.dedupe_key.startsWith('message:') ? (t.kind === 'answer_customer' ? `/desk/messages/${t.dedupe_key.split(':')[1]}` : '/desk/messages') : t.dedupe_key.startsWith('ticket-message:') ? '/desk/support' : t.account_org_id ? `/desk/${t.account_kind === 'supplier' ? 'suppliers' : 'organizations'}/${t.account_org_id}` : t.opportunity_id ? `/desk/deals/${t.opportunity_id}` : PLACE[t.kind] ?? '/desk/leads')} /><AddTask path="/desk/tasks" team={team} /></section>
     <section><h2>Money held</h2><Balances rows={money} /></section></>
 }
 function Balances({ rows }: { rows: Row[] }) {

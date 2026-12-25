@@ -10,11 +10,11 @@ import { NavLink } from './nav.tsx'
 
 type Item = [href: string, label: string, needs?: string]
 const NAV: Record<Me['kind'], Item[][]> = {
-  partner: [[['/partner', 'Today'], ['/partner/tasks', 'Tasks']], [['/partner/products', 'Products'], ['/partner/training', 'Training']], [['/partner/customers', 'My customers', 'leads'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals']],
+  partner: [[['/partner', 'Today'], ['/partner/tasks', 'Tasks'], ['/partner/messages', 'Messages', 'deals']], [['/partner/products', 'Products'], ['/partner/training', 'Training']], [['/partner/customers', 'My customers', 'leads'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals']],
     [['/partner/earnings', 'Earnings', 'money'], ['/partner/insights', 'Results', 'insights']], [['/partner/support', 'Support', 'support'], ['/partner/team', 'Team'], ['/partner/account', 'Account']]],
-  customer: [[['/my', 'Overview'], ['/my/ask', 'Ask or get a quote']], [['/#products', 'All products'], ['/my/saved', 'Saved products']], [['/my/company', 'Company and team']]],
+  customer: [[['/my', 'Overview'], ['/my/messages', 'Messages'], ['/my/ask', 'Ask or get a quote']], [['/#products', 'All products'], ['/my/saved', 'Saved products']], [['/my/company', 'Company and team']]],
   platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/training', 'Training']], [['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Demos'], ['/desk/quotes', 'Quotes']],
-    [['/desk/messages', 'Held messages'], ['/desk/support', 'Support']], [['/desk/sales', 'Sales and profit'], ['/desk/money', 'Money'], ['/desk/insights', 'Results']], [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
+    [['/desk/messages', 'Messages'], ['/desk/support', 'Support']], [['/desk/sales', 'Sales and profit'], ['/desk/money', 'Money'], ['/desk/insights', 'Results']], [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
 }
 
 export async function Shell({ kind, children }: { kind: Me['kind']; children: ReactNode }) {
@@ -99,16 +99,23 @@ export function Timeline({ events }: { events: Row[] }) {
     <li key={e.id}><time dateTime={e.at}>{moment(e.at)}</time><div><span>{e.summary}</span><small>{e.actor}{e.customer_name ? `, ${e.customer_name}` : ''}</small></div></li>))}</ol>
 }
 
-export function Thread({ messages, base, hint }: { messages: Row[]; base: string; hint: string }) {
+/** Messages with a box to answer. `to` is sent along when the same place holds two conversations. */
+export function Thread({ messages, path, title = 'Conversation', field = 'Message', hint, to, empty = 'No messages yet.', children }: { messages: Row[]; path?: string; title?: string; field?: string; hint?: string; to?: 'customer' | 'team'; empty?: string; children?: ReactNode }) {
   return (
-    <section><h2>Conversation</h2>
-      {messages.length === 0 && <Empty>No messages yet.</Empty>}
+    <section><h2>{title}</h2>{children}
+      {messages.length === 0 && <Empty>{empty}</Empty>}
       <ul className="thread">{messages.map((m) => (
-        <li key={m.id} className={m.mine ? 'mine' : ''}><small>{m.sender}, {moment(m.created_at)}</small><p>{m.body}</p>
-          {m.status !== 'delivered' && <Status v={m.status} label={m.status === 'held' ? 'Held for review' : 'Not delivered'} />}</li>))}</ul>
-      <Form to={{ path: `${base}/messages`, done: 'Sent' }} submit="Send message"><Field label="Message" hint={hint} wide><textarea name="body" rows={3} required /></Field></Form>
+        <li key={m.id} className={m.mine ? 'mine' : ''}><small>{m.sender}, {moment(m.created_at)}{m.via === 'email' && ', by email'}</small><p className="pre">{m.body}</p>
+          {m.status && m.status !== 'delivered' && <Status v={m.status} label={m.status === 'held' ? 'Held for review' : 'Not delivered'} />}</li>))}</ul>
+      {path && <Form to={{ path, done: 'Sent' }} submit="Send message">{to && <input type="hidden" name="to" value={to} />}<Field label={field} hint={hint} wide><textarea name="body" rows={3} required /></Field></Form>}
     </section>
   )
+}
+
+/** One line per conversation, the newest first. New ones stand out. */
+export function Inbox({ items, base, note, empty }: { items: Row[]; base: string; note?: (c: Row) => ReactNode; empty: string }) {
+  if (items.length === 0) return <Empty>{empty}</Empty>
+  return <ul className="inbox">{items.map((c) => <li key={c.id} className={c.unread ? 'new' : ''}><Link href={`${base}/${c.id}`}>{c.subject}</Link><time dateTime={c.last_at}>{moment(c.last_at)}</time><p>{c.body && <>{c.mine ? 'You' : c.sender}: {c.body}</>}</p>{(note || c.unread) && <small>{c.unread && <Status v="new" label="New" />} {note?.(c)}</small>}</li>)}</ul>
 }
 
 export function Activities({ items, base, empty = 'Log your calls and meetings here. Each entry extends your lead protection.' }: { items: Row[]; base: string; empty?: string }) {

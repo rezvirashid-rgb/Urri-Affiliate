@@ -103,6 +103,9 @@ fieldset .check { display: inline-flex; margin: 0.35rem 1.2rem 0 0; }
 .notes { display: grid; gap: 0.9rem; margin-bottom: 0.6rem; } .notes .next { color: var(--good); }
 .terms { display: grid; gap: 0.35rem; } .terms strong { font-family: var(--display); font-size: 1.1rem; margin-right: 0.45rem; }
 
+.inbox li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.15rem 1rem; padding: 0.8rem 0; border-bottom: 1px solid var(--rule); } .inbox .new a { font-weight: 700; }
+.inbox time { font-size: 0.86rem; color: var(--ink-2); } .inbox p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); max-width: none; } .inbox small { grid-column: 1 / -1; }
+
 /* Lists of things to do or choose */
 .todo li { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.6rem 0; border-bottom: 1px solid var(--rule); }
 .todo small { white-space: nowrap; } .late { color: var(--bad); font-weight: 600; }

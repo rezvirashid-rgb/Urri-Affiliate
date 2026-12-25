@@ -26,7 +26,8 @@ erDiagram
   commission_policies ||--o{ leads : "terms fixed at registration"
   leads ||--o| opportunities : becomes
   opportunities ||--o{ opportunity_shares : "is shared by"
-  opportunities ||--o{ messages : has
+  conversations ||--o{ messages : has
+  opportunities |o--o{ conversations : "has one with the customer, one with the team"
   opportunities ||--o{ activities : has
   opportunities ||--o| entitlements : "earns when won"
   entitlements ||--o{ entitlement_shares : "fixed split"
@@ -47,6 +48,7 @@ erDiagram
   prospects ||--o{ prospect_contacts : has
   referral_links ||--o{ enquiries : brings
   enquiries |o--o| prospects : "becomes"
+  enquiries |o--o| conversations : starts
   prospects |o--o{ leads : "is registered as"
   products ||--o{ product_options : offers
   products ||--o{ content_items : "is explained by"
@@ -62,6 +64,8 @@ erDiagram
   customers ||--o{ consents : decides
   tickets ||--o{ ticket_messages : contains
 ```
+
+A conversation of kind `customer` is read by the customer, their partner and the desk. One of kind `team` is read by the partner and the desk only. `inbound_emails` keeps every arriving email and what became of it.
 
 A customer account is an organization of kind `customer`. It is not tied to one `customers` row: confirmed email addresses decide which deals it opens.
 

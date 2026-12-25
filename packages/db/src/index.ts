@@ -10,7 +10,7 @@ const ROLES = ['app_system', 'app_partner', 'app_supplier', 'app_customer'] as c
 
 export type Row = Record<string, any>
 export type Audience =
-  | { as: 'system' }
+  | { as: 'system'; userId?: string }
   | { as: 'partner'; orgId: string; userId?: string }
   | { as: 'customer'; orderId?: string; customerId?: string; partnerId?: string; accountId?: string }
 

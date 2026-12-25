@@ -80,12 +80,12 @@ test('a sale goes from a new product to payout, and the supplier stays hidden', 
   await desk.getByRole('heading', { level: 1, name: 'Harbour Hotels' }).waitFor()
 
   // The desk answers inside the deal
-  await desk.getByLabel('Message').fill('Setup takes two days.')
-  await desk.getByRole('button', { name: 'Send message' }).click()
-  await expect(desk.locator('.thread')).toContainText('Setup takes two days.')
+  await desk.getByLabel('Message to the partner').fill('Setup takes two days.')
+  await desk.locator('section').filter({ has: desk.getByRole('heading', { name: 'With the partner' }) }).getByRole('button', { name: 'Send message' }).click()
+  await expect(desk.locator('.thread').last()).toContainText('Setup takes two days.')
   await rafi.goto('/partner/deals')
   await rafi.getByRole('link', { name: 'Harbour Hotels' }).click()
-  await expect(rafi.locator('.thread')).toContainText('Setup takes two days.')
+  await expect(rafi.locator('.thread').last()).toContainText('Setup takes two days.')
   await rafi.getByText('Move to qualified').click()
   await rafi.getByLabel('Need and budget').fill('Budget agreed')
   await rafi.getByRole('button', { name: 'Move' }).first().click()

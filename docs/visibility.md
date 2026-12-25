@@ -10,6 +10,8 @@
 | Customer name, needs and contact | Own deals | Itself | Yes |
 | That a customer is already with another partner or with us | No, only "under review" | No | Yes |
 | Selling price | Yes | Yes | Yes |
+| Messages between customer, partner and desk | Own customers | Own | Yes |
+| Messages between partner and desk | Own, and deals it contributes to | No | Yes |
 | Private notes on a deal | Its own team's | No | Its own team's |
 | Fraud signs on a lead, holder of an exclusive area | No | No | Yes |
 | Payout account number | Last 4 digits of its own | No | Finance and admin, logged |
@@ -22,7 +24,7 @@ Suppliers see nothing, because they have no account.
 1. **Views without the fields.** The partner and customer views have no column for a hidden supplier, purchase cost or margin.
 2. **Separate database roles.** A partner request cannot read another table, even with a coding mistake in the query.
 3. **Default deny.** Row-level security returns nothing if someone later grants an outside role access to a table.
-4. **Screening of support replies.** A reply that would carry a hidden supplier's name between a partner and a customer waits for the desk. The desk edits, delivers or blocks it. Partner messages to the desk are delivered at once, because only the desk reads them.
+4. **Screening of messages.** A message, first question or support reply that would carry a hidden supplier's name between a partner and a customer waits for the desk, also when it arrives by email. The desk edits, delivers or blocks it. Partner messages to the desk are delivered at once, because only the desk reads them.
 5. **Text checks on staff input.** A product description or a message to a partner that names the hidden supplier is refused.
 6. **Checks on files.** A partner's file for a customer waits for the desk when the supplier is hidden. Only the desk adds sales material, and its text is checked.
 7. **The assistant reads as the partner.** It uses the partner's own views, and its draft is checked for the supplier's name before it is shown.

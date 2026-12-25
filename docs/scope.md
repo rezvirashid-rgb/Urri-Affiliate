@@ -28,7 +28,7 @@ The platform is always the seller or authorised reseller. The owner adds every p
 | 6 Quotes and orders | Options, discounts, approval, versions, acceptance by name, printable quote and invoice, documents | Certified e-signature |
 | 7 Commission and payouts | Every commission type in the brief, shares, ledger, statements, tax kept back, limits, requests, chargebacks | Real gateways, automatic bank payouts, bank statement matching |
 | 8 Customer portal | Account with a team and saved products, or a private link without one. Questions, quotes, orders, invoices, onboarding, demos, support, documents, ratings, contact choices, referring others | |
-| 9 Communication | Screened messages, notes with mentions, notifications, email texts, webhooks, click to email, call or WhatsApp | Automatic WhatsApp and SMS, video calls |
+| 9 Communication | One inbox each for customers, partners and the desk, answers by email, screened messages, notes with mentions, notifications, email texts, webhooks, click to email, call or WhatsApp | A real receiving mail service, attachments by email, automatic WhatsApp and SMS, video calls |
 | 10 Enablement | Sales material with a hidden-name check, courses, tests, certificates, referral pages, QR codes | Video hosting |
 | 11 Analytics | Results for the owner and partners, forecast, renewals, customer health, demand, winning patterns, spreadsheets | Prediction by machine learning |
 | 12 Governance | Verification, plans, tax rates, categories, disputes, one appeal, fraud signs, held messages, audit log | |
@@ -42,13 +42,14 @@ An AI sales assistant drafts emails, answers and next steps for partners once an
 | A product tied to one supplier is fragile | The product is separate from the private purchase price behind it, so a supplier can be replaced | Built |
 | Names leak through files, links and demos | A checklist must be completed before a platform-branded product is published | Built, relies on staff |
 | A coding mistake could expose the supplier | Partners and customers read from separate database views without supplier fields | Built |
-| Relaying every message by hand will not scale | Text from the desk that names a hidden supplier is refused. Support replies and files that may reveal one wait for review | Built |
+| Relaying every message by hand will not scale | Customer and partner write to each other directly. Only a text that names a hidden supplier waits. The same text from the desk is refused | Built |
 | A customer may be approached directly at renewal | Cancellations and unpaid renewals create a check for the desk | Built |
 | A quote by email is easy to dispute | The customer accepts with name, role, time, internet address and a fingerprint of the terms | Built |
 | Paying early leaves the platform carrying refunds | Money is released after payment, delivery and a refund period | Built |
 | A price could sell at a loss | A margin guard blocks it unless finance or an admin gives a reason | Built |
 | A stranger could register with a customer's address | Orders appear only after the address is confirmed from inside the same account. A new password by email ends every other session | Built |
 | A customer who came through a partner returns alone | The link is remembered for 90 days, and the account stays with that partner | Built |
+| Anyone can write an email in someone else's name | It is posted only if the sender's domain is proven and the sender belongs to the conversation. Otherwise it waits for the desk | Built |
 | Two partners register the same customer | Both see "under review". Only the desk sees the conflict | Built |
 | Industries sell differently | Four workflow templates share fixed stage types | Built |
 | "Lifetime Revenue Rights" can read as an investment | Renamed to revenue entitlement: contractual, not transferable, with clear end conditions | Built |

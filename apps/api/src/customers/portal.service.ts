@@ -7,7 +7,7 @@ import { Clock, Db, must, NotFound, recordEvent, RuleError } from '../shared/cor
 import type { PortalKey } from '../shared/http.ts'
 
 /** Someone with a private link for one partner's sales, or a signed-in customer who sees the deals made with their own address. */
-export interface Visitor { customerId?: string; partnerId?: string; accountId?: string }
+export interface Visitor { customerId?: string; partnerId?: string; accountId?: string; userId?: string; userName?: string }
 export interface Relation { customerId: string; partnerId: string }
 export const CHANNELS = ['email', 'phone', 'whatsapp'] as const
 
@@ -20,7 +20,7 @@ export class PortalService {
     if (token === 'me') {
       const me = session ? await this.identity.actorFor(session) : undefined
       if (me?.kind !== 'customer') throw new UnauthorizedException('Please sign in')
-      return { accountId: me.orgId }
+      return { accountId: me.orgId, userId: me.userId, userName: me.userName }
     }
     const l = await this.db.system((tx) => tx.row(`SELECT customer_id, partner_org_id FROM core.customer_links WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $2`, [hashToken(token), this.clock.now()]))
     if (!l) throw new NotFound('Page')

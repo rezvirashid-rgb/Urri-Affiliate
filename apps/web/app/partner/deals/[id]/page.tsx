@@ -14,7 +14,8 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
       <div>
         <Demos deal={d} demos={demos} side="partner" act={act} slots={slots} />
         <Quotes deal={d} quotes={quotes} side="partner" act={act} offer={offer && { ...offer, pricing_model: 'share' }} options={options} />
-        <Thread messages={messages} base={base} hint="Keep phone numbers, emails and links out of messages. They are held for a check." />
+        {d.mine && <Thread title="With the customer" field="Message to the customer" to="customer" path={act ? `${base}/messages` : undefined} hint="Sent by email as well. Our team can read and join." messages={messages.filter((m: Row) => m.kind === 'customer')} />}
+        <Thread title="With our team" field="Message to our team" to="team" path={act ? `${base}/messages` : undefined} hint="The customer never sees this." messages={messages.filter((m: Row) => m.kind === 'team')} />
         <Files deal={d} files={files} side="partner" act={act} />
         <section><h2>Your earnings on this deal</h2><Table cols={['Invoice', 'Why', 'Status', { label: 'Amount', num: true }]} empty="Your share appears here when the customer pays." rows={earnings.map((y: Row) => [y.invoice_ref, y.explanation, <Status key="s" v={y.status} />, <Money key="m" v={y.amount_minor} c={y.currency} />])} />
           {e && <><p>You keep the right to these payments from this customer, under the terms fixed on {day(e.created_at)}.</p><Terms components={e.components} currency={e.currency} /></>}</section>

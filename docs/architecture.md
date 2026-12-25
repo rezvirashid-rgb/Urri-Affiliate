@@ -22,8 +22,9 @@ flowchart LR
 | `apps/api/admin` | Staff, plans, tax rates, categories, sales processes, email texts |
 | `apps/api/catalogue` | Suppliers, purchase prices, products, spreadsheet import, prices, commission policies, partnerships, supplier replacement, listing details, options, exclusivity, sales material, courses |
 | `apps/api/crm` | A partner's own customers, contacts, referral links, enquiries |
+| `apps/api/conversations` | Messages between customer, partner and desk, held texts, arriving email |
 | `apps/api/leads` | Registration, duplicate check, score, warnings, decision |
-| `apps/api/pipeline` | Stages, activities, messages, shares, demos |
+| `apps/api/pipeline` | Stages, activities, shares, demos |
 | `apps/api/billing` | Quotes, orders, invoices, payments, refunds, chargebacks, ledger, plan fees, payouts |
 | `apps/api/customers` | Private customer links, customer accounts, and everything a customer can do in both |
 | `apps/api/support` | Support requests, disputes and appeals |
@@ -40,6 +41,19 @@ flowchart LR
 ## Work that happens with time
 
 Once a minute the API issues due invoices and plan fees, releases money, ends lead protection and old quotes, sends reminders for demos, renewals and quiet deals, and escalates overdue tasks and support requests. A database lock allows one run at a time, and a repeated run changes nothing. Emails and webhooks wait in an `outbox` table and are retried with growing pauses ([ADR 4](adr/0004-no-job-queue-yet.md)).
+
+## Email in both directions
+
+Every message is also sent by email, with the whole text and an answer address that holds the conversation's key. A receiving service posts each arriving email to `POST /webhooks/email`. The API then checks, in this order:
+
+1. The signature and the time of the notification. A wrong or old one is refused.
+2. Whether the email was already received, or is an automatic answer. Then nothing is posted.
+3. Whether the sender's domain is proven (DMARC, or a DKIM signature from the same domain).
+4. Whether the sender belongs to the conversation: its contact person or a confirmed colleague, the partner's sales staff, or the platform's staff.
+
+Whatever fails step 3 or 4 waits under Messages for the desk, which adds or dismisses it. An email without a key goes to the sender's only conversation, or starts a new one that the desk turns into an enquiry. Quoted text is cut off, and attachments are counted but not kept.
+
+`conversations/mail.ts` holds the interface for receiving services and one plain signed format. A real service needs its own small class, or a script that forwards in this format.
 
 ## Events
 

@@ -11,9 +11,10 @@ sequenceDiagram
   P->>D: Apply to sell, accept agreement
   D->>P: Approve
   U->>P: Ask through the partner's referral page
+  P->>U: Write to each other, in the platform or by email
   P->>D: Register lead with the customer's consent
   D->>P: Accept, deal opens
-  D->>P: Messages in the deal
+  D->>P: Read and join, or write to the partner alone
   P->>D: Ask for a demo
   D->>P: Set the time and the link
   P->>D: Prepare a quote

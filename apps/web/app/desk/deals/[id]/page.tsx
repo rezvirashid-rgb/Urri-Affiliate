@@ -1,6 +1,7 @@
 import { DealTasks, Demos, Files, Private, Quotes } from '@/components/deal.tsx'
 import { Field, Form, Open } from '@/components/form.tsx'
 import { Activities, countryName, day, DealFacts, Head, Money, Orders, StageForms, Status, Steps, Table, Terms, Thread, Timeline, Track } from '@/components/ui.tsx'
+import { forDesk } from '@/components/talk.ts'
 import { load, type Row } from '@/lib/api.ts'
 
 export default async function Deal({ params }: { params: Promise<{ id: string }> }) {
@@ -9,6 +10,7 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
   const quantity = <><Field label="Quantity"><input name="quantity:int" type="number" min={1} defaultValue={1} required /></Field><Field label="Tax rate, %" hint="Added on top of the price"><input name="taxBps:percent" inputMode="decimal" defaultValue="0" required /></Field></>
   const extra = products.filter((p: Row) => p.status === 'published')
   const closed = d.stage_type === 'won' || d.stage_type === 'lost'
+  const talk = (kind: string) => messages.filter((m: Row) => m.kind === kind).map(forDesk)
   return <>
     <Head title={d.customer_name}>{`${d.product_name}, ${d.ref}. Sold by ${d.direct ? 'your own team' : d.partner_name}, bought from ${d.supplier_name}.`}</Head>
     <Track workflow={d.workflow} at={d.stage_key} />
@@ -31,7 +33,8 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
         <Demos deal={d} demos={demos} side="platform" act />
         <Quotes deal={d} quotes={quotes} side="platform" act offer={offer} options={options} />
         <Files deal={d} files={files} side="platform" act />
-        {!d.direct && <Thread base={base} hint="The partner sees this message." messages={messages.map((m: Row) => ({ ...m, mine: m.sender_kind === 'platform', sender: `${m.sender}, ${m.sender_org}`, body: m.released_body && m.released_body !== m.body ? `${m.released_body}\n(edited before delivery)` : m.body }))} />}
+        <Thread title="With the customer" field="Message to the customer" to="customer" path={`${base}/messages`} hint={d.direct ? 'The customer also gets it by email.' : 'The customer and the partner read this. The customer also gets it by email.'} messages={talk('customer')} />
+        {(!d.direct || talk('team').length > 0) && <Thread title="With the partner" field="Message to the partner" to="team" path={`${base}/messages`} hint="The customer never sees this." messages={talk('team')} />}
         <Activities items={activities} base={base} empty="Log your calls and meetings here." />
       </div>
       <div>

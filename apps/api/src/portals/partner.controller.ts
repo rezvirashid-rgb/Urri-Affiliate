@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { CatalogueService } from '../catalogue/catalogue.service.ts'
 import { EnablementService } from '../catalogue/enablement.service.ts'
 import { filterChoices, Search, type SearchInput, searchProducts } from '../catalogue/search.ts'
+import { ConversationsService } from '../conversations/conversations.service.ts'
 import { CrmService } from '../crm/crm.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
@@ -13,6 +14,8 @@ import { amount, Audience, Can, country, day, email, Id, Input, Me, optionalText
 export const Stage = z.object({ to: text(60), evidence: z.record(z.string(), z.string().max(2000)).default({}), exceptionReason: optionalText(500) })
 export const Activity = z.object({ kind: z.enum(['call', 'email', 'whatsapp', 'meeting', 'demo', 'visit', 'proposal', 'feedback', 'negotiation', 'objection', 'note']), summary: text(), nextStep: optionalText(500), occurredAt: z.iso.datetime({ offset: true }).optional() })
 export const Message = z.object({ body: text(5000) })
+/** `team` stays between the partner and the desk. */
+export const DealMessage = Message.extend({ to: z.enum(['customer', 'team']).default('team') })
 const Apply = z.object({ agreementVersion: z.number().int(), pitch: optionalText() })
 export const Lead = z.object({
   productId: uuid, companyName: text(200), country, website: optionalText(200), regNo: optionalText(60), contactName: text(120),
@@ -33,7 +36,7 @@ const ReferralLink = z.object({ productId: uuid, campaign: text(80), headline: o
 @Audience('partner') @Controller('partner')
 export class PartnerController {
   constructor(@Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
-    @Inject(EnablementService) private enablement: EnablementService, @Inject(CrmService) private crm: CrmService) {}
+    @Inject(EnablementService) private enablement: EnablementService, @Inject(CrmService) private crm: CrmService, @Inject(ConversationsService) private talks: ConversationsService) {}
   private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, work) }
 
   @Get('home') home(@Me() me: Actor) {
@@ -77,6 +80,7 @@ export class PartnerController {
       prospect: await must(tx.row(`SELECT * FROM partner_api.prospects WHERE id = $1`, [id]), 'Customer'), contacts: await tx.rows(`SELECT * FROM partner_api.prospect_contacts WHERE prospect_id = $1 ORDER BY name`, [id]),
       leads: await tx.rows(`SELECT * FROM partner_api.leads WHERE prospect_id = $1 ORDER BY submitted_at DESC`, [id]), tasks: await tx.rows(`SELECT * FROM partner_api.tasks WHERE prospect_id = $1 ORDER BY due_at`, [id]),
       products: await tx.rows(`SELECT id, name, currency, countries FROM partner_api.products WHERE partnership_status = 'approved' ORDER BY name`), team: await tx.rows(`SELECT id, name FROM partner_api.team ORDER BY name`),
+      conversations: await tx.rows(`SELECT id, subject, last_at, unread FROM partner_api.conversations WHERE prospect_id = $1 ORDER BY last_at DESC`, [id]),
     }))
   }
   @Post('prospects') @Can('leads') addProspect(@Me() me: Actor, @Input(Prospect) b: z.infer<typeof Prospect>) { return this.crm.saveProspect(me, b) }
@@ -110,7 +114,7 @@ export class PartnerController {
     return this.read(me, async (tx) => ({
       deal: await must(tx.row(`SELECT * FROM partner_api.deals WHERE id = $1`, [id]), 'Deal'),
       events: await tx.rows(`SELECT * FROM partner_api.events WHERE opportunity_id = $1 ORDER BY id DESC`, [id]),
-      messages: await tx.rows(`SELECT * FROM partner_api.messages WHERE opportunity_id = $1 ORDER BY created_at`, [id]),
+      messages: await tx.rows(`SELECT * FROM partner_api.messages WHERE opportunity_id = $1 ORDER BY created_at, seq`, [id]),
       activities: await tx.rows(`SELECT * FROM partner_api.activities WHERE opportunity_id = $1 ORDER BY occurred_at DESC`, [id]),
       orders: await tx.rows(`SELECT * FROM partner_api.orders WHERE opportunity_id = $1 ORDER BY ref`, [id]),
       earnings: await tx.rows(`SELECT * FROM partner_api.earnings WHERE opportunity_id = $1 ORDER BY created_at DESC`, [id]),
@@ -129,7 +133,17 @@ export class PartnerController {
   }
   @Post('deals/:id/stage') @Can('deals') @HttpCode(204) stage(@Me() me: Actor, @Id() id: string, @Input(Stage) b: z.infer<typeof Stage>) { return this.pipeline.moveStage(me, id, b.to, b.evidence) }
   @Post('deals/:id/activities') @Can('deals') @HttpCode(204) activity(@Me() me: Actor, @Id() id: string, @Input(Activity) b: z.infer<typeof Activity>) { return this.pipeline.addActivity(me, id, b) }
-  @Post('deals/:id/messages') @Can('deals') message(@Me() me: Actor, @Id() id: string, @Input(Message) b: z.infer<typeof Message>) { return this.pipeline.sendMessage(me, id, b.body) }
+  @Post('deals/:id/messages') @Can('deals') message(@Me() me: Actor, @Id() id: string, @Input(DealMessage) b: z.infer<typeof DealMessage>) { return this.talks.toDeal(me, id, b.to, b.body) }
+
+  @Get('messages') @Can('deals') messages(@Me() me: Actor) {
+    return this.read(me, (tx) => tx.rows(`SELECT c.*, m.body, m.sender, m.mine FROM partner_api.conversations c LEFT JOIN LATERAL (SELECT body, sender, mine FROM partner_api.messages WHERE conversation_id = c.id ORDER BY created_at DESC, seq DESC LIMIT 1) m ON true ORDER BY c.last_at DESC LIMIT 200`))
+  }
+  @Get('messages/:id') @Can('deals') conversation(@Me() me: Actor, @Id() id: string) { return this.talks.oneFor(me, id) }
+  @Post('messages') @Can('deals') startTalk(@Me() me: Actor, @Input(z.object({ subject: text(150), body: text(5000) })) b: { subject: string; body: string }) { return this.talks.start(me, me.orgId, b.subject, b.body) }
+  @Post('messages/:id') @Can('deals') async answer(@Me() me: Actor, @Id() id: string, @Input(Message) b: z.infer<typeof Message>) {
+    await must(this.read(me, (tx) => tx.row(`SELECT 1 FROM partner_api.conversations WHERE id = $1`, [id])), 'Conversation')
+    return this.talks.post(me, id, b.body)
+  }
 
   @Get('earnings') @Can('money') earnings(@Me() me: Actor) {
     return this.read(me, async (tx) => ({ totals: await this.totals(tx), items: await tx.rows(`SELECT * FROM partner_api.earnings ORDER BY created_at DESC, id LIMIT 500`), payouts: await tx.rows(`SELECT * FROM partner_api.payouts ORDER BY created_at DESC`) }))

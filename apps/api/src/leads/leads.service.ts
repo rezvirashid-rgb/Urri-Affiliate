@@ -3,6 +3,7 @@ import { addBusinessDays, addDays, canMoveLead, type CustomerKeys, customerKeys,
 import { Inject, Injectable } from '@nestjs/common'
 import { assertHidden } from '../catalogue/catalogue.service.ts'
 import { money } from '../catalogue/policy.ts'
+import { followToDeal } from '../conversations/follow.ts'
 import { type Actor, Clock, closeTask, Db, HOUSE, must, openTask, recordEvent, requireActive, RuleError, setting } from '../shared/core.ts'
 
 /** The entity that sells to this country. The order, its invoices and its payouts all belong to it. */
@@ -168,6 +169,7 @@ export class LeadsService {
         const above = await tx.row(`SELECT o.lead_partner_id, o.override_bps FROM core.organizations o JOIN core.organizations l ON l.id = o.lead_partner_id AND l.status = 'active' JOIN core.products p ON p.id = $2 AND p.allow_sub_partners WHERE o.id = $1 AND o.override_bps > 0`, [lead.partner_org_id, lead.product_id])
         await tx.rows(`INSERT INTO core.opportunity_shares (opportunity_id, partner_org_id, role, share_bps) VALUES ($1, $2, 'Lead owner', $3)`, [deal.id, lead.partner_org_id, 10_000 - (above?.override_bps ?? 0)])
         if (above) await tx.rows(`INSERT INTO core.opportunity_shares (opportunity_id, partner_org_id, role, share_bps) VALUES ($1, $2, 'Lead partner', $3)`, [deal.id, above.lead_partner_id, above.override_bps])
+        await followToDeal(tx, lead, deal.id)
         await this.touch(tx, leadId)
         await recordEvent(tx, actor, { type: 'deal.opened', subject: ['deal', deal.id], opportunityId: deal.id, partnerOrgId: lead.partner_org_id, supplierOrgId: p.supplier_org_id, visibleTo: ['partner'], summary: `Lead ${lead.ref} accepted, deal ${deal.ref} opened` })
       } else {

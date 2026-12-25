@@ -52,6 +52,8 @@ For a real installation use `pnpm db:migrate`, then `pnpm db:setup` with `ADMIN_
 | `SECRETS_KEY` | API. 32 random bytes in base64. Encrypts payout accounts. Production does not store them without it | fixed development key |
 | `APP_URL` | API. Public address of the website, used in links and emails | http://localhost:3000 |
 | `SMTP_URL`, `MAIL_FROM` | API. Mail server and sender. Without them, emails wait in the `outbox` table | not set |
+| `INBOUND_ADDRESS` | API. Address people write to, for example hello@example.com. Answers go to hello+key@example.com. Without it, emails offer no answer by email | not set |
+| `INBOUND_SECRET` | API. Checks the signature of arriving emails, see [email in both directions](docs/architecture.md#email-in-both-directions) | random |
 | `MEETING_BASE_URL` | API. Start of automatic links for online demos, for example a Jitsi server | not set, staff paste a link |
 | `ANTHROPIC_API_KEY` | API. Turns on the sales assistant | not set, assistant hidden |
 | `ASSISTANT_MODEL` | API. Claude model for the assistant | set in `assistant.service.ts` |

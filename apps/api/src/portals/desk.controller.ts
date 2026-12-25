@@ -14,7 +14,7 @@ import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
 import { type Actor, Db, must, setting } from '../shared/core.ts'
 import { amount, Audience, bps, currency, Id, Input, Me, optionalText, Roles, text, uuid } from '../shared/http.ts'
-import { Activity, Lead, Message, Stage } from './partner.controller.ts'
+import { Activity, Lead, Stage } from './partner.controller.ts'
 
 const Reason = z.object({ reason: text() })
 export const Supply = z.object({
@@ -54,7 +54,7 @@ export class DeskController {
       team: await tx.rows(`SELECT u.id, u.name FROM core.memberships m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id WHERE o.kind = 'platform' ORDER BY u.name`),
       counts: await tx.row(`SELECT (SELECT count(*)::int FROM core.organizations WHERE kind = 'partner' AND status = 'pending') AS pending_orgs,
         (SELECT count(*)::int FROM core.partnerships WHERE status = 'applied') AS pending_partnerships, (SELECT count(*)::int FROM core.leads WHERE status IN ('submitted', 'info_requested')) AS open_leads,
-        (SELECT count(*)::int FROM core.messages WHERE status = 'held') AS held_messages, (SELECT count(*)::int FROM core.opportunities WHERE stage_type NOT IN ('won', 'lost')) AS active_deals`),
+        (SELECT count(*)::int FROM core.messages WHERE status = 'held') + (SELECT count(*)::int FROM core.inbound_emails WHERE status = 'waiting') AS held_messages, (SELECT count(*)::int FROM core.tasks WHERE status = 'open' AND kind = 'answer_customer') AS to_answer, (SELECT count(*)::int FROM core.opportunities WHERE stage_type NOT IN ('won', 'lost')) AS active_deals`),
       money: await this.balances(tx),
     }))
   }
@@ -122,7 +122,7 @@ export class DeskController {
       shares: await tx.rows(`SELECT s.*, o.name FROM core.opportunity_shares s JOIN core.organizations o ON o.id = s.partner_org_id WHERE opportunity_id = $1 ORDER BY share_bps DESC`, [id]),
       partners: await tx.rows(`SELECT id, name FROM core.organizations WHERE kind = 'partner' AND status = 'active' AND (id <> core.house() OR id IN (SELECT partner_org_id FROM core.opportunities WHERE id = $1)) ORDER BY name`, [id]),
       events: await tx.rows(`SELECT e.id, e.at, e.type, e.summary, e.actor_kind, e.details, coalesce(u.name, initcap(e.actor_kind)) AS actor, o.name AS actor_org FROM core.domain_events e LEFT JOIN core.users u ON u.id = e.actor_user_id LEFT JOIN core.organizations o ON o.id = e.actor_org_id WHERE e.opportunity_id = $1 ORDER BY e.id DESC`, [id]),
-      messages: await tx.rows(`SELECT m.id, m.sender_kind, m.body, m.released_body, m.status, m.findings, m.created_at, u.name AS sender, o.name AS sender_org FROM core.messages m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id WHERE opportunity_id = $1 ORDER BY m.created_at`, [id]),
+      messages: await tx.rows(`SELECT m.id, c.kind, m.via, m.sender_kind, m.body, m.released_body, m.status, m.findings, m.created_at, coalesce(m.sender_name, u.name) AS sender, o.name AS sender_org FROM core.messages m JOIN core.conversations c ON c.id = m.conversation_id LEFT JOIN core.users u ON u.id = m.user_id LEFT JOIN core.organizations o ON o.id = m.org_id WHERE opportunity_id = $1 ORDER BY m.created_at, m.seq`, [id]),
       activities: await tx.rows(`SELECT a.id, a.kind, a.summary, a.next_step, a.occurred_at, u.name AS author, o.name AS org FROM core.activities a JOIN core.users u ON u.id = a.user_id JOIN core.organizations o ON o.id = a.org_id WHERE opportunity_id = $1 ORDER BY occurred_at DESC`, [id]),
       orders: await tx.rows(`SELECT o.id, o.ref, o.kind, o.billing, o.currency, o.quantity, o.tax_bps, o.status, o.delivered_at, o.periods_billed, o.cancel_reason, p.name AS product_name, e.name AS entity_name FROM core.orders o JOIN core.products p ON p.id = o.product_id JOIN core.legal_entities e ON e.id = o.entity_id WHERE opportunity_id = $1 ORDER BY o.created_at`, [id]),
       invoices: await tx.rows(`SELECT i.*, o.ref AS order_ref FROM core.invoices i JOIN core.orders o ON o.id = i.order_id WHERE o.opportunity_id = $1 ORDER BY i.created_at DESC`, [id]),
@@ -140,7 +140,6 @@ export class DeskController {
   }
   @Post('deals/:id/stage') @HttpCode(204) stage(@Me() me: Actor, @Id() id: string, @Input(Stage) b: z.infer<typeof Stage>) { return this.pipeline.moveStage(me, id, b.to, b.evidence, b.exceptionReason) }
   @Post('deals/:id/activities') @HttpCode(204) activity(@Me() me: Actor, @Id() id: string, @Input(Activity) b: z.infer<typeof Activity>) { return this.pipeline.addActivity(me, id, b) }
-  @Post('deals/:id/messages') message(@Me() me: Actor, @Id() id: string, @Input(Message) b: z.infer<typeof Message>) { return this.pipeline.sendMessage(me, id, b.body) }
   @Put('deals/:id/shares') @HttpCode(204) shares(@Me() me: Actor, @Id() id: string, @Input(Shares) b: z.infer<typeof Shares>) { return this.pipeline.setShares(me, id, b.shares, b.reason) }
   @Post('deals/:id/win') win(@Me() me: Actor, @Id() id: string, @Input(Win) b: z.infer<typeof Win>) { return this.orders.win(me, id, b) }
   @Post('deals/:id/orders') addOrder(@Me() me: Actor, @Id() id: string, @Input(MoreOrder) b: z.infer<typeof MoreOrder>) { return this.orders.addOrder(me, id, b) }
@@ -159,18 +158,11 @@ export class DeskController {
   @Post('quotes/:id/decision') @HttpCode(204) decideQuote(@Me() me: Actor, @Id() id: string, @Input(QuoteDecision) b: z.infer<typeof QuoteDecision>) { return this.quotes.decide(me, id, b) }
   @Get('enquiries') enquiries() {
     return this.read(async (tx) => ({
-      enquiries: await tx.rows(`SELECT e.*, p.name AS product_name, o.name AS partner_name, c.name AS referred_by, l.campaign FROM core.enquiries e JOIN core.products p ON p.id = e.product_id LEFT JOIN core.organizations o ON o.id = e.partner_org_id LEFT JOIN core.customers c ON c.id = e.referred_by_customer_id LEFT JOIN core.referral_links l ON l.id = e.link_id ORDER BY e.partner_org_id IS NULL DESC, e.created_at DESC LIMIT 200`),
+      enquiries: await tx.rows(`SELECT e.*, p.name AS product_name, o.name AS partner_name, c.name AS referred_by, l.campaign, t.id AS conversation_id FROM core.enquiries e LEFT JOIN core.conversations t ON t.enquiry_id = e.id JOIN core.products p ON p.id = e.product_id LEFT JOIN core.organizations o ON o.id = e.partner_org_id LEFT JOIN core.customers c ON c.id = e.referred_by_customer_id LEFT JOIN core.referral_links l ON l.id = e.link_id ORDER BY e.partner_org_id IS NULL DESC, e.created_at DESC LIMIT 200`),
       partners: await tx.rows(`SELECT ps.product_id, o.id, o.name, o.country, o.coverage, st.won FROM core.partnerships ps JOIN core.organizations o ON o.id = ps.partner_org_id JOIN core.partner_stats st ON st.partner_org_id = o.id WHERE ps.status = 'approved' AND o.status = 'active' ORDER BY st.won DESC, o.name`),
     }))
   }
   @Post('enquiries/:id/partner') @HttpCode(204) assignEnquiry(@Me() me: Actor, @Id() id: string, @Input(z.object({ partnerOrgId: uuid })) b: { partnerOrgId: string }) { return this.crm.assignEnquiry(me, id, b.partnerOrgId) }
-
-  // Held messages
-  @Get('messages') held() {
-    return this.read((tx) => tx.rows(`SELECT m.id, m.opportunity_id, m.sender_kind, m.body, m.findings, m.created_at, u.name AS sender, o.name AS sender_org, d.ref AS deal_ref, p.name AS product_name, p.brand_mode FROM core.messages m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id JOIN core.opportunities d ON d.id = m.opportunity_id JOIN core.products p ON p.id = d.product_id WHERE m.status = 'held' ORDER BY m.created_at`))
-  }
-  @Post('messages/:id/release') @HttpCode(204) release(@Me() me: Actor, @Id() id: string, @Input(z.object({ body: optionalText(5000) })) b: { body?: string }) { return this.pipeline.reviewMessage(me, id, 'release', b.body) }
-  @Post('messages/:id/block') @HttpCode(204) block(@Me() me: Actor, @Id() id: string) { return this.pipeline.reviewMessage(me, id, 'block') }
 
   // Orders and money
   @Post('orders/:id/delivered') @HttpCode(204) delivered(@Me() me: Actor, @Id() id: string, @Input(z.object({ note: optionalText() })) b: { note?: string }) { return this.orders.confirmDelivery(me, id, b.note) }

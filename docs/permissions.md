@@ -12,7 +12,9 @@
 | Open a direct deal, from an enquiry or for a known customer | | ✓ | ✓ | ✓ |
 | Move a deal | If shared or partner-led | ✓ | ✓ | ✓ |
 | Confirm a win or a delivery | | ✓ | ✓ | ✓ |
-| Review held messages and files | | ✓ | ✓ | ✓ |
+| Write to a customer | Own deals and enquiries | ✓ | ✓ | ✓ |
+| Read and join every conversation | | ✓ | ✓ | ✓ |
+| Review held messages, unplaced emails and files | | ✓ | ✓ | ✓ |
 | Record payments, refunds, holds and payouts | | | ✓ | ✓ |
 | Change rules, allow a regulated country | | | | ✓ |
 

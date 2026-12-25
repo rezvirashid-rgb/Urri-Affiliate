@@ -3,6 +3,8 @@ import type { Request, Response } from 'express'
 import { z } from 'zod'
 import { TestProvider } from '../billing/providers.ts'
 import { filterChoices, Search, type SearchInput, searchProducts } from '../catalogue/search.ts'
+import { SignedMail } from '../conversations/mail.ts'
+import { MailroomService } from '../conversations/mailroom.service.ts'
 import { CrmService } from '../crm/crm.service.ts'
 import { PortalService } from '../customers/portal.service.ts'
 import { FilesService } from '../files/files.service.ts'
@@ -18,7 +20,8 @@ export const Enquiry = z.object({
 /** The public storefront and the page for one order. Reads use the app_customer role. */
 @Public() @Controller()
 export class CustomerController {
-  constructor(@Inject(Db) private db: Db, @Inject(PortalService) private portal: PortalService, @Inject(CrmService) private crm: CrmService, @Inject(FilesService) private files: FilesService, @Inject(TestProvider) private test: TestProvider) {}
+  constructor(@Inject(Db) private db: Db, @Inject(PortalService) private portal: PortalService, @Inject(CrmService) private crm: CrmService, @Inject(FilesService) private files: FilesService, @Inject(TestProvider) private test: TestProvider,
+    @Inject(MailroomService) private mail: MailroomService, @Inject(SignedMail) private signed: SignedMail) {}
 
   @Get('health') async health() { await this.db.system((tx) => tx.row('SELECT 1')); return { ok: true } }
 
@@ -49,7 +52,7 @@ export class CustomerController {
     try { limit(`visit:${ip}:${code}`, 5, 60); await this.crm.visited(code) } catch { /* a visit that is not counted still shows the page */ }
     return page
   }
-  @Post('public/enquiries') enquire(@Ip() ip: string, @Input(Enquiry.extend({ code: optionalText(40) })) b: z.infer<typeof Enquiry> & { code?: string }) { limit(`enquiry:${ip}`, 10, 60); return this.crm.enquire(b.product, b, { code: b.code }) }
+  @Post('public/enquiries') enquire(@Ip() ip: string, @Input(Enquiry.extend({ code: optionalText(40) })) b: z.infer<typeof Enquiry> & { code?: string }) { limit(`enquiry:${ip}`, 10, 60); return this.crm.enquire(b.product, b, { code: b.code }).then(({ ref }) => ({ ref })) }
   /** Product pictures and published brochures only. */
   @Get('public/files/:id') async file(@Id() id: string, @Res() res: Response) {
     const f = await this.files.open(id, () => this.db.run({ as: 'customer' }, (tx) => tx.row(`SELECT 1 AS ok WHERE EXISTS (SELECT 1 FROM customer_api.products WHERE image_file_id = $1) OR EXISTS (SELECT 1 FROM customer_api.content WHERE file_id = $1)`, [id])))
@@ -67,6 +70,7 @@ export class CustomerController {
     const orderId = await this.orderFor(token)
     return this.portal.pay(await must(this.db.run({ as: 'customer', orderId }, (tx) => tx.row(`SELECT * FROM customer_api.invoices WHERE id = $1`, [id])), 'Invoice'))
   }
+  @Post('webhooks/email') @HttpCode(200) email(@Req() req: RawBodyRequest<Request>) { return this.mail.receive(this.signed, req.rawBody ?? Buffer.alloc(0), req.headers) }
   @Post('webhooks/test') @HttpCode(200) webhook(@Req() req: RawBodyRequest<Request>) { return this.portal.accept(req.rawBody ?? Buffer.alloc(0), req.headers) }
 
   private async orderFor(token: string): Promise<string> {

@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { PURPOSES, when } from '@/components/deal.tsx'
 import { Field, Form, Open } from '@/components/form.tsx'
 import { Enquire } from '@/components/front.tsx'
-import { amountOf, billing, Choices, day, Empty, Head, Money, Stars, Status, Steps, Table } from '@/components/ui.tsx'
+import { amountOf, billing, Choices, day, Empty, Head, Inbox, Money, Stars, Status, Steps, Table } from '@/components/ui.tsx'
 import { load, PLATFORM, type Row } from '@/lib/api.ts'
 
 const KINDS: Array<[string, string]> = [['support', 'Help with my order'], ['expansion', 'I need more'], ['renewal', 'My renewal'], ['privacy', 'My personal data'], ['other', 'Something else']]
@@ -13,6 +13,10 @@ function Rate({ path }: { path: string }) {
 }
 /** Where a customer's pages are: under their private link, or under their account. */
 export const placeOf = (token: string) => (token === 'me' ? '/my' : `/c/${token}`)
+/** Starts a message about something the customer bought or is buying. */
+export function Write({ api, here, deals }: { api: string; here: string; deals: Row[] }) {
+  return <Open label="Write a message"><Form to={{ path: `${api}/messages`, next: `${here}/messages/:id` }} submit="Send message">{deals.length > 1 ? <Field label="About" wide><select name="dealId">{deals.map((d) => <option key={d.id} value={d.id}>{d.product_name}, {d.ref}</option>)}</select></Field> : <input type="hidden" name="dealId" value={deals[0]!.id} />}<Field label="Message" wide><textarea name="body" rows={3} required /></Field></Form></Open>
+}
 /** Everything a customer bought or is buying. The same for a private link and for an account (`me`). */
 export async function Portal({ token, top }: { token: string; top?: ReactNode }) {
   const mine = token === 'me', here = placeOf(token), api = `/portal/${token}`
@@ -40,6 +44,7 @@ export async function Portal({ token, top }: { token: string; top?: ReactNode })
     </div><div>
       <section><h2>Quotes</h2><Table cols={['Quote', 'Status', { label: 'Before tax', num: true }]} empty="No quotes yet." rows={p.quotes.map((q: Row) => [<><Link href={`${here}/quotes/${q.id}`}>{q.ref}</Link><small>{q.product_name}, until {day(q.valid_until)}</small></>, <Status key="s" v={q.status} label={q.status === 'sent' || q.status === 'viewed' ? 'Waiting for you' : undefined} />, <Money key="m" v={q.base_minor} c={q.currency} />])} /></section>
       <section><h2>Invoices</h2><Table cols={['Invoice', 'Status', { label: 'Total', num: true }]} empty="No invoices yet." rows={p.invoices.map((i: Row) => [<><Link href={`${here}/invoices/${i.id}`}>{i.ref}</Link><small>Due {day(i.due_at)}</small></>, <Status key="s" v={i.status} />, <Money key="m" v={i.total_minor} c={i.currency} />])} /></section>
+      <section><h2>Messages</h2><Inbox items={p.conversations.slice(0, 5)} base={`${here}/messages`} empty="No messages yet." note={(c) => `With ${c.partner_name ?? PLATFORM}`} />{p.deals.length > 0 && <Write api={api} here={here} deals={p.deals} />}</section>
       <section><h2>Help</h2>{p.tickets.length === 0 ? <Empty>You have not asked for help yet.</Empty> : <ul className="todo">{p.tickets.map((t: Row) => <li key={t.id}><Link href={`${here}/support/${t.id}`}>{t.subject}</Link><Status v={t.status} label={t.status === 'resolved' ? 'Solved' : 'Open'} /></li>)}</ul>}
         <Open label="Ask for help"><Form to={{ path: `${api}/tickets`, next: `${here}/support/:id` }} submit="Send request"><Field label="About"><select name="kind"><Choices from={KINDS} /></select></Field>{p.orders.length > 0 && <Field label="Order"><select name="orderId"><option value="">None</option>{p.orders.map((o: Row) => <option key={o.id} value={o.id}>{o.ref}, {o.product_name}</option>)}</select></Field>}<Field label="Subject" wide><input name="subject" required /></Field><Field label="What happened?" wide><textarea name="body" rows={4} required /></Field></Form></Open></section>
       <section><h2>How we may contact you</h2><Form to={{ method: 'PUT', path: `${api}/consents`, done: 'Saved' }} submit="Save choices" quiet>{Object.entries(CHANNEL).map(([k, l]) => { const now = p.consents.find((c: Row) => c.channel === k); return <Field key={k} label={l}><select name={`${k}:bool`} defaultValue={now ? String(now.allowed) : ''}>{!now && <option value="">Not decided</option>}<option value="true">Yes</option><option value="false">No</option></select></Field> })}</Form></section>

@@ -65,39 +65,6 @@ export class PipelineService {
     })
   }
 
-  async sendMessage(actor: Actor, dealId: string, body: string): Promise<{ status: 'delivered' | 'held' }> {
-    await this.authorize(actor, dealId)
-    return this.db.system(async (tx) => {
-      await requireActive(tx, actor)
-      const deal = await this.load(tx, dealId)
-      if (actor.kind === 'platform') await assertHidden(tx, deal.product_id, [body])
-      // The desk reads a partner's words itself, so nothing needs to wait. What the filter finds is kept for the desk to see.
-      const findings = actor.kind === 'platform' ? [] : screenText(body, { supplierIdentifiers: await hiddenNames(tx, deal.product_id) })
-      const m = await must(tx.row(`INSERT INTO core.messages (opportunity_id, user_id, org_id, sender_kind, body, status, findings) VALUES ($1, $2, $3, $4, $5, 'delivered', $6) RETURNING id`, [dealId, actor.userId, actor.orgId, actor.kind, body, toJson(findings)]), 'Message')
-      await recordEvent(tx, actor, { type: 'message.delivered', subject: ['message', m.id], opportunityId: dealId, partnerOrgId: deal.partner_org_id, supplierOrgId: deal.supplier_org_id, summary: 'Message sent', details: { findings } })
-      await this.tellOthers(tx, deal, actor.orgId)
-      return { status: 'delivered' }
-    })
-  }
-
-  private async tellOthers(tx: Tx, deal: Row, senderOrgId: string): Promise<void> {
-    const notice = { action: 'deals', title: 'New message on a deal', opportunityId: deal.id } as const
-    if (senderOrgId === deal.partner_org_id) await notifyDesk(tx, notice)
-    else await notify(tx, { ...notice, orgId: deal.partner_org_id })
-  }
-
-  async reviewMessage(actor: Actor, messageId: string, decision: 'release' | 'block', editedBody?: string): Promise<void> {
-    await this.db.system(async (tx) => {
-      const m = await must(tx.row(`SELECT m.*, o.product_id, o.partner_org_id, o.supplier_org_id FROM core.messages m JOIN core.opportunities o ON o.id = m.opportunity_id WHERE m.id = $1 FOR UPDATE OF m`, [messageId]), 'Message')
-      if (m.status !== 'held') throw new RuleError('This message has already been reviewed')
-      // Even a coordinator cannot release text that names a hidden company.
-      if (decision === 'release') await assertHidden(tx, m.product_id, [editedBody ?? m.body])
-      await tx.rows(`UPDATE core.messages SET status = $2, released_body = $3, decided_by = $4 WHERE id = $1`, [messageId, decision === 'release' ? 'delivered' : 'blocked', decision === 'release' ? (editedBody ?? null) : null, actor.userId])
-      await recordEvent(tx, actor, { type: decision === 'release' ? 'message.released' : 'message.blocked', subject: ['message', messageId], opportunityId: m.opportunity_id, summary: decision === 'release' ? 'Held message released' : 'Held message blocked', details: { edited: !!editedBody } })
-      if (decision === 'release') await this.tellOthers(tx, { ...m, id: m.opportunity_id }, m.org_id)
-    })
-  }
-
   /** Records who contributed. Fixed once the deal is won. */
   async setShares(actor: Actor, dealId: string, shares: Share[], reason: string): Promise<void> {
     const errors = validateShares(shares)
