@@ -42,7 +42,7 @@ describe('member shares', () => {
 
     const invoice = (await h.admin.ok('GET', `/desk/deals/${deal}`)).invoices[0]
     await h.admin.ok('POST', `/desk/invoices/${invoice.id}/refund`, { amount: '500', reason: 'Half returned' })
-    expect((await seller.ok('GET', '/partner/shares')).totals).toMatchObject([{ amount_minor: '1667' }])
+    expect((await seller.ok('GET', '/partner/shares')).balances).toMatchObject([{ total_minor: '1667' }])
     expect(orderId).toBeTruthy()
   })
 
@@ -54,5 +54,68 @@ describe('member shares', () => {
     await solo.ok('POST', `/partner/share-rules/${rule.id}/decision`, { approve: 'yes', password: PASSWORD })
     const person = await h.org('partner', { accountType: 'individual' })
     expect(await person.no('POST', '/partner/share-rules', { kind: 'percent', shareBps: 1000, startsOn: today() })).toMatch(/no members/)
+  })
+})
+
+describe('levels, leader incentive, payments and leaving', () => {
+  it('raises the share after wins, pays the leader from the rest, records payments and keeps what is owed after someone leaves', async () => {
+    const { id: product } = await h.product({ offer: { billing: 'one_time' }, product: { slug: 'levels', commission: [{ key: 'sale', kind: 'percent', rateBps: 1000, triggers: ['first_sale'] }] } })
+    const owner = await h.partnerFor(product)
+    await h.db.system((tx) => tx.rows(`UPDATE core.plans SET max_team = NULL WHERE kind = 'partner'`))
+    const admin = await join(owner, 'admin@levels.test', 'admin'), boss = await join(owner, 'boss@levels.test', 'leader'), seller = await join(owner, 'star@levels.test', 'member')
+    const approveAll = async () => { for (const r of (await owner.ok('GET', '/partner/shares')).rules.filter((r: Json) => r.status === 'waiting')) await admin.ok('POST', `/partner/share-rules/${r.id}/decision`, { approve: 'yes' }) }
+    const people = (await owner.ok('GET', '/account/team')).members, id = (email: string) => people.find((m: Json) => m.email === email).id
+    await owner.ok('POST', '/account/teams', { name: 'North', leaderId: id('boss@levels.test') })
+    const [team] = (await owner.ok('GET', '/account/team')).teams
+    await owner.ok('PUT', `/account/team/${id('star@levels.test')}/group`, { teamId: team.id })
+
+    expect(await owner.no('POST', '/partner/share-rules', { kind: 'tiered', shareBps: 2000, basis: 'wins', startsOn: today() })).toMatch(/at least one level/)
+    await owner.ok('POST', '/partner/share-rules', { kind: 'tiered', shareBps: 2000, basis: 'wins', tier1From: '1', tier1Bps: 5000, startsOn: today() })
+    await owner.ok('POST', '/partner/share-rules', { forLeader: true, kind: 'percent', shareBps: 1000, startsOn: today() })
+    await approveAll()
+    expect(await owner.no('POST', '/partner/share-rules', { forLeader: true, kind: 'percent', shareBps: 6000, startsOn: today() })).toMatch(/more than 100%/)
+
+    const orders: string[] = []
+    const sell = async (name: string) => { const deal = await h.deal(seller, product, { companyName: name, contactEmail: `buyer@${name.toLowerCase()}.example`, website: `https://${name.toLowerCase()}.example` }); h.advance(0.01); const won = await h.win(deal); await h.pay(won.customerToken); orders.push(won.orderId); h.advance(0.01) }
+    await sell('Alpha')
+    await sell('Bravo')
+    // The first referral earns the starting 20%, the second was made after one win and earns 50%.
+    expect((await seller.ok('GET', '/partner/shares')).shares.map((s: Json) => s.amount_minor).sort()).toEqual(['2000', '5000'])
+    expect((await boss.ok('GET', '/partner/shares')).shares).toMatchObject([{ amount_minor: '1000', as_leader: true }, { amount_minor: '1000', as_leader: true }])
+
+    // Nothing is owed until the commission is released to the organization.
+    const pay = (amount: string) => owner.req('POST', '/partner/member-payments', { userId: id('star@levels.test'), amount, currency: 'USD', paidOn: today(), reference: 'TRX-1' })
+    expect((await pay('1')).body.message).toMatch(/Nothing is owed/)
+    for (const order of orders) await h.admin.ok('POST', `/desk/orders/${order}/delivered`, {})
+    h.advance(40)
+    await h.sweep()
+    expect((await pay('80')).body.message).toMatch(/at most/)
+    expect((await pay('30')).status).toBe(204)
+    expect((await owner.ok('GET', '/partner/shares')).balances.find((b: Json) => b.member === 'star')).toMatchObject({ total_minor: '7000', paid_minor: '3000', owed_minor: '4000', here: true })
+    expect((await seller.ok('GET', '/partner/shares')).balances).toHaveLength(1)
+
+    await seller.ok('POST', '/account/leave', { password: PASSWORD })
+    expect((await seller.req('GET', '/partner/shares')).status).toBe(401)
+    expect((await owner.ok('GET', '/partner/shares')).balances.find((b: Json) => b.member === 'star')).toMatchObject({ owed_minor: '4000', here: false })
+    expect((await pay('40')).status).toBe(204)
+  })
+})
+
+describe('the rule for members who leave', () => {
+  it('can stop new shares on referrals made after it was set, and is shown before joining', async () => {
+    const { id: product } = await h.product({ offer: { billing: 'one_time' }, product: { slug: 'leaving', commission: [{ key: 'sale', kind: 'percent', rateBps: 1000, triggers: ['first_sale'] }] } })
+    const owner = await h.partnerFor(product)
+    await owner.ok('PUT', '/partner/exit-rule', { keepPending: 'no' })
+    const { link } = await owner.ok('POST', '/account/team/invites', { email: 'brief@leave.test', role: 'member' })
+    expect((await h.call('GET', `/auth/invites/${link.split('/').pop()}`)).body).toMatchObject({ shares: true, keep_pending: false })
+    const seller = new Client(h, (await h.call('POST', `/auth/invites/${link.split('/').pop()}`, { name: 'Brief', password: PASSWORD })).body.token)
+    await owner.ok('POST', '/partner/share-rules', { kind: 'percent', shareBps: 5000, startsOn: today() })
+    const [rule] = (await owner.ok('GET', '/partner/shares')).rules
+    await owner.ok('POST', `/partner/share-rules/${rule.id}/decision`, { approve: 'yes', password: PASSWORD })
+    h.advance(0.01)
+    const deal = await h.deal(seller, product, { companyName: 'Charlie', contactEmail: 'buyer@charlie.example', website: 'https://charlie.example' })
+    await seller.ok('POST', '/account/leave', { password: PASSWORD })
+    await h.pay((await h.win(deal)).customerToken)
+    expect((await owner.ok('GET', '/partner/shares')).shares).toEqual([])
   })
 })

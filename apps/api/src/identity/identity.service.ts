@@ -156,7 +156,9 @@ export class IdentityService {
   /** What someone sees before accepting an invitation. */
   async readInvite(token: string) {
     return must(this.db.system((tx) => tx.row(`SELECT l.email, l.role, l.override_bps IS NOT NULL AS new_partner, o.name AS organization, o.kind,
-        EXISTS (SELECT 1 FROM core.users u JOIN core.memberships m ON m.user_id = u.id WHERE u.email = l.email) AS existing
+        EXISTS (SELECT 1 FROM core.users u JOIN core.memberships m ON m.user_id = u.id WHERE u.email = l.email) AS existing,
+        o.kind = 'partner' AND o.account_type = 'organization' AND l.override_bps IS NULL AS shares,
+        coalesce((SELECT keep_pending FROM core.exit_rules e WHERE e.org_id = o.id ORDER BY set_at DESC, e.id LIMIT 1), true) AS keep_pending
       FROM core.access_links l JOIN core.organizations o ON o.id = l.org_id WHERE l.token_hash = $1 AND l.kind = 'invite' AND l.used_at IS NULL AND l.expires_at > now()`, [hashToken(token)])), 'Invitation')
   }
   async declineInvite(token: string): Promise<void> {
@@ -205,11 +207,29 @@ export class IdentityService {
         await tx.rows(`UPDATE core.memberships SET role = $3 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, role])
         await tx.rows(`UPDATE core.api_keys SET role = $3 WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId, role])
       } else {
-        await tx.rows(`DELETE FROM core.sessions WHERE user_id = $1 AND org_id = $2`, [userId, me.orgId])
-        await tx.rows(`UPDATE core.api_keys SET revoked_at = now() WHERE org_id = $1 AND user_id = $2 AND revoked_at IS NULL`, [me.orgId, userId])
-        await tx.rows(`DELETE FROM core.memberships WHERE org_id = $1 AND user_id = $2`, [me.orgId, userId])
+        await this.detach(tx, me.orgId, userId)
       }
       await recordEvent(tx, me, { type: role ? 'team.role_changed' : 'team.removed', subject: ['user', userId], summary: role ? 'Team role changed' : 'Team member removed', details: { from: person.role, to: role } })
+    })
+  }
+
+  private async detach(tx: Tx, orgId: string, userId: string): Promise<void> {
+    await tx.rows(`DELETE FROM core.sessions WHERE user_id = $1 AND org_id = $2`, [userId, orgId])
+    await tx.rows(`UPDATE core.api_keys SET revoked_at = now() WHERE org_id = $1 AND user_id = $2 AND revoked_at IS NULL`, [orgId, userId])
+    await tx.rows(`UPDATE core.teams SET leader_id = NULL WHERE org_id = $1 AND leader_id = $2`, [orgId, userId])
+    await tx.rows(`DELETE FROM core.memberships WHERE org_id = $1 AND user_id = $2`, [orgId, userId])
+  }
+  /** A person leaves their organization by their own choice. What was recorded for them stays owed. */
+  async leave(me: Actor<OrgKind>, password: string): Promise<void> {
+    await this.confirmPassword(me.userId, password)
+    await this.db.system(async (tx) => {
+      const org = await must(tx.row(`SELECT account_type FROM core.organizations WHERE id = $1`, [me.orgId]), 'Organization')
+      if (org.account_type === 'individual') throw new RuleError('This is your own account. To close it, use Account settings.')
+      const team = await tx.rows(`SELECT user_id, role, status FROM core.memberships WHERE org_id = $1 FOR UPDATE`, [me.orgId])
+      await this.keepsOneInCharge(tx, me, { role: me.role, team })
+      await this.detach(tx, me.orgId, me.userId)
+      await notify(tx, { orgId: me.orgId, action: 'team', category: 'team', place: 'team', title: `${me.userName} left your organization`, email: true })
+      await recordEvent(tx, me, { type: 'team.left', subject: ['user', me.userId], summary: 'Team member left' })
     })
   }
 

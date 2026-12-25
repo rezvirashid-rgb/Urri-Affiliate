@@ -51,6 +51,7 @@ export class AccountController {
       memberSees: me.kind === 'partner' ? (await this.db.system((s) => s.row(`SELECT member_sees FROM core.organizations WHERE id = $1`, [me.orgId])))?.member_sees : undefined,
     }))
   }
+  @Post('leave') @Audience('partner') @HttpCode(204) leave(@Me() me: Actor, @Input(z.object({ password: text(200) })) b: { password: string }) { return this.identity.leave(me, b.password) }
   @Post('team/invites') @Can('team') invite(@Me() me: Actor, @Input(z.object({ email, role: text(40), validDays: z.coerce.number().int().min(1).max(30).optional() })) b: { email: string; role: string; validDays?: number }) { return this.identity.invite(me, b) }
   @Post('team/partners') @Can('team') invitePartner(@Me() me: Actor, @Input(z.object({ email, overrideBps: bps.max(5000, 'Up to 50%') })) b: { email: string; overrideBps: number }) { return this.identity.invite(me, { ...b, role: 'admin' }) }
   @Delete('team/invites/:id') @Can('team') @HttpCode(204) cancelInvite(@Me() me: Actor, @Id() id: string) { return this.identity.cancelInvite(me, id) }

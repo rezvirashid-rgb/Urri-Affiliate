@@ -1,6 +1,6 @@
 import type { Tx } from '@app/db'
 import { Controller, Delete, Get, HttpCode, Inject, Param, Post, Put } from '@nestjs/common'
-import { memberShare, type MemberRule, parseMoney } from '@app/domain'
+import { memberShare, type MemberRule, parseMoney, tierRate } from '@app/domain'
 import { SharesService } from '../account/shares.service.ts'
 import { AccountsService } from '../customers/accounts.service.ts'
 import { z } from 'zod'
@@ -19,7 +19,10 @@ export const Activity = z.object({ kind: z.enum(['call', 'email', 'whatsapp', 'm
 export const Message = z.object({ body: text(5000) })
 /** `team` stays between the partner and the desk. */
 export const DealMessage = Message.extend({ to: z.enum(['customer', 'team']).default('team') })
-const NewRule = z.object({ userId: uuid.optional(), kind: z.enum(['percent', 'fixed']), shareBps: bps.optional(), amount: amount.optional(), currency: z.string().length(3).optional(), startsOn: day })
+const NewRule = z.object({
+  userId: uuid.optional(), forLeader: z.boolean().default(false), kind: z.enum(['percent', 'fixed', 'tiered']), shareBps: bps.optional(), amount: amount.optional(), currency: z.string().length(3).optional(), startsOn: day,
+  basis: z.enum(['wins', 'revenue']).optional(), tier1From: optionalText(20), tier1Bps: bps.optional(), tier2From: optionalText(20), tier2Bps: bps.optional(),
+})
 const Apply = z.object({ agreementVersion: z.number().int(), pitch: optionalText() })
 export const Lead = z.object({
   productId: uuid, companyName: text(200), country, website: optionalText(200), regNo: optionalText(60), contactName: text(120),
@@ -167,32 +170,52 @@ export class PartnerController {
   // What the organization passes on to its people. The views show members only their own.
   @Get('shares') memberShares(@Me() me: Actor, @Query(z.object({ sample: optionalText(20), currency: z.string().length(3).default('USD') })) q: { sample?: string; currency: string }) {
     return this.read(me, async (tx) => {
-      const rules = await tx.rows(`SELECT * FROM partner_api.member_rules ORDER BY status = 'waiting' DESC, user_id NULLS FIRST, starts_on DESC, created_at DESC`)
-      const people = await tx.rows(`SELECT id, name, role, me FROM partner_api.team WHERE status = 'active' ORDER BY name`)
+      const rules = await tx.rows(`SELECT * FROM partner_api.member_rules ORDER BY status = 'waiting' DESC, for_leader, user_id NULLS FIRST, starts_on DESC, created_at DESC`)
+      const people = await tx.rows(`SELECT id, name, role, me, team_id FROM partner_api.team WHERE status = 'active' ORDER BY name`)
+      const teams = await tx.rows(`SELECT id, leader_id, leader FROM partner_api.teams`)
       return {
         rules, people, today: this.shares.today(),
         shares: await tx.rows(`SELECT * FROM partner_api.member_shares ORDER BY created_at DESC, id LIMIT 500`),
-        totals: await tx.rows(`SELECT member, mine, currency, sum(amount_minor)::bigint AS amount_minor, coalesce(sum(amount_minor) FILTER (WHERE status IN ('payable', 'processing', 'paid', 'clawed_back')), 0)::bigint AS released_minor FROM partner_api.member_shares GROUP BY user_id, member, mine, currency ORDER BY member, currency`),
-        preview: this.preview(rules, people, q.sample, q.currency),
+        balances: await tx.rows(`SELECT * FROM partner_api.member_balances ORDER BY here DESC, member, currency`),
+        payments: await tx.rows(`SELECT * FROM partner_api.member_payments ORDER BY paid_on DESC, id LIMIT 200`),
+        exitRule: (await tx.row(`SELECT * FROM partner_api.exit_rule`)) ?? null,
+        preview: this.preview(rules, people, teams, q.sample, q.currency),
       }
     })
   }
   /** Each person's part of an example commission, now and with every waiting change approved. */
-  private preview(rules: Array<Record<string, any>>, people: Array<Record<string, any>>, sample: string | undefined, currency: string) {
+  private preview(rules: Array<Record<string, any>>, people: Array<Record<string, any>>, teams: Array<Record<string, any>>, sample: string | undefined, currency: string) {
     if (!sample) return null
     const total = parseMoney(sample, currency)
-    const part = (userId: string, role: string, statuses: string[]) => {
-      // The same order the database uses: a person's own rule first, then the newest.
-      const found = rules.filter((r) => statuses.includes(r.status) && (r.user_id === userId || (!r.user_id && ['member', 'leader'].includes(role))))
-        .sort((a, b) => Number(!!b.user_id) - Number(!!a.user_id) || Number(b.starts_on) - Number(a.starts_on) || Number(b.decided_at ?? b.created_at) - Number(a.decided_at ?? a.created_at))[0]
+    // The same order the database uses: a person's own rule first, then the newest.
+    const newest = (list: Array<Record<string, any>>) => [...list].sort((a, b) => Number(!!b.user_id) - Number(!!a.user_id) || Number(b.starts_on) - Number(a.starts_on) || Number(b.decided_at ?? b.created_at) - Number(a.decided_at ?? a.created_at))[0]
+    const part = (userId: string, role: string, statuses: string[], top: boolean) => {
+      const found = newest(rules.filter((r) => statuses.includes(r.status) && !r.for_leader && (r.user_id === userId || (!r.user_id && ['member', 'leader'].includes(role)))))
       if (!found) return 0n
-      const rule: MemberRule = found.kind === 'percent' ? { kind: 'percent', shareBps: found.share_bps } : { kind: 'fixed', amountMinor: BigInt(found.amount_minor), currency: found.currency }
+      const levels = (found.tiers ?? []).map((t: { from: string; bps: number }) => ({ from: BigInt(t.from), bps: t.bps }))
+      const rule: MemberRule = found.kind === 'fixed' ? { kind: 'fixed', amountMinor: BigInt(found.amount_minor), currency: found.currency }
+        : { kind: 'percent', shareBps: top && found.kind === 'tiered' ? tierRate(found.share_bps, levels, levels.at(-1).from) : found.share_bps }
       return memberShare(rule, total, currency)
     }
-    return { currency, total_minor: total, rows: people.map((p) => ({ id: p.id, name: p.name, now_minor: part(p.id, p.role, ['approved']), new_minor: part(p.id, p.role, ['approved', 'waiting']) })).filter((r) => r.now_minor || r.new_minor) }
+    const incentive = newest(rules.filter((r) => r.status === 'approved' && r.for_leader))
+    const forLeader = (p: Record<string, any>) => {
+      const leader = teams.find((t) => t.id === p.team_id)
+      if (!incentive || !leader?.leader_id || leader.leader_id === p.id) return 0n
+      return memberShare({ kind: 'percent', shareBps: incentive.share_bps }, total, currency)
+    }
+    return {
+      currency, total_minor: total,
+      rows: people.map((p) => {
+        const now = part(p.id, p.role, ['approved'], false), leader = forLeader(p), leaderPart = leader < total - now ? leader : total - now
+        return { id: p.id, name: p.name, now_minor: now, top_minor: part(p.id, p.role, ['approved'], true), new_minor: part(p.id, p.role, ['approved', 'waiting'], false), leader_minor: leaderPart, keeps_minor: total - now - leaderPart }
+      }).filter((r) => r.now_minor || r.new_minor || r.leader_minor),
+    }
   }
   @Post('share-rules') @Can('team') @HttpCode(204) proposeRule(@Me() me: Actor, @Input(NewRule) b: z.infer<typeof NewRule>) { return this.shares.propose(me, b) }
   @Post('share-rules/:id/decision') @Can('team') @HttpCode(204) decideRule(@Me() me: Actor, @Id() id: string, @Input(z.object({ approve: z.enum(['yes', 'no']), password: optionalText(200) })) b: { approve: 'yes' | 'no'; password?: string }) { return this.shares.decide(me, id, b.approve === 'yes', b.password) }
+
+  @Put('exit-rule') @Can('team') @HttpCode(204) exitRule(@Me() me: Actor, @Input(z.object({ keepPending: z.enum(['yes', 'no']) })) b: { keepPending: 'yes' | 'no' }) { return this.shares.setExitRule(me, b.keepPending === 'yes') }
+  @Post('member-payments') @Can('money') @HttpCode(204) payMember(@Me() me: Actor, @Input(z.object({ userId: uuid, amount, currency: z.string().length(3), paidOn: day, reference: text(120) })) b: { userId: string; amount: string; currency: string; paidOn: string; reference: string }) { return this.shares.pay(me, b) }
 
   @Get('earnings') @Can('money') earnings(@Me() me: Actor) {
     return this.read(me, async (tx) => ({ totals: await this.totals(tx), items: await tx.rows(`SELECT * FROM partner_api.earnings ORDER BY created_at DESC, id LIMIT 500`), payouts: await tx.rows(`SELECT * FROM partner_api.payouts ORDER BY created_at DESC`),

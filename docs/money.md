@@ -91,3 +91,7 @@ The customer's country and the product's currency choose the entity. Bangladesh 
 ## Ledger accounts
 
 `cash`, `tax_payable`, `customer_credit`, `supplier_held`, `supplier_released`, `partner_held`, `partner_released`, `platform_margin`, `gateway_fees`. A second payment for the same invoice goes to `customer_credit` and creates a task.
+
+## Member shares
+
+An organization may pass part of its commission to its own people. This is a second record that does not touch the ledger above. See [decision 16](adr/0016-member-shares.md).

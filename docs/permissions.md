@@ -37,6 +37,8 @@ A partner account is personal (one person) or an organization. One sign-in can h
 | Finance | | | ✓ | | |
 | Viewer | | Read, within their scope | | | |
 
+Member shares are set by owners and admins (Team), recorded as paid by owners, admins and finance (Money), and each member sees only their own.
+
 The last owner cannot be removed, demoted or suspended. A suspended member can sign in to nothing in that organization. What a person may see is enforced in the `partner_api` views, not only hidden on screen.
 
 | Customer role | Can do |

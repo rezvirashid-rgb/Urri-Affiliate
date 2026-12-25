@@ -9,6 +9,7 @@ export default async function Join({ params }: { params: Promise<{ token: string
   const token = encodeURIComponent((await params).token)
   const invite = await load(`/auth/invites/${token}`)
   return <Entry title={invite.new_partner ? 'Create your partner account' : `Join ${invite.organization}`} cover={<p>{invite.new_partner ? `${invite.organization} invited you to sell as part of their partner network.` : `You were invited as ${label(invite.role)}.`}</p>}>
+    {invite.shares && <p className="notice">If you leave {invite.organization} later, shares already recorded for you stay yours. {invite.keep_pending ? 'Referrals you made that are still open continue to count for you.' : 'Referrals you made that have not yet earned a commission no longer count for you.'}</p>}
     <Form auth={`/auth/invites/${token}`} submit="Accept invitation"><p className="wide">{invite.existing ? `You already have an account for ${invite.email}. Enter its password to add ${invite.organization} to it. Your personal referrals stay separate.` : `Your account uses ${invite.email}.`}</p>
       {invite.new_partner && <><Field label="Business or trading name"><input name="orgName" required /></Field><Field label="Country"><CountrySelect /></Field></>}
       {!invite.existing && <Field label="Your name"><input name="name" autoComplete="name" required /></Field>}
