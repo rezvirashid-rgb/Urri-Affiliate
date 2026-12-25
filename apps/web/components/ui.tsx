@@ -16,14 +16,14 @@ type Entry = [label: string, icon: Section['icon'], pages: Page[], also?: string
 const NAV: Record<Me['kind'], Entry[]> = {
   partner: [
     ['Home', 'home', [['/partner', 'Home']]],
-    ['Products', 'products', [['/partner/products', 'Products']]],
-    ['Referrals', 'referrals', [['/partner/leads', 'Leads'], ['/partner/deals', 'Deals'], ['/partner/customers', 'Customers', 'leads']], ['/partner/accounts']],
+    ['Products', 'products', [['/partner/products', 'Products', 'catalogue']]],
+    ['Referrals', 'referrals', [['/partner/leads', 'Leads', 'referrals'], ['/partner/deals', 'Deals', 'referrals'], ['/partner/customers', 'Customers', 'leads']], ['/partner/accounts']],
     ['Earnings', 'earnings', [['/partner/earnings', 'Earnings', 'money']], ['/partner/statements']],
-    ['Promote', 'promote', [['/partner/marketing', 'Links and posts', 'leads'], ['/partner/library', 'Library'], ['/partner/training', 'Training']]],
-    ['Planner', 'planner', [['/partner/tasks', 'Tasks'], ['/partner/meetings', 'Meetings']]],
+    ['Promote', 'promote', [['/partner/marketing', 'Links and posts', 'leads'], ['/partner/library', 'Library', 'catalogue'], ['/partner/training', 'Training', 'catalogue']]],
+    ['Planner', 'planner', [['/partner/tasks', 'Tasks', 'support'], ['/partner/meetings', 'Meetings', 'deals']]],
     ['Messages', 'messages', [['/partner/messages', 'Messages', 'deals']]],
     ['Reports', 'reports', [['/partner/insights', 'Reports', 'insights']]],
-    ['Team', 'team', [['/partner/team', 'Team']]],
+    ['Team', 'team', [['/partner/team', 'Team', 'people']]],
   ],
   customer: [
     ['Home', 'home', [['/my', 'Home']]],
@@ -51,7 +51,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   if (user.kind !== kind) redirect('/')
   const home = homeOf(kind)
   const sections = NAV[kind].flatMap(([label, icon, pages, also]): Section[] => {
-    const tabs = pages.filter(([, , needs]) => !needs || user.can.includes(needs)).map(([href, label]) => ({ href, label }))
+    const tabs = pages.filter(([, , needs]) => !needs || user.can.includes(needs) || (needs === 'people' && (user.can.includes('team') || user.role === 'leader'))).map(([href, label]) => ({ href, label }))
     return tabs.length ? [{ label, icon, tabs, also }] : []
   })
   const account = <>

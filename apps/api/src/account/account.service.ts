@@ -98,7 +98,7 @@ export class AccountService {
 
   // To-dos ----------------------------------------------------------------------------
   async addTask(me: Actor, t: { title: string; notes?: string; priority: string; dueAt: string; assigneeId?: string; dealId?: string; prospectId?: string }): Promise<void> {
-    if (t.dealId && me.kind !== 'platform') await must(this.db.run({ as: me.kind, orgId: me.orgId }, (tx) => tx.row(`SELECT id FROM ${me.kind}_api.deals WHERE id = $1`, [t.dealId])), 'Deal')
+    if (t.dealId && me.kind !== 'platform') await must(this.db.run({ as: me.kind, orgId: me.orgId, userId: me.userId }, (tx) => tx.row(`SELECT id FROM ${me.kind}_api.deals WHERE id = $1`, [t.dealId])), 'Deal')
     await this.db.system(async (tx) => {
       if (t.assigneeId) await must(tx.row(`SELECT 1 FROM core.memberships WHERE org_id = $1 AND user_id = $2`, [me.orgId, t.assigneeId]), 'Team member')
       if (t.prospectId) await must(tx.row(`SELECT 1 FROM core.prospects WHERE id = $1 AND partner_org_id = $2`, [t.prospectId, me.orgId]), 'Customer')
@@ -117,7 +117,7 @@ export class AccountService {
   }
 
   async addComment(me: Actor, dealId: string, body: string): Promise<void> {
-    if (me.kind !== 'platform') await must(this.db.run({ as: me.kind, orgId: me.orgId }, (tx) => tx.row(`SELECT id FROM ${me.kind}_api.deals WHERE id = $1`, [dealId])), 'Deal')
+    if (me.kind !== 'platform') await must(this.db.run({ as: me.kind, orgId: me.orgId, userId: me.userId }, (tx) => tx.row(`SELECT id FROM ${me.kind}_api.deals WHERE id = $1`, [dealId])), 'Deal')
     await this.db.system(async (tx) => {
       await tx.rows(`INSERT INTO core.comments (opportunity_id, org_id, user_id, body) VALUES ($1, $2, $3, $4)`, [dealId, me.orgId, me.userId, body])
       // "@Mei Tan" tells that colleague. Only people in the same account can be named.

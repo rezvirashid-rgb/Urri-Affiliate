@@ -41,6 +41,9 @@ export class AuthGuard implements CanActivate {
     if (action && actor.kind !== 'platform' && !roleCan(actor.kind, actor.role, action)) throw new ForbiddenException(`Your role (${ORG_ROLES[actor.kind][actor.role]?.label ?? actor.role}) does not include this. Ask an admin in your team.`)
     // A key works with business data. Changing the team or the account itself needs a person.
     if (token!.startsWith('key_') && (action === 'team' || action === 'account')) throw new ForbiddenException('API keys cannot change the team or account')
+    // A team member changes only what they can see, so a colleague's referral cannot be reached by its number.
+    const reach = actor.kind === 'partner' && req.method !== 'GET' && /^\/(?:partner|account)\/(leads|deals|demos|quotes|prospects|tasks)\/([0-9a-f-]{36})/.exec(req.path)
+    if (reach && !(await this.identity.canSee(actor, reach[1] as 'deals', reach[2]!))) throw new HttpException('Not found', 404)
     req.actor = actor
     return true
   }

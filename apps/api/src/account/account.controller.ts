@@ -23,6 +23,7 @@ export const Done = z.object({ evidence: optionalText() })
 const Ticket = z.object({ kind: z.enum(TICKET_KINDS), subject: text(200), body: text(5000), priority, dealId: uuid.optional(), orderId: uuid.optional(), leadId: uuid.optional(), payableId: uuid.optional(), appealsId: uuid.optional() })
 
 /** What a partner manages about itself. Reads use the partner's own views. */
+const Group = z.object({ name: text(80), leaderId: z.uuid().or(z.literal('')).optional().transform((v) => v || undefined) })
 @Audience('partner') @Controller('account')
 export class AccountController {
   constructor(@Inject(Db) private db: Db, @Inject(AccountService) private accounts: AccountService, @Inject(IdentityService) private identity: IdentityService, @Inject(FilesService) private files: FilesService, @Inject(TicketsService) private tickets: TicketsService) {}
@@ -42,12 +43,20 @@ export class AccountController {
       members: await tx.rows(`SELECT * FROM ${api}.team ORDER BY joined_at`), invites: await tx.rows(`SELECT * FROM ${api}.invites WHERE expires_at > now() ORDER BY created_at DESC`),
       roles: Object.entries(ORG_ROLES[me.kind]).map(([key, r]) => ({ key, label: r.label, can: r.can })),
       subPartners: await tx.rows(`SELECT * FROM partner_api.sub_partners ORDER BY name`),
+      teams: me.kind === 'partner' ? await tx.rows(`SELECT * FROM partner_api.teams ORDER BY name`) : [],
+      memberSees: me.kind === 'partner' ? (await this.db.system((s) => s.row(`SELECT member_sees FROM core.organizations WHERE id = $1`, [me.orgId])))?.member_sees : undefined,
     }))
   }
   @Post('team/invites') @Can('team') invite(@Me() me: Actor, @Input(z.object({ email, role: text(40) })) b: { email: string; role: string }) { return this.identity.invite(me, b) }
   @Post('team/partners') @Can('team') invitePartner(@Me() me: Actor, @Input(z.object({ email, overrideBps: bps.max(5000, 'Up to 50%') })) b: { email: string; overrideBps: number }) { return this.identity.invite(me, { ...b, role: 'admin' }) }
   @Delete('team/invites/:id') @Can('team') @HttpCode(204) cancelInvite(@Me() me: Actor, @Id() id: string) { return this.identity.cancelInvite(me, id) }
   @Put('team/:id') @Can('team') @HttpCode(204) role(@Me() me: Actor, @Id() id: string, @Input(z.object({ role: text(40) })) b: { role: string }) { return this.identity.setRole(me, id, b.role) }
+  @Put('team/:id/status') @Can('team') @HttpCode(204) suspend(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['active', 'suspended']) })) b: { status: 'active' | 'suspended' }) { return this.identity.setMemberStatus(me, id, b.status) }
+  @Put('team/:id/group') @Can('team') @HttpCode(204) move(@Me() me: Actor, @Id() id: string, @Input(z.object({ teamId: uuid.or(z.literal('')).optional() })) b: { teamId?: string }) { return this.identity.setTeam(me, id, b.teamId || null) }
+  @Post('teams') @Audience('partner') @Can('team') @HttpCode(204) addGroup(@Me() me: Actor, @Input(Group) b: z.infer<typeof Group>) { return this.identity.saveTeam(me, b) }
+  @Put('teams/:id') @Audience('partner') @Can('team') @HttpCode(204) editGroup(@Me() me: Actor, @Id() id: string, @Input(Group) b: z.infer<typeof Group>) { return this.identity.saveTeam(me, { ...b, id }) }
+  @Delete('teams/:id') @Audience('partner') @Can('team') @HttpCode(204) removeGroup(@Me() me: Actor, @Id() id: string) { return this.identity.removeTeam(me, id) }
+  @Put('visibility') @Audience('partner') @Can('team') @HttpCode(204) visibility(@Me() me: Actor, @Input(z.object({ memberSees: z.enum(['own', 'team', 'all']) })) b: { memberSees: 'own' | 'team' | 'all' }) { return this.identity.setVisibility(me, b.memberSees) }
   @Delete('team/:id') @Can('team') @HttpCode(204) remove(@Me() me: Actor, @Id() id: string) { return this.identity.setRole(me, id, null) }
 
   @Get('integrations') @Can('account') integrations(@Me() me: Actor) { return this.read(me, async (tx, api) => ({ keys: await tx.rows(`SELECT * FROM ${api}.api_keys ORDER BY created_at DESC`), webhooks: await tx.rows(`SELECT * FROM ${api}.webhooks ORDER BY created_at DESC`), allowed: (await tx.row(`SELECT api_access FROM ${api}.account`))?.api_access ?? false })) }

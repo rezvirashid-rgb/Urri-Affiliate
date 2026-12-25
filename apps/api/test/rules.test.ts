@@ -110,7 +110,7 @@ describe('who may sell what', () => {
 
 describe('teams and access', () => {
   it('each role can do only its own part', async () => {
-    const sales = await join(partner, 'sales@p.test', 'sales'), money = await join(partner, 'money@p.test', 'finance')
+    const sales = await join(partner, 'sales@p.test', 'member'), money = await join(partner, 'money@p.test', 'finance')
     const status = async (c: Client, m: string, p: string, b?: unknown) => (await c.req(m, p, b)).status
     expect(await status(sales, 'GET', '/partner/earnings')).toBe(403)
     expect(await status(sales, 'GET', '/insights')).toBe(403)
@@ -124,7 +124,8 @@ describe('teams and access', () => {
   })
 
   it('a note that names a colleague tells that colleague and nobody else', async () => {
-    const deal = await h.deal(partner, product.id), kim = await join(partner, 'kim@p.test', 'sales')
+    const deal = await h.deal(partner, product.id), kim = await join(partner, 'kim@p.test', 'member')
+    await partner.ok('PUT', '/account/visibility', { memberSees: 'all' })
     const told = async (c: Client) => (await c.ok('GET', '/auth/notifications')).filter((n: Json) => /mentioned you/.test(n.title)).length
     await partner.ok('POST', `/account/deals/${deal}/comments`, { body: 'Please call them, @new person.' })
     await partner.ok('POST', `/account/deals/${deal}/comments`, { body: '@New Personage is someone else' })
@@ -132,6 +133,44 @@ describe('teams and access', () => {
     expect(await told(kim)).toBe(1)
     expect(await told(partner)).toBe(0)
     expect(await told(h.admin)).toBe(0)
+  })
+
+  it('a member sees and changes only what the owner allows', async () => {
+    await partner.ok('PUT', '/account/visibility', { memberSees: 'own' })
+    const deal = await h.deal(partner, product.id), kim = await h.login('kim@p.test')
+    const ids = async (c: Client) => (await c.ok('GET', '/partner/deals')).map((d: Json) => d.id)
+    expect(await ids(partner)).toContain(deal)
+    expect(await ids(kim)).not.toContain(deal)
+    expect((await kim.req('GET', `/partner/deals/${deal}`)).status).toBe(404)
+    expect((await kim.req('POST', `/partner/deals/${deal}/activities`, { kind: 'note', summary: 'Not mine' })).status).toBe(404)
+    expect((await kim.req('GET', '/partner/earnings')).status).toBe(403)
+    expect((await kim.ok('GET', '/partner/home')).earnings).toEqual([])
+
+    // In the same team, when the owner lets teams share.
+    const people = (await partner.ok('GET', '/account/team')).members
+    const id = (email: string) => people.find((x: Json) => x.email === email).id
+    const boss = people.find((x: Json) => x.role === 'owner').id
+    await partner.ok('POST', '/account/teams', { name: 'North' })
+    const [team] = (await partner.ok('GET', '/account/team')).teams
+    for (const who of [boss, id('kim@p.test')]) await partner.ok('PUT', `/account/team/${who}/group`, { teamId: team.id })
+    expect(await ids(kim)).not.toContain(deal)
+    await partner.ok('PUT', '/account/visibility', { memberSees: 'team' })
+    expect(await ids(kim)).toContain(deal)
+
+    // A suspended person is out at once, and back when restored.
+    await partner.ok('PUT', `/account/team/${id('kim@p.test')}/status`, { status: 'suspended' })
+    expect((await kim.req('GET', '/partner/deals')).status).toBe(401)
+    await partner.ok('PUT', `/account/team/${id('kim@p.test')}/status`, { status: 'active' })
+    expect((await (await h.login('kim@p.test')).req('GET', '/partner/deals')).status).toBe(200)
+  })
+
+  it('an admin cannot change an owner, and a partner always has one', async () => {
+    const people = (await partner.ok('GET', '/account/team')).members, owner = people.find((x: Json) => x.role === 'owner')
+    const second = await join(partner, 'second@p.test', 'admin')
+    for (const [method, path, body] of [['PUT', `/account/team/${owner.id}`, { role: 'member' }], ['DELETE', `/account/team/${owner.id}`, undefined], ['PUT', `/account/team/${owner.id}/status`, { status: 'suspended' }]] as const)
+      expect((await second.req(method, path, body)).status).toBe(422)
+    expect((await partner.req('PUT', `/account/team/${owner.id}`, { role: 'admin' })).status).toBe(422)
+    expect((await partner.req('POST', '/account/team/invites', { email: 'o@p.test', role: 'owner' })).status).toBe(422)
   })
 
   it('a coordinator cannot touch money or the rules', async () => {
