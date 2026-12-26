@@ -20,7 +20,7 @@ export function Months({ title, rows, empty }: { title: string; rows: Row[]; emp
     const data = twelve(list).map((m) => ({ month: m, amount: BigInt(list.find((r) => r.month === m)?.amount ?? 0) }))
     const top = data.reduce((a, d) => (d.amount > a ? d.amount : a), 1n), best = data.findIndex((d) => d.amount === top), latest = data.findLastIndex((d) => d.amount > 0n)
     return <section key={currency}><h2>{title} <small>in {currency}</small></h2>
-      <div className="plot" role="img" aria-label={`${title} in ${currency} by month. The highest is ${amountOf(top, currency)} in ${LONG.format(at(data[best]!.month))}.`}>
+      <div className="plot" role="group" aria-label={`${title} in ${currency} by month. The highest is ${amountOf(top, currency)} in ${LONG.format(at(data[best]!.month))}.`}>
         {data.map((d, i) => <div className="slot" key={d.month} tabIndex={0}>
           <span className="tip"><strong>{amountOf(d.amount, currency)}</strong>{LONG.format(at(d.month))}</span>
           <span className="cap">{i === best || (i === latest && Math.abs(i - best) > 1) ? short(Number(d.amount), currency) : ''}</span>
@@ -58,7 +58,7 @@ export function Lines({ title, rows, empty, format, earlier = 'The year before',
   const best = rows.reduce((a, r, i) => (Number(r.value) > Number(rows[a]!.value) ? i : a), 0)
   return <section><h2>{title}</h2>
     {compare && <ul className="legend"><li className="now">{current}</li><li className="then">{earlier}</li></ul>}
-    <div className="linechart" role="img" aria-label={`${title}. The highest is ${format(rows[best]!.value)} in ${rows[best]!.label}; the latest is ${format(rows.at(-1)!.value)}.`}>
+    <div className="linechart" role="group" aria-label={`${title}. The highest is ${format(rows[best]!.value)} in ${rows[best]!.label}; the latest is ${format(rows.at(-1)!.value)}.`}>
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         {compare && <polyline className="then" points={line((r) => r.before ?? 0)} />}
         <polyline className="now" points={line((r) => r.value)} />
