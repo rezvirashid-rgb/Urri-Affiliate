@@ -32,10 +32,13 @@ Open http://localhost:3000. `db:reset` erases the database it points at. Demo ac
 | rafi@demo.test, lumen@demo.test | Sales partners. Lumen leads a team |
 | mira@demo.test | Sales partner invited by Lumen |
 | hana@lotuscafes.example | Customer with an account |
+| tania@demo.test | Partner organization with a team in several roles |
 
 `pnpm db:seed` also prints two private customer pages: a full customer portal and a single order page.
 
-Demo trading is replayed in seconds, so history entries share one time although invoices and payouts are spread over four months.
+`pnpm db:seed` loads a small set and then a year of fictional trading: 12 products, 27 partners and about 150 customers. `pnpm db:seed:small` loads the small set only, which the tests use. Every name and figure is invented.
+
+Demo trading is replayed in seconds, so some history entries share one time.
 
 For a real installation use `pnpm db:migrate`, then `pnpm db:setup` with `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` set, instead of the demo data. Upgrading an older installation turns its supplier accounts into private records and ends their sign-in; take a backup first. Read [before running in production](docs/architecture.md#before-running-in-production) first.
 
