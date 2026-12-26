@@ -1,0 +1,3 @@
+-- The rules for who is credited, written where partners look for them (US-068).
+INSERT INTO core.help_articles (audience, topic, title, body) VALUES
+  ('partner', 'Leads and deals', 'Who gets the credit when a customer is already known?', 'The first accepted registration of a customer for a product is yours while it is protected: 90 days, and longer while the deal is moving. A customer who has bought stays with the partner who brought them for that product, including renewals. A customer who comes to you for a different product is a new referral. If protection ended and nobody bought, the customer can be registered again. If another partner may already hold the customer, we check before accepting. Registering your own customer twice for the same product is refused.');

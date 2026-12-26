@@ -208,13 +208,14 @@ export class AccountService {
   }
 
   // To-dos ----------------------------------------------------------------------------
-  async addTask(me: Actor, t: { title: string; notes?: string; priority: string; dueAt: string; assigneeId?: string; dealId?: string; prospectId?: string }): Promise<void> {
+  async addTask(me: Actor, t: { title: string; notes?: string; priority: string; dueAt: string; assigneeId?: string; dealId?: string; prospectId?: string; leadId?: string }): Promise<void> {
+    if (t.leadId) await must(this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, (tx) => tx.row(`SELECT id FROM partner_api.leads WHERE id = $1`, [t.leadId])), 'Lead')
     if (t.dealId && me.kind !== 'platform') await must(this.db.run({ as: me.kind, orgId: me.orgId, userId: me.userId }, (tx) => tx.row(`SELECT id FROM ${me.kind}_api.deals WHERE id = $1`, [t.dealId])), 'Deal')
     await this.db.system(async (tx) => {
       if (t.assigneeId) await must(tx.row(`SELECT 1 FROM core.memberships WHERE org_id = $1 AND user_id = $2`, [me.orgId, t.assigneeId]), 'Team member')
       if (t.prospectId) await must(tx.row(`SELECT 1 FROM core.prospects WHERE id = $1 AND partner_org_id = $2`, [t.prospectId, me.orgId]), 'Customer')
-      await tx.rows(`INSERT INTO core.tasks (dedupe_key, kind, title, notes, priority, due_at, org_id, assignee_id, created_by, opportunity_id, prospect_id) VALUES ('manual:' || gen_random_uuid(), 'manual', $1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [t.title, t.notes ?? null, t.priority, t.dueAt, me.kind === 'platform' ? null : me.orgId, t.assigneeId ?? me.userId, me.userId, t.dealId ?? null, t.prospectId ?? null])
+      await tx.rows(`INSERT INTO core.tasks (dedupe_key, kind, title, notes, priority, due_at, org_id, assignee_id, created_by, opportunity_id, prospect_id, lead_id) VALUES ('manual:' || gen_random_uuid(), 'manual', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [t.title, t.notes ?? null, t.priority, t.dueAt, me.kind === 'platform' ? null : me.orgId, t.assigneeId ?? me.userId, me.userId, t.dealId ?? null, t.prospectId ?? null, t.leadId ?? null])
       if (t.assigneeId && t.assigneeId !== me.userId) await notify(tx, { orgId: me.orgId, userId: t.assigneeId, title: `${me.userName} gave you a task: ${t.title}`, opportunityId: t.dealId, place: 'tasks' })
     })
   }

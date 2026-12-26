@@ -149,7 +149,15 @@ export class PartnerController {
   @Post('courses/:id/lessons') @HttpCode(204) lesson(@Me() me: Actor, @Id() id: string, @Input(z.object({ lesson: z.number().int().min(0).max(200) })) b: { lesson: number }) { return this.enablement.finishLesson(me, id, b.lesson) }
   @Post('courses/:id/test') @HttpCode(200) test(@Me() me: Actor, @Id() id: string, @Input(z.object({ answers: z.array(z.number().int().min(0).max(20)).max(100) })) b: { answers: number[] }) { return this.enablement.takeTest(me, id, b.answers) }
 
-  @Get('leads') leads(@Me() me: Actor) { return this.read(me, (tx) => tx.rows(`SELECT * FROM partner_api.leads ORDER BY submitted_at DESC`)) }
+  @Get('leads') leads(@Me() me: Actor) {
+    return this.read(me, (tx) => tx.rows(`SELECT l.*, d.workflow, d.stage_key, d.stage_type FROM partner_api.leads l LEFT JOIN partner_api.deals d ON d.id = l.deal_id ORDER BY l.submitted_at DESC`))
+  }
+  /** What happened to one referral, oldest first. Only the steps a partner may know about, in the platform's words. */
+  @Get('leads/:id/history') async history(@Me() me: Actor, @Id() id: string) {
+    const lead = await must(this.read(me, (tx) => tx.row(`SELECT id, deal_id FROM partner_api.leads WHERE id = $1`, [id])), 'Lead')
+    return this.db.system((tx) => tx.rows(`SELECT at, summary FROM core.domain_events WHERE (subject_type = 'lead' AND subject_id = $1 AND type IN ('lead.registered', 'lead.info_requested', 'lead.info_added', 'lead.rejected', 'lead.expired', 'lead.reassigned'))
+      OR (opportunity_id = $2 AND type IN ('deal.opened', 'deal.stage_changed', 'order.created') AND 'partner' = ANY (visible_to)) ORDER BY at, id`, [lead.id, lead.deal_id]))
+  }
   @Post('leads') @Can('leads') register(@Me() me: Actor, @Input(Lead) b: z.infer<typeof Lead>) { return this.leadsService.register(me, b) }
   @Put('leads/:id/owner') @Can('leads') @HttpCode(204) reassign(@Me() me: Actor, @Id() id: string, @Input(z.object({ userId: uuid })) b: { userId: string }) { return this.leadsService.reassign(me, id, b.userId) }
   @Post('leads/:id/info') @Can('leads') @HttpCode(204) info(@Me() me: Actor, @Id() id: string, @Input(z.object({ requirement: text() })) b: { requirement: string }) { return this.leadsService.addInfo(me, id, b.requirement) }

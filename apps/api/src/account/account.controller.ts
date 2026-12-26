@@ -23,7 +23,7 @@ const Profile = z.object({
 })
 export const PayoutAccount = z.object({ method: z.enum(['bank', 'mobile_wallet']), holder: text(120), institution: text(120), country, accountNumber: z.string().trim().regex(/^[A-Za-z0-9 -]{5,40}$/, 'Enter a valid account number').transform((v) => v.replace(/[ -]/g, '')), routing: optionalText(60) })
 export const priority = z.enum(['low', 'normal', 'high']).default('normal')
-export const Task = z.object({ title: text(200), notes: optionalText(), priority, dueAt: when, assigneeId: uuid.optional(), dealId: uuid.optional(), prospectId: uuid.optional() })
+export const Task = z.object({ title: text(200), notes: optionalText(), priority, dueAt: when, assigneeId: uuid.optional(), dealId: uuid.optional(), prospectId: uuid.optional(), leadId: uuid.optional() })
 export const Done = z.object({ evidence: optionalText() })
 const Ticket = z.object({ kind: z.enum(TICKET_KINDS), subject: text(200), body: text(5000), priority, dealId: uuid.optional(), orderId: uuid.optional(), productId: uuid.optional(), leadId: uuid.optional(), payableId: uuid.optional(), appealsId: uuid.optional() })
 

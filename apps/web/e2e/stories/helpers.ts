@@ -46,3 +46,44 @@ export async function enter(browser: Browser, email: string, password = PASSWORD
   await expect(page.getByRole('heading', { name: /^(Today|Hello)/ }).first()).toBeVisible()
   return page
 }
+
+export const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+export const productId = async (slug: string) => (await sql<{ id: string }>(`SELECT id FROM core.products WHERE slug = $1`, [slug]))[0]!.id
+
+/** A new partner who has finished everything needed to sell these demo products. */
+export async function seller(slugs: string[] = ['business-suite'], more: Record<string, unknown> = {}) {
+  const partner = await newPartner(more), staff = await desk()
+  for (const slug of slugs) {
+    const id = await productId(slug)
+    await call('POST', `/partner/products/${id}/apply`, { agreementVersion: 1, pitch: 'Stories' }, partner.token)
+    const asked = (await call('GET', '/desk/approvals', undefined, staff)).partnerships.find((p: any) => p.status === 'applied' && p.org_id === partner.id)
+      ?? (await sql(`SELECT id FROM core.partnerships WHERE partner_org_id = $1 AND product_id = $2`, [partner.id, id]))[0]
+    await call('POST', `/desk/partnerships/${asked.id}/decision`, { status: 'approved' }, staff)
+    for (const { id: course } of await sql(`SELECT id FROM core.courses WHERE product_id = $1 AND status = 'published'`, [id])) {
+      const [{ lessons }] = await sql(`SELECT jsonb_array_length(lessons) AS lessons FROM core.courses WHERE id = $1`, [course])
+      for (let lesson = 0; lesson < lessons; lesson++) await call('POST', `/partner/courses/${course}/lessons`, { lesson }, partner.token)
+      await call('POST', `/partner/courses/${course}/test`, { answers: [1, 0] }, partner.token)
+    }
+    await call('POST', '/partner/commitments', { productId: id, name: 'Story Person', accept: true }, partner.token)
+  }
+  return partner
+}
+
+/** A published product of its own, for stories that change one. */
+export async function newProduct(name = `Story Product ${unique('p').split('@')[0]}`) {
+  const staff = await desk()
+  const [{ id: supplierId }] = await sql(`SELECT o.id FROM core.supplier_records s JOIN core.organizations o ON o.id = s.org_id WHERE o.name = 'Vega Cloudworks'`)
+  const [{ category_id: categoryId }] = await sql(`SELECT category_id FROM core.products WHERE slug = 'people-desk'`)
+  const { id } = await call('POST', '/desk/products', { supply: { supplierId, whiteLabelAllowed: true, categoryId, billing: 'monthly', currency: 'USD', pricingModel: 'net', netPrice: '280' },
+    brandMode: 'platform', salesControl: 'shared', name, summary: 'Made for one story', description: 'Made for one story.', price: '400', workflow: 'subscription', commission: [{ key: 'share', kind: 'percent', rateBps: 1000, triggers: ['first_sale', 'recurring'] }] }, staff)
+  await call('POST', `/desk/products/${id}/publish`, { filesRebranded: true, metadataRemoved: true, neutralDemoAddress: true, noCompanyLinks: true }, staff)
+  const [{ slug }] = await sql(`SELECT slug FROM core.products WHERE id = $1`, [id])
+  return { id: id as string, slug: slug as string, name }
+}
+
+/** Registers a referral through the API, for stories that start with one. */
+export async function lead(partner: { token: string }, product: string, company = `Client ${unique('c').split('@')[0]}`, more: Record<string, unknown> = {}) {
+  const domain = `${company.toLowerCase().replace(/[^a-z0-9]/g, '')}.example`
+  const r = await call('POST', '/partner/leads', { productId: await productId(product), companyName: company, country: 'BD', website: domain, contactName: 'Dana Buyer', contactEmail: `dana@${domain}`, contactPhone: '+880 1700 000111', requirement: 'Needs it this quarter', consent: true, ...more }, partner.token)
+  return { id: r.id as string, company, domain }
+}

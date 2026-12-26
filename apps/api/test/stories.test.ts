@@ -21,3 +21,15 @@ describe('accounts over time', () => {
     expect(await told()).toHaveLength(1)
   })
 })
+
+describe('campaigns over time', () => {
+  it('US-050 tells sellers before a campaign ends', async () => {
+    const { id: product } = await h.product()
+    const partner = await h.partnerFor(product)
+    await h.admin.ok('POST', '/desk/campaigns', { productId: product, title: 'Closing soon', terms: 'Terms', startsOn: day(0), endsOn: day(10) })
+    const told = async () => (await partner.ok('GET', '/auth/notifications')).filter((n: Json) => /Closing soon.*(ends|end)/i.test(n.title))
+    await h.advance(8)
+    await h.sweep()
+    expect(await told()).toHaveLength(1)
+  })
+})
