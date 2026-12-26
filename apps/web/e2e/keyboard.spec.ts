@@ -3,8 +3,9 @@ import { signIn } from './shared.ts'
 
 test('charts and the More menu work by keyboard', async ({ browser }) => {
   const page = await signIn(browser, 'desk@demo.test')
-  await page.goto('/desk')
+  await page.goto('/desk', { waitUntil: 'networkidle' })
   const point = page.locator('.linechart .point').first()
+  await expect(point).toBeVisible() // the page streams in; focus only what is on screen
   await point.focus()
   await expect(point.locator('.tip')).toBeVisible()
   const table = page.locator('summary', { hasText: 'Show as a table' }).first()

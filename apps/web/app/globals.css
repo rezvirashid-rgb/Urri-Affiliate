@@ -320,7 +320,7 @@ section > p:not(.empty) + :is(.form, .scroll, .review, .todo, .shelf, table) { m
 
 /* Customers */
 .todo li > div > a + small { display: block; }
-.top form[role="search"] input { width: 10rem; min-height: 2.75rem; }
+.top form[role="search"] { flex: 0 1 10rem; min-width: 6rem; } .top form[role="search"] input { width: 100%; min-height: 2.75rem; }
 .code { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Headline figures */
@@ -389,3 +389,10 @@ html:lang(bn) .form .field:has(input:not([required], [type="hidden"], [type="che
 .facts dd .money { white-space: normal; }
 td a { display: inline-block; min-height: 1.5rem; }
 .notices h3 { font: 700 1rem/1.4 var(--body); margin: 0; }
+
+/* On a narrow computer screen the top bar stays on one line: help, account and name show as icons, and keep their names for screen readers. */
+@media (min-width: 641px) and (max-width: 1150px) {
+  .top { column-gap: 0.6rem; } .top form[role="search"] { flex-basis: 8rem; }
+  .top .top-link:not(:has(b)) { min-width: 2.75rem; justify-content: center; }
+  .top .top-link:not(:has(b)) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
