@@ -29,13 +29,17 @@ test('US-171 the main screens fit a phone', async ({ browser }) => {
 
 test('US-172 the language is changed to Bangla and back', async ({ browser }) => {
   const partner = await seller()
-  const page = await at(browser, partner.email, '/partner')
+  const page = await at(browser, partner.email, '/partner/profile')
   await page.getByRole('button', { name: 'বাংলা' }).click()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'bn')
+  await page.goto('/partner')
   await expect(page.getByRole('heading', { name: 'আজ' })).toBeVisible()
   await page.goto('/partner/leads')
   await expect(page.getByText('আপনি যে পণ্য বিক্রি করেন')).toBeVisible()
-  await page.goto('/partner')
+  await page.goto('/partner/profile')
   await page.getByRole('button', { name: 'English' }).click()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await page.goto('/partner')
   await expect(page.getByRole('heading', { name: 'Today' })).toBeVisible()
 })
 

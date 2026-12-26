@@ -299,7 +299,7 @@ test('US-026 the sign-in history is shown', async ({ browser }) => {
   const page = await enter(browser, email)
   await page.goto('/partner/profile')
   const history = page.locator('section', { has: page.getByRole('heading', { name: 'Sign-in history' }) })
-  expect(await history.locator('tbody tr').count()).toBeGreaterThan(1)
+  await expect(history.locator('tbody tr').nth(1)).toBeVisible()
 })
 
 test('US-027 and US-028 a suspended partner sees why and asks to come back', async ({ browser }) => {

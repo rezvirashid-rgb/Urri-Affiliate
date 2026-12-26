@@ -74,7 +74,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   })
   const account = <>
     {kind === 'platform' && <form action="/desk/search" role="search"><input type="search" name="q" aria-label="Search everything" placeholder="Search" minLength={2} required /></form>}
-    {kind === 'partner' && <><TopLink href="/partner/help" label={t('Help')} icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label={t('Account')} icon="settings" />}<Language /></>}
+    {kind === 'partner' && <><TopLink href="/partner/help" label={t('Help')} icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label={t('Account')} icon="settings" />}</>}
     {kind === 'customer' && <><TopLink href="/my/help" label={t('Help')} icon="help" /><Language /></>}
     {kind === 'platform' && <TopLink href="/desk/guide" label="Help" icon="help" />}
     <TopLink href={`${home}/profile`} label={user.name} icon="account" />
