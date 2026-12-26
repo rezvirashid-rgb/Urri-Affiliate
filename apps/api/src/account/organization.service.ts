@@ -99,8 +99,16 @@ export class OrganizationService {
     await must(this.db.system((tx) => tx.row(`UPDATE core.announcements SET ends_on = greatest(starts_on - 1, $2::date - 1), announced_at = coalesce(announced_at, now()) WHERE id = $1 RETURNING id`, [id, this.clock.now()])), 'Announcement')
   }
   allAnnouncements(): Promise<Row[]> { return this.db.system((tx) => tx.rows(`SELECT id, title, body, audience, starts_on::text, ends_on::text FROM core.announcements ORDER BY starts_on DESC, created_at DESC`)) }
-  current(orgId: string): Promise<Row[]> {
-    return this.db.system((tx) => tx.rows(`SELECT a.id, a.title, a.body FROM core.announcements a JOIN core.organizations o ON o.id = $1 AND a.audience IN ('all', o.account_type) WHERE $2::date BETWEEN a.starts_on AND a.ends_on ORDER BY a.starts_on DESC, a.created_at DESC`, [orgId, this.clock.now()]))
+  current(orgId: string, userId: string): Promise<Row[]> {
+    return this.db.system((tx) => tx.rows(`SELECT a.id, a.title, a.body, d.user_id IS NOT NULL AS dismissed FROM core.announcements a JOIN core.organizations o ON o.id = $1 AND a.audience IN ('all', o.account_type) LEFT JOIN core.announcement_dismissals d ON d.announcement_id = a.id AND d.user_id = $3 WHERE $2::date BETWEEN a.starts_on AND a.ends_on ORDER BY a.starts_on DESC, a.created_at DESC`, [orgId, this.clock.now(), userId]))
+  }
+  /** Puts a notice away, or brings it back. Only for the person who asks. */
+  async dismiss(userId: string, id: string, on: boolean): Promise<void> {
+    await this.db.system(async (tx) => {
+      if (!on) return void (await tx.rows(`DELETE FROM core.announcement_dismissals WHERE announcement_id = $1 AND user_id = $2`, [id, userId]))
+      await must(tx.row(`SELECT 1 FROM core.announcements WHERE id = $1`, [id]), 'Announcement')
+      await tx.rows(`INSERT INTO core.announcement_dismissals (announcement_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [id, userId])
+    })
   }
   /** Sends the notice on the day an announcement starts. */
   async publish(tx: Tx): Promise<void> {

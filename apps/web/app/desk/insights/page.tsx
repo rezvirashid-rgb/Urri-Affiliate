@@ -2,12 +2,17 @@ import { ReportEmails } from '@/components/report-emails.tsx'
 import Link from 'next/link'
 import { Funnel, Lengths, Months, Tiles } from '@/components/charts.tsx'
 import { Exports } from '@/components/office.tsx'
+import { type Figure, Kpi, Kpis } from '@/components/kpi.tsx'
+import { Presets, RangeForm, rangeQuery } from '@/components/range.tsx'
 import { amountOf, countryName, day, Empty, Head, label, Money, Stars, Status, Table } from '@/components/ui.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
-export default async function Results() {
-  const r = await load('/insights'), sums = (x: Row[]) => x.map((y) => amountOf(y.amount, y.currency)).join(', ') || 'None yet'
+export default async function Results({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const q = await searchParams, dates = rangeQuery(q)
+  const r = await load(`/insights${dates && `?${dates}`}`), sums = (x: Row[]) => x.map((y) => amountOf(y.amount, y.currency)).join(', ') || 'None yet'
   return <><Head title="Results" />
+    <section><h2>For the dates you choose</h2><Presets from={q.from} /><RangeForm from={q.from} to={q.to} /><p><small>{r.period.chosen ? `${day(r.period.from)} to ${day(r.period.to)}` : 'The last 30 days'}, set against the same length of time just before. Charts, the funnel, demand, lost deals and spreadsheets follow the dates. Everything else is as of today.</small></p></section>
+    <Period period={r.period} />
     <Tiles items={[['Repeat income a month', sums(r.recurring)], ['Paid out so far', sums(r.payouts)], ['Active partners', `${r.counts.active_partners} of ${r.counts.partners}`], ['Suppliers', r.counts.suppliers], ['Products on sale', r.counts.products], ['Open requests', r.counts.tickets], ['Subscriptions kept', `${r.retention.active} of ${r.retention.total}`]]} />
     <div className="charts"><Months title="Customer payments, before tax" rows={r.sales} empty="Sales appear here after the first payment." /><Months title="Our margin" rows={r.margin} empty="Margin appears here after the first payment." /></div>
     <div className="charts"><section><h2>From lead to customer</h2><Funnel f={r.funnel} /></section><section><h2>Demand by country</h2><Lengths empty="No enquiries or leads yet." rows={r.demand.map((d: Row) => ({ label: countryName(d.country), value: d.requests, note: `${d.enquiries} of them from public pages` }))} /></section></div>
@@ -24,5 +29,15 @@ export default async function Results() {
       <section><h2>Why deals were lost</h2><Lengths empty="No lost deals." rows={r.lost.map((l: Row) => ({ label: l.reason ?? 'Not given', value: l.deals }))} /></section>
       <section><h2>Sales assistant</h2><p>{r.assistant.uses} drafts in the last 30 days, {Number(r.assistant.tokens).toLocaleString('en-GB')} tokens.</p></section></div></div>
     <ReportEmails />
-    <Exports base="" lists={[['invoices', 'Invoices'], ['payables', 'Amounts owed'], ['payouts', 'Payouts'], ['ledger', 'Accounting entries'], ['leads', 'Leads']]} /></>
+    <Exports base="" query={dates} lists={[['invoices', 'Invoices'], ['payables', 'Amounts owed'], ['payouts', 'Payouts'], ['ledger', 'Accounting entries'], ['leads', 'Leads']]} /></>
+}
+
+function Period({ period }: { period: Row }) {
+  const than = 'the period before'
+  const amounts = (metric: 'sales' | 'margin'): Figure[] => [...new Set([...period.now[metric], ...period.before[metric]].map((x: Row) => x.currency as string))].sort().map((c) => {
+    const of = (rows: Row[]) => BigInt(rows.find((x) => x.currency === c)?.amount ?? 0)
+    return { key: c, value: amountOf(of(period.now[metric]), c), now: of(period.now[metric]), before: of(period.before[metric]) }
+  })
+  return <Kpis><Kpi label="Customer payments" href="/desk/sales" figures={amounts('sales')} than={than} hint="Before tax, less refunds." /><Kpi label="Our margin" href="/desk/money" figures={amounts('margin')} than={than} />
+    <Kpi label="Deals won" href="/desk/deals" figures={[{ value: String(period.now.won), now: period.now.won, before: period.before.won }]} than={than} /><Kpi label="New leads" href="/desk/leads" figures={[{ value: String(period.now.leads), now: period.now.leads, before: period.before.leads }]} than={than} /></Kpis>
 }

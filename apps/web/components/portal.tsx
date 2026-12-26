@@ -31,7 +31,7 @@ export function Write({ api, here, deals }: { api: string; here: string; deals: 
   return <Open label="Write a message"><Form to={{ path: `${api}/messages`, next: `${here}/messages/:id` }} submit="Send message">{deals.length > 1 ? <Field label="About" wide><select name="dealId">{deals.map((d) => <option key={d.id} value={d.id}>{d.product_name}, {d.ref}</option>)}</select></Field> : <input type="hidden" name="dealId" value={deals[0]!.id} />}<Field label="Message" wide><textarea name="body" rows={3} required /></Field></Form></Open>
 }
 /** Everything a customer bought or is buying. The same for a private link and for an account (`me`). */
-export async function Portal({ token, top }: { token: string; top?: ReactNode }) {
+export async function Portal({ token, top, after }: { token: string; top?: ReactNode; /** Shown below what is waiting. */ after?: ReactNode }) {
   const mine = token === 'me', here = placeOf(token), api = `/portal/${token}`
   const [p, kinds, progress] = await Promise.all([load(api), freeTimes(), load(`${api}/progress`)])
   const customer = p.deals[0]?.customer_name, advisor = p.deals[0]
@@ -39,10 +39,11 @@ export async function Portal({ token, top }: { token: string; top?: ReactNode })
   const steps = p.steps.filter((s: Row) => s.yours && !s.done_at), demos = p.demos.filter((d: Row) => d.status === 'completed' && !d.rating)
   const todo: Array<[string, string]> = [...quotes.map((q: Row) => [`${here}/quotes/${q.id}`, `Read and answer quote ${q.ref}`]), ...unpaid.map((i: Row) => [`${here}/invoices/${i.id}`, `Pay invoice ${i.ref}, ${amountOf(i.total_minor, i.currency)}, due ${day(i.due_at)}`]), ...(steps.length ? [['#orders', `Finish ${steps.length} setup ${steps.length === 1 ? 'step' : 'steps'}`]] : []), ...(demos.length ? [['#demos', 'Rate your demo']] : [])] as Array<[string, string]>
   return <>
-    {top}{mine && p.deals.length === 0 ? p.demos.length > 0 && <section id="demos"><h2>Your meetings</h2><ul className="review">{p.demos.map((d: Row) => <li key={d.id}><Meeting m={d} api={`${api}/demos/${d.id}`} calendar={`${api}/demos/${d.id}/calendar`} kinds={kinds} /></li>)}</ul></section> : <>{!mine && <Head title={customer ? `Hello, ${customer}` : 'Your orders'}>{advisor && <>Your advisor is {advisor.partner_name}{advisor.partner_email && <>, <a href={`mailto:${advisor.partner_email}`}>{advisor.partner_email}</a></>}. This page is private. Share its address only with people in your company.</>}</Head>}
+    {top}{mine && p.deals.length === 0 && after}{mine && p.deals.length === 0 ? p.demos.length > 0 && <section id="demos"><h2>Your meetings</h2><ul className="review">{p.demos.map((d: Row) => <li key={d.id}><Meeting m={d} api={`${api}/demos/${d.id}`} calendar={`${api}/demos/${d.id}/calendar`} kinds={kinds} /></li>)}</ul></section> : <>{!mine && <Head title={customer ? `Hello, ${customer}` : 'Your orders'}>{advisor && <>Your advisor is {advisor.partner_name}{advisor.partner_email && <>, <a href={`mailto:${advisor.partner_email}`}>{advisor.partner_email}</a></>}. This page is private. Share its address only with people in your company.</>}</Head>}
     {mine && <p>Your advisor is {advisor.partner_name}{advisor.partner_email && <>, <a href={`mailto:${advisor.partner_email}`}>{advisor.partner_email}</a></>}.</p>}
     {p.managers.length > 0 && p.managers[0].name !== advisor?.partner_contact && <p>{p.managers.map((m: Row) => m.name).join(' and ')} at {PLATFORM} looks after your account.</p>}
     <section><h2>Waiting for you</h2>{todo.length === 0 ? <Empty>Nothing is waiting for you.</Empty> : <ul className="todo">{todo.map(([href, text]) => <li key={href + text}>{href.startsWith('#') ? <a href={href}>{text}</a> : <Link href={href}>{text}</Link>}</li>)}</ul>}</section>
+    {after}
     <div className="split"><div>
       {progress.items.length > 0 && <section id="progress"><h2>Cancellations and refunds</h2><ul className="review">{progress.items.map((x: Row, i: number) => <li key={i}><h3>{x.title}</h3>
         <ol className="notes">{x.steps.map((s: Row) => <li key={s.label}><span>{s.label}</span> <small>{s.at ? day(s.at) : 'Not yet'}</small></li>)}</ol>{x.note && <p>{x.note}</p>}</li>)}</ul></section>}

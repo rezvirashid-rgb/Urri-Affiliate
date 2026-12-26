@@ -54,3 +54,41 @@ export function customerHealth(c: { overdueInvoices: number; openTickets: number
 /** Starting assumptions, to be replaced by the platform's own results once there are enough closed deals. */
 export const STAGE_CHANCE: Record<StageType, number> = { open: 1000, qualified: 2500, demo: 4000, proposal: 6000, negotiation: 7500, won: 10_000, lost: 0 }
 export const expectedValue = (valueMinor: Minor, stage: StageType): Minor => percentOf(valueMinor, STAGE_CHANCE[stage])
+
+/** How a figure moved against an earlier period. Without an earlier figure there is no percentage to give. */
+export interface Change { direction: 'up' | 'down' | 'same'; percent: number | null }
+export function change(now: bigint | number, before: bigint | number): Change {
+  const a = Number(now), b = Number(before)
+  return { direction: a > b ? 'up' : a < b ? 'down' : 'same', percent: b === 0 ? null : Math.round((Math.abs(a - b) / Math.abs(b)) * 100) }
+}
+
+/** The dates compared with [from, to): the same length of time, ending where this one starts. */
+export function periodBefore(from: Date, to: Date): [Date, Date] { return [new Date(2 * from.getTime() - to.getTime()), from] }
+
+/** This month up to now, and the same stretch of last month, so that a half month is not set against a whole one. */
+export function monthToDate(now: Date): { from: Date; to: Date; beforeFrom: Date; beforeTo: Date } {
+  const y = now.getUTCFullYear(), m = now.getUTCMonth()
+  const from = new Date(Date.UTC(y, m, 1)), beforeFrom = new Date(Date.UTC(y, m - 1, 1))
+  return { from, to: now, beforeFrom, beforeTo: new Date(Math.min(beforeFrom.getTime() + (now.getTime() - from.getTime()), from.getTime())) }
+}
+
+/** Fewer months than this say too little about what is usual. */
+export const USUAL_MONTHS = 6
+/** Whether the last figure lies well outside the earlier ones: more than two standard deviations, and a quarter, from their average. */
+export function unusual(earlier: number[], latest: number): { kind: 'high' | 'low'; usual: number } | null {
+  if (earlier.length < USUAL_MONTHS) return null
+  const usual = earlier.reduce((a, v) => a + v, 0) / earlier.length
+  const spread = Math.sqrt(earlier.reduce((a, v) => a + (v - usual) ** 2, 0) / earlier.length)
+  const off = latest - usual
+  return usual > 0 && Math.abs(off) > Math.max(2 * spread, usual / 4) ? { kind: off > 0 ? 'high' : 'low', usual: Math.round(usual) } : null
+}
+
+/** Days before which a month is too young to judge. */
+export const PACE_FROM_DAY = 7
+/** Whether a monthly target looks likely to be missed if the month goes on as it has so far. */
+export function pace(done: bigint | number, target: bigint | number, now: Date): { projected: number; behind: boolean } | null {
+  const day = now.getUTCDate(), days = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate()
+  if (day < PACE_FROM_DAY) return null
+  const projected = Math.round((Number(done) * days) / day)
+  return { projected, behind: projected < Number(target) * 0.9 }
+}

@@ -17,7 +17,7 @@ const Range = z.object({ from: day, to: day })
 @Audience('partner', 'platform') @Controller('insights')
 export class InsightsController {
   constructor(@Inject(InsightsService) private insights: InsightsService) {}
-  @Get() @Can('insights') overview(@Me() me: Actor, @Query(Range) q: z.infer<typeof Range>): Promise<unknown> { return me.kind === 'platform' ? this.insights.desk() : this.insights.partner(me, q) }
+  @Get() @Can('insights') overview(@Me() me: Actor, @Query(Range) q: z.infer<typeof Range>): Promise<unknown> { return me.kind === 'platform' ? this.insights.desk(q) : this.insights.partner(me, q) }
   @Get('statements/:month') @Can('money') statement(@Me() me: Actor, @Param('month') month: string) {
     if (me.kind === 'platform') throw new RuleError('Statements belong to partners')
     if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(month)) throw new RuleError('Choose a month')

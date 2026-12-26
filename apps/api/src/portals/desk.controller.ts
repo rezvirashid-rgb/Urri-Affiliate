@@ -15,9 +15,10 @@ import { CatalogueService } from '../catalogue/catalogue.service.ts'
 import { money, PolicyInput } from '../catalogue/policy.ts'
 import { CrmService } from '../crm/crm.service.ts'
 import { IdentityService } from '../identity/identity.service.ts'
+import { InsightsService, type Metric, TARGETS } from '../insights/insights.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
-import { type Actor, Db, must, notify, recordEvent, setting } from '../shared/core.ts'
+import { type Actor, Db, must, notify, recordEvent, RuleError, setting } from '../shared/core.ts'
 import { day, amount, Audience, bps, currency, Id, Input, Me, optionalText, Roles, text, uuid, offset, Paging, Query } from '../shared/http.ts'
 import { Activity, Lead, Stage } from './partner.controller.ts'
 
@@ -53,7 +54,8 @@ type PageOf = z.infer<typeof Paging>
 export class DeskController {
   constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(IdentityService) private identity: IdentityService, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService,
     @Inject(PipelineService) private pipeline: PipelineService, @Inject(OrdersService) private orders: OrdersService, @Inject(PaymentsService) private payments: PaymentsService, @Inject(PayoutsService) private payouts: PayoutsService,
-    @Inject(QuotesService) private quotes: QuotesService, @Inject(CrmService) private crm: CrmService, @Inject(FraudService) private fraud: FraudService, @Inject(GrowthService) private growth: GrowthService, @Inject(ApprovalsService) private secondPerson: ApprovalsService) {}
+    @Inject(QuotesService) private quotes: QuotesService, @Inject(CrmService) private crm: CrmService, @Inject(FraudService) private fraud: FraudService, @Inject(GrowthService) private growth: GrowthService, @Inject(ApprovalsService) private secondPerson: ApprovalsService,
+    @Inject(InsightsService) private insights: InsightsService) {}
   private read<T>(work: (tx: Tx) => Promise<T>) { return this.db.system(work) }
 
   @Get('transfers') waitingTransfers() { return this.growth.waitingTransfers().then((transfers) => ({ transfers })) }
@@ -87,8 +89,16 @@ export class DeskController {
   @Post('fraud/cases/:id/recover') @Roles('finance') @HttpCode(204) recover(@Me() me: Actor, @Id() id: string, @Input(z.object({ payableId: uuid, reason: text(300) })) b: { payableId: string; reason: string }) { return this.fraud.recover(me, id, b.payableId, b.reason) }
   @Post('fraud/leads/:id/clear') @Roles('finance') @HttpCode(204) clearFlags(@Me() me: Actor, @Id() id: string, @Input(Reason) b: { reason: string }) { return this.fraud.clearFlags(me, id, b.reason) }
 
-  @Get('home') home() {
+  @Put('targets') @Roles('finance') @HttpCode(204) companyTarget(@Me() me: Actor, @Input(z.object({ metric: z.enum(TARGETS), currency: currency.optional(), target: z.string().trim().max(20).default('') })) b: { metric: Metric; currency?: string; target: string }) {
+    const count = b.metric === 'won'
+    if (!count && !b.currency) throw new RuleError('Choose a currency')
+    if (count && b.target && !/^\d{1,6}$/.test(b.target)) throw new RuleError('Give a whole number of deals')
+    return this.insights.setCompanyTarget(me, b.metric, count ? '' : b.currency!, !b.target ? 0n : count ? BigInt(b.target) : money(b.target, b.currency!))
+  }
+  @Get('home') async home(@Me() me: Actor) {
+    const board = await this.insights.deskHome(me)
     return this.read(async (tx) => ({
+      board,
       tasks: await tx.rows(`SELECT t.*, u.name AS assignee, o.id AS account_org_id, o.kind AS account_kind FROM core.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id
         LEFT JOIN core.payout_accounts a ON t.kind = 'verify_payout_account' AND a.id::text = split_part(t.dedupe_key, ':', 2)
         LEFT JOIN core.organizations o ON o.id::text = CASE WHEN t.kind IN ('add_payout_account', 'close_account', 'review_reactivation') THEN split_part(t.dedupe_key, ':', 2) ELSE a.org_id::text END

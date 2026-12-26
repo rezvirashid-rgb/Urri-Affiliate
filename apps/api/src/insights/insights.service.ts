@@ -1,13 +1,25 @@
 import type { Row, Tx } from '@app/db'
-import { addDays, addMonths, calculateCommission, expectedValue, exponentOf, percentOf, type StageType } from '@app/domain'
+import { addDays, addMonths, calculateCommission, expectedValue, exponentOf, formatMoney, monthToDate, pace, percentOf, periodBefore, type StageType, unusual } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { healthOf } from '../customers/accounts.service.ts'
 import { readPolicy } from '../catalogue/policy.ts'
-import { type Actor, Clock, Db, RuleError } from '../shared/core.ts'
+import { type Actor, Clock, Db, recordEvent, RuleError } from '../shared/core.ts'
 
 export interface Range { from?: string; to?: string }
 const REVENUE_MONTHS = 12
 const month = (d: Date) => d.toISOString().slice(0, 7)
+/** An open deal nobody has touched for this long is worth a look. */
+const STALLED_DAYS = 14
+export const TARGETS = ['sales', 'margin', 'won'] as const
+export type Metric = (typeof TARGETS)[number]
+/** What happened on the platform between two moments. Amounts stay apart by currency. */
+const FIGURES = {
+  sales: `SELECT currency, sum(base_minor - refunded_minor * base_minor / total_minor)::bigint AS amount FROM core.invoices WHERE paid_at >= $1 AND paid_at < $2 AND total_minor > 0 GROUP BY 1 ORDER BY 1`,
+  margin: `SELECT t.currency, (-sum(l.amount_minor))::bigint AS amount FROM core.ledger_entries l JOIN core.ledger_transactions t ON t.id = l.transaction_id WHERE l.account = 'platform_margin' AND t.posted_at >= $1 AND t.posted_at < $2 GROUP BY 1 ORDER BY 1`,
+  counts: `SELECT (SELECT count(*)::int FROM core.opportunities WHERE stage_type = 'won' AND closed_at >= $1 AND closed_at < $2) AS won, (SELECT count(*)::int FROM core.leads WHERE submitted_at >= $1 AND submitted_at < $2) AS leads`,
+}
+export interface Figures { sales: Row[]; margin: Row[]; won: number; leads: number }
+export interface Insight { key: string; title: string; detail: string; href: string }
 const SENT = `status IN ('sent', 'viewed', 'accepted', 'declined', 'expired')`
 
 /** Numbers for partners, taken from their own views, and for the desk. Amounts are never added across currencies. */
@@ -63,22 +75,81 @@ export class InsightsService {
       .filter((d) => d.idle >= 7).sort((a, b) => b.idle - a.idle).slice(0, 8)
   }
 
-  async desk() {
-    const from = this.since(), now = this.clock.now()
+  private async figures(tx: Tx, from: Date, to: Date, money: boolean): Promise<Figures> {
+    const v = [from, to]
+    const { won, leads } = (await tx.row<{ won: number; leads: number }>(FIGURES.counts, v))!
+    return { sales: money ? await tx.rows(FIGURES.sales, v) : [], margin: money ? await tx.rows(FIGURES.margin, v) : [], won, leads }
+  }
+
+  /** The team's home page: this month against the same days of last month, the targets, and what deserves a look. */
+  async deskHome(me: Actor) {
+    const now = this.clock.now(), m = monthToDate(now), money = ['admin', 'finance'].includes(me.role)
+    return this.db.system(async (tx) => {
+      // Up to and including this moment, so that what has just happened is counted.
+      const current = await this.figures(tx, m.from, new Date(now.getTime() + 1), money), before = await this.figures(tx, m.beforeFrom, m.beforeTo, money)
+      const targets = await tx.rows(`SELECT metric, currency, target FROM core.company_targets WHERE month = $1 AND ($2 OR metric = 'won') ORDER BY metric, currency`, [m.from, money])
+      const trend = money ? await tx.rows(`SELECT to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, currency, sum(base_minor - refunded_minor * base_minor / total_minor)::bigint AS amount FROM core.invoices WHERE paid_at >= $1 AND total_minor > 0 GROUP BY 1, 2 ORDER BY 1`, [addMonths(m.from, -23)]) : []
+      const stalled = (await tx.row<{ n: number }>(`SELECT count(*)::int AS n FROM core.opportunities WHERE stage_type NOT IN ('won', 'lost') AND last_activity_at < $1`, [addDays(now, -STALLED_DAYS)]))!.n
+      const atRisk = (await healthOf(tx, now)).filter((c) => c.health === 'at_risk').length
+      return { month: month(now), money, current, before, targets, trend, insights: this.insightsFor(now, current, targets, trend, stalled, atRisk) }
+    })
+  }
+
+  /** Rules on the platform's own figures. Each states the numbers it rests on, and none is a guess. */
+  private insightsFor(now: Date, current: Figures, targets: Row[], trend: Row[], stalled: number, atRisk: number): Insight[] {
+    const found: Insight[] = []
+    const last = month(addMonths(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)), -1))
+    for (const [currency, rows] of Map.groupBy(trend, (r) => r.currency as string)) {
+      // Every month from the first sale to last month, so that a quiet month counts as nothing sold.
+      const values: number[] = []
+      for (let at = new Date(`${rows[0]!.month}-01T00:00:00Z`); month(at) <= last; at = addMonths(at, 1)) values.push(Number(rows.find((r) => r.month === month(at))?.amount ?? 0))
+      const latest = values.pop(), odd = latest === undefined ? null : unusual(values.slice(-12), latest)
+      if (odd) found.push({ key: `unusual-${currency}`, title: `Customer payments in ${currency} were unusually ${odd.kind} last month`, detail: `${formatMoney(BigInt(latest!), currency)} against a monthly average of ${formatMoney(BigInt(odd.usual), currency)} over the ${Math.min(values.length, 12)} months before.`, href: '/desk/insights' })
+    }
+    for (const t of targets) {
+      const count = t.metric === 'won', done = count ? current.won : BigInt((current[t.metric as 'sales' | 'margin'].find((r) => r.currency === t.currency)?.amount as bigint | undefined) ?? 0)
+      const p = pace(done, t.target as bigint, now)
+      const say = (v: bigint | number) => (count ? String(v) : formatMoney(BigInt(v), t.currency as string))
+      const name = { sales: 'customer payments', margin: 'margin', won: 'won deals' }[t.metric as Metric]
+      if (p?.behind) found.push({ key: `pace-${t.metric}-${t.currency}`, title: `This month's target for ${name}${t.currency ? ` in ${t.currency}` : ''} is likely to be missed`, detail: `${say(done)} of ${say(t.target as bigint)} so far. At this pace the month ends near ${say(p.projected)}.`, href: count ? '/desk/deals' : '/desk/sales' })
+    }
+    if (atRisk) found.push({ key: 'risk', title: `${atRisk} ${atRisk === 1 ? 'customer is' : 'customers are'} at risk`, detail: 'Overdue invoices, a low rating, a cancellation or open requests. Each customer lists its reasons.', href: '/desk/customers?show=care' })
+    if (stalled) found.push({ key: 'stalled', title: `${stalled} open ${stalled === 1 ? 'deal has' : 'deals have'} had no activity for ${STALLED_DAYS} days`, detail: 'A call or a note keeps a deal moving.', href: '/desk/deals' })
+    return found
+  }
+  /** A target of nothing removes it. */
+  async setCompanyTarget(me: Actor, metric: Metric, currency: string, target: bigint): Promise<void> {
+    const at = `${month(this.clock.now())}-01`
+    await this.db.system(async (tx) => {
+      if (target <= 0n) await tx.rows(`DELETE FROM core.company_targets WHERE month = $1 AND metric = $2 AND currency = $3`, [at, metric, currency])
+      else await tx.rows(`INSERT INTO core.company_targets (month, metric, currency, target, set_by) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (month, metric, currency) DO UPDATE SET target = $4, set_by = $5`, [at, metric, currency, target, me.userId])
+      await recordEvent(tx, me, { type: 'target.set', subject: ['organization', me.orgId], summary: target <= 0n ? `Removed the ${metric} target${currency && ` in ${currency}`}` : `Set the ${metric} target for ${at.slice(0, 7)}`, details: { metric, currency, target: String(target) } })
+    })
+  }
+
+  async desk(range: Range = {}) {
+    const [from, to] = this.span(range), now = this.clock.now()
+    // Counts cover the chosen dates, or everything when none are chosen. The comparison needs a length, so it takes 30 days.
+    const all = [range.from ? from : new Date(0), to]
+    const until = to < now ? to : new Date(now.getTime() + 1), since = range.from ? from : addDays(until, -30)
+    const [beforeFrom, beforeTo] = periodBefore(since, until)
+    const made = 'WHERE submitted_at BETWEEN $1 AND $2'
     return this.db.system(async (tx) => ({
+      period: { from: since.toISOString().slice(0, 10), to: until.toISOString().slice(0, 10), chosen: !!(range.from || range.to), now: await this.figures(tx, since, until, true), before: await this.figures(tx, beforeFrom, beforeTo, true) },
       counts: await tx.row(`SELECT (SELECT count(*)::int FROM core.organizations WHERE kind = 'supplier' AND status = 'active') AS suppliers, (SELECT count(*)::int FROM core.products WHERE status = 'published') AS products, (SELECT count(*)::int FROM core.organizations WHERE kind = 'partner' AND status = 'active' AND id <> core.house()) AS partners,
         (SELECT count(DISTINCT partner_org_id)::int FROM core.leads WHERE submitted_at > $1 AND partner_org_id <> core.house()) AS active_partners, (SELECT count(*)::int FROM core.opportunities WHERE stage_type NOT IN ('open', 'won', 'lost')) AS qualified, (SELECT count(*)::int FROM core.tickets WHERE status <> 'resolved') AS tickets`, [addDays(now, -90)]),
-      funnel: await tx.row(`SELECT (SELECT count(*)::int FROM core.leads) AS leads, (SELECT count(*)::int FROM core.leads WHERE status = 'accepted') AS accepted, (SELECT count(DISTINCT opportunity_id)::int FROM core.demos WHERE status = 'completed' AND kind = 'demo') AS demos, (SELECT count(DISTINCT opportunity_id)::int FROM core.quotes WHERE ${SENT}) AS quotes,
-        (SELECT count(*)::int FROM core.opportunities WHERE stage_type = 'won') AS won, (SELECT count(*)::int FROM core.opportunities WHERE stage_type = 'lost') AS lost`),
-      sales: await tx.rows(`SELECT to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, currency, sum(base_minor - refunded_minor * base_minor / total_minor)::bigint AS amount FROM core.invoices WHERE paid_at >= $1 GROUP BY 1, 2 ORDER BY 1`, [from]),
-      margin: await tx.rows(`SELECT to_char(t.posted_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, t.currency, (-sum(l.amount_minor))::bigint AS amount FROM core.ledger_entries l JOIN core.ledger_transactions t ON t.id = l.transaction_id WHERE l.account = 'platform_margin' AND t.posted_at >= $1 GROUP BY 1, 2 ORDER BY 1`, [from]),
+      funnel: await tx.row(`SELECT (SELECT count(*)::int FROM core.leads ${made}) AS leads, (SELECT count(*)::int FROM core.leads ${made} AND status = 'accepted') AS accepted, (SELECT count(DISTINCT m.opportunity_id)::int FROM core.demos m JOIN core.opportunities d ON d.id = m.opportunity_id JOIN core.leads l ON l.id = d.lead_id ${made} AND m.status = 'completed' AND m.kind = 'demo') AS demos,
+        (SELECT count(DISTINCT q.opportunity_id)::int FROM core.quotes q JOIN core.opportunities d ON d.id = q.opportunity_id JOIN core.leads l ON l.id = d.lead_id ${made} AND q.${SENT}) AS quotes,
+        (SELECT count(*)::int FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id ${made} AND d.stage_type = 'won') AS won, (SELECT count(*)::int FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id ${made} AND d.stage_type = 'lost') AS lost`, all),
+      sales: await tx.rows(`SELECT to_char(paid_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, currency, sum(base_minor - refunded_minor * base_minor / total_minor)::bigint AS amount FROM core.invoices WHERE paid_at BETWEEN $1 AND $2 AND total_minor > 0 GROUP BY 1, 2 ORDER BY 1`, [from, to]),
+      margin: await tx.rows(`SELECT to_char(t.posted_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, t.currency, (-sum(l.amount_minor))::bigint AS amount FROM core.ledger_entries l JOIN core.ledger_transactions t ON t.id = l.transaction_id WHERE l.account = 'platform_margin' AND t.posted_at BETWEEN $1 AND $2 GROUP BY 1, 2 ORDER BY 1`, [from, to]),
       liabilities: await tx.rows(`SELECT currency, coalesce(sum(amount_minor) FILTER (WHERE kind <> 'supplier'), 0)::bigint AS partners, coalesce(sum(amount_minor) FILTER (WHERE kind = 'supplier'), 0)::bigint AS suppliers FROM core.payables WHERE status IN ('pending', 'approved', 'payable', 'processing', 'on_hold', 'disputed') GROUP BY 1 ORDER BY 1`),
       recurring: await tx.rows(`SELECT currency, sum(monthly)::bigint AS amount, count(*)::int AS orders FROM (SELECT DISTINCT ON (o.id) i.currency, CASE o.billing WHEN 'annual' THEN i.base_minor / 12 ELSE i.base_minor END AS monthly FROM core.orders o JOIN core.invoices i ON i.order_id = o.id WHERE o.status = 'active' AND o.billing <> 'one_time' ORDER BY o.id, i.period_no DESC) x GROUP BY 1 ORDER BY 1`),
       payouts: await tx.rows(`SELECT currency, sum(amount_minor)::bigint AS amount FROM core.payouts WHERE status = 'paid' GROUP BY 1 ORDER BY 1`),
       products: await tx.rows(`SELECT p.name, count(d.id)::int AS deals, count(d.id) FILTER (WHERE d.stage_type = 'won')::int AS won, (SELECT count(*)::int FROM core.enquiries e WHERE e.product_id = p.id) AS enquiries FROM core.products p LEFT JOIN core.opportunities d ON d.product_id = p.id GROUP BY p.id ORDER BY won DESC, deals DESC, p.name LIMIT 10`),
       // Which kind of partner sells what, to whom, and where.
       patterns: await tx.rows(`SELECT c.name AS category, coalesce(o.partner_type, 'not given') AS partner_type, coalesce(l.industry, 'Not given') AS industry, l.country, count(*)::int AS deals, count(*) FILTER (WHERE d.stage_type = 'won')::int AS won FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id JOIN core.products p ON p.id = d.product_id JOIN core.categories c ON c.id = p.category_id JOIN core.organizations o ON o.id = d.partner_org_id GROUP BY 1, 2, 3, 4 ORDER BY won DESC, deals DESC LIMIT 12`),
-      demand: await tx.rows(`SELECT country, count(*)::int AS requests, count(*) FILTER (WHERE enquiry)::int AS enquiries FROM (SELECT country, false AS enquiry FROM core.leads WHERE enquiry_id IS NULL UNION ALL SELECT country, true FROM core.enquiries) x GROUP BY 1 ORDER BY 2 DESC LIMIT 12`),
+      demand: await tx.rows(`SELECT country, count(*)::int AS requests, count(*) FILTER (WHERE enquiry)::int AS enquiries FROM (SELECT country, false AS enquiry FROM core.leads WHERE enquiry_id IS NULL AND submitted_at BETWEEN $1 AND $2 UNION ALL SELECT country, true FROM core.enquiries WHERE created_at BETWEEN $1 AND $2) x GROUP BY 1 ORDER BY 2 DESC LIMIT 12`, all),
       suppliers: await tx.rows(`SELECT o.id, o.name, count(l.id)::int AS leads, (SELECT count(*)::int FROM core.opportunities d WHERE d.supplier_org_id = o.id AND d.stage_type = 'won') AS won, (SELECT round(avg(r.stars), 1)::float FROM core.ratings r JOIN core.orders x ON x.id = r.order_id JOIN core.supplier_offers f ON f.id = x.offer_id WHERE f.supplier_org_id = o.id) AS stars,
         (SELECT count(*)::int FROM core.orders x JOIN core.supplier_offers f ON f.id = x.offer_id WHERE f.supplier_org_id = o.id AND x.delivered_at IS NULL AND x.status = 'active' AND x.created_at < $1) AS late FROM core.organizations o LEFT JOIN core.current_sources s ON s.supplier_org_id = o.id LEFT JOIN core.leads l ON l.product_id = s.product_id WHERE o.kind = 'supplier' AND o.status = 'active' GROUP BY o.id ORDER BY won DESC, leads DESC LIMIT 20`, [addDays(now, -14)]),
       partners: await tx.rows(`SELECT o.id, o.name, o.country, st.*, (SELECT max(d.last_activity_at) FROM core.opportunities d WHERE d.partner_org_id = o.id) AS last_active FROM core.partner_stats st JOIN core.organizations o ON o.id = st.partner_org_id WHERE o.status = 'active' ORDER BY st.won DESC, st.leads DESC LIMIT 20`),
@@ -88,7 +159,7 @@ export class InsightsService {
       // Sold or registered before, but silent for two months.
       quiet: await tx.rows(`SELECT o.id, o.name, max(greatest(l.submitted_at, d.last_activity_at)) AS last_active, count(DISTINCT l.id)::int AS leads FROM core.organizations o JOIN core.leads l ON l.partner_org_id = o.id LEFT JOIN core.opportunities d ON d.partner_org_id = o.id WHERE o.status = 'active' AND o.id <> core.house() GROUP BY o.id HAVING max(greatest(l.submitted_at, d.last_activity_at)) < $1 ORDER BY 3 LIMIT 20`, [addDays(now, -60)]),
       customers: (await healthOf(tx, now)).filter((c) => c.health !== 'good').sort((a, b) => a.health.localeCompare(b.health)).slice(0, 20),
-      lost: await tx.rows(`SELECT e.details->'evidence'->>'reason' AS reason, count(*)::int AS deals FROM core.domain_events e WHERE e.type = 'deal.stage_changed' AND e.details->>'toType' = 'lost' GROUP BY 1 ORDER BY 2 DESC LIMIT 8`),
+      lost: await tx.rows(`SELECT e.details->'evidence'->>'reason' AS reason, count(*)::int AS deals FROM core.domain_events e WHERE e.type = 'deal.stage_changed' AND e.details->>'toType' = 'lost' AND e.at BETWEEN $1 AND $2 GROUP BY 1 ORDER BY 2 DESC LIMIT 8`, all),
       cycleDays: (await tx.row(`SELECT round(avg(extract(epoch FROM d.closed_at - l.submitted_at) / 86400))::int AS days FROM core.opportunities d JOIN core.leads l ON l.id = d.lead_id WHERE d.stage_type = 'won'`))?.days ?? null,
       risks: await tx.rows(`SELECT l.id, l.ref, l.company_name, l.risks, l.status, o.id AS partner_org_id, o.name AS partner_name FROM core.leads l JOIN core.organizations o ON o.id = l.partner_org_id WHERE cardinality(l.risks) > 0 ORDER BY l.submitted_at DESC LIMIT 20`),
       assistant: await tx.row(`SELECT count(*)::int AS uses, coalesce(sum(tokens), 0)::int AS tokens FROM core.assistant_uses WHERE at > $1`, [addDays(now, -30)]),

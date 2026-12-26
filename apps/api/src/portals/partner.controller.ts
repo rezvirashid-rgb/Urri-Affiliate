@@ -3,7 +3,7 @@ import { GrowthService } from '../account/growth.service.ts'
 import { OrganizationService } from '../account/organization.service.ts'
 import type { Tx } from '@app/db'
 import { Controller, Delete, Get, HttpCode, Inject, Param, Post, Put } from '@nestjs/common'
-import { memberShare, type MemberRule, parseMoney, tierRate } from '@app/domain'
+import { addDays, memberShare, type MemberRule, monthToDate, parseMoney, periodBefore, tierRate } from '@app/domain'
 import { SharesService } from '../account/shares.service.ts'
 import { AccountsService } from '../customers/accounts.service.ts'
 import { z } from 'zod'
@@ -14,7 +14,7 @@ import { ConversationsService } from '../conversations/conversations.service.ts'
 import { CrmService } from '../crm/crm.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
-import { type Actor, Db, must } from '../shared/core.ts'
+import { type Actor, Clock, Db, must } from '../shared/core.ts'
 import { amount, Audience, bps, Can, country, day, email, Id, Input, Me, optionalText, Query, text, uuid } from '../shared/http.ts'
 
 export const Stage = z.object({ to: text(60), evidence: z.record(z.string(), z.string().max(2000)).default({}), exceptionReason: optionalText(500) })
@@ -45,7 +45,7 @@ const ReferralLink = z.object({ productId: uuid, campaign: text(80), headline: o
 /** Reads run as the app_partner database role, which can only open the partner_api views. */
 @Audience('partner') @Controller('partner')
 export class PartnerController {
-  constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(GrowthService) private growth: GrowthService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
+  constructor(@Inject(OrganizationService) private organization: OrganizationService, @Inject(GrowthService) private growth: GrowthService, @Inject(AccountsService) private accounts: AccountsService, @Inject(Clock) private clock: Clock, @Inject(Db) private db: Db, @Inject(CatalogueService) private catalogue: CatalogueService, @Inject(LeadsService) private leadsService: LeadsService, @Inject(PipelineService) private pipeline: PipelineService,
     @Inject(EnablementService) private enablement: EnablementService, @Inject(CrmService) private crm: CrmService, @Inject(ConversationsService) private talks: ConversationsService,
     @Inject(SharesService) private shares: SharesService, @Inject(QualificationService) private qualify: QualificationService) {}
   private read<T>(me: Actor, work: (tx: Tx) => Promise<T>) { return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, work) }
@@ -54,8 +54,16 @@ export class PartnerController {
     return this.organization.leadSheet(me, b.sheet, b.submit, (row) => { const r = Lead.safeParse(row); return r.success ? { data: r.data, errors: [] } : { errors: r.error.issues.filter((i) => i.path[0] !== 'productId').map((i) => `${i.path.join(' ')}: ${i.message}`) } })
   }
   @Get('home') async home(@Me() me: Actor, @Query(z.object({ from: z.iso.date().optional(), to: z.iso.date().optional() })) q: { from?: string; to?: string }) {
-    const announcements = await this.organization.current(me.orgId)
+    const announcements = await this.organization.current(me.orgId, me.userId)
+    const money = !!me.can?.includes('money'), now = this.clock.now(), m = monthToDate(now), [before90] = periodBefore(addDays(now, -90), now)
     return this.read(me, async (tx) => ({
+      // This month against the same days of last month. Conversion looks at 90 days, since a month holds too few referrals.
+      month: {
+        ready: money ? await this.totals(tx) : [],
+        earned: money ? await tx.rows(`SELECT currency, coalesce(sum(amount_minor) FILTER (WHERE created_at >= $1), 0)::bigint AS now, coalesce(sum(amount_minor) FILTER (WHERE created_at < $3), 0)::bigint AS before FROM partner_api.earnings WHERE kind <> 'fee' AND created_at >= $2 AND created_at <= $4 GROUP BY 1 ORDER BY 1`, [m.from, m.beforeFrom, m.beforeTo, m.to]) : [],
+        referrals: await tx.row(`SELECT count(*) FILTER (WHERE submitted_at >= $1)::int AS now, count(*) FILTER (WHERE submitted_at < $3)::int AS before FROM partner_api.leads WHERE submitted_at >= $2`, [m.from, m.beforeFrom, m.beforeTo]),
+        quarter: await tx.row(`SELECT count(*) FILTER (WHERE submitted_at >= $1)::int AS referrals, count(*) FILTER (WHERE submitted_at >= $1 AND won)::int AS won, count(*) FILTER (WHERE submitted_at < $1)::int AS referrals_before, count(*) FILTER (WHERE submitted_at < $1 AND won)::int AS won_before FROM partner_api.performance WHERE submitted_at >= $2`, [addDays(now, -90), before90]),
+      },
       announcements, incidents: await this.growth.recentIncidents(),
       tasks: await tx.rows(`SELECT * FROM partner_api.tasks ORDER BY due_at`),
       counts: await tx.row(`SELECT (SELECT count(*)::int FROM partner_api.leads WHERE status IN ('submitted', 'info_requested')) AS open_leads, (SELECT count(*)::int FROM partner_api.deals WHERE stage_type NOT IN ('won', 'lost')) AS active_deals,
@@ -69,6 +77,7 @@ export class PartnerController {
       coalesce(sum(amount_minor) FILTER (WHERE status IN ('paid', 'clawed_back')), 0)::bigint AS paid, coalesce(sum(amount_minor) FILTER (WHERE status IN ('on_hold', 'disputed')), 0)::bigint AS on_hold FROM partner_api.earnings WHERE created_at >= coalesce($1::date, '-infinity') AND created_at < coalesce($2::date + 1, 'infinity') GROUP BY currency ORDER BY currency`, [range.from ?? null, range.to ?? null])
   }
 
+  @Post('announcements/:id/dismiss') @HttpCode(204) dismiss(@Me() me: Actor, @Id() id: string, @Input(z.object({ on: z.boolean() })) b: { on: boolean }) { return this.organization.dismiss(me.userId, id, b.on) }
   @Get('products') products(@Me() me: Actor, @Query(PartnerSearch) q: z.infer<typeof PartnerSearch>) {
     return this.read(me, async (tx) => ({ products: await searchProducts(tx, 'partner_api.products', q), ...(await filterChoices(tx, 'partner_api.products')) }))
   }
