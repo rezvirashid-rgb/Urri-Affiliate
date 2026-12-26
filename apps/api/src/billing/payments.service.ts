@@ -1,8 +1,9 @@
+import { gateway } from './gateways.ts'
 import type { Row, Tx } from '@app/db'
-import { addDays, calculateCommission, formatMoney, type Share, splitCommission, splitPayment, splitRefund, type Trigger } from '@app/domain'
+import { addDays, calculateCommission, formatMoney, type Share, splitCommission, splitPayment, splitRefund, type Trigger, withCampaignRate } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { readPolicy } from '../catalogue/policy.ts'
-import { type Actor, Clock, closeTask, Db, HOUSE, must, openTask, queueEmail, recordEvent, RuleError, setting } from '../shared/core.ts'
+import { type Actor, Clock, closeTask, Db, HOUSE, must, openTask, queueEmail, recordEvent, RuleError, setting, notify } from '../shared/core.ts'
 import { credit, debit, type Entry, post } from './ledger.ts'
 
 export interface IncomingPayment { provider: string; providerRef: string; invoiceId: string; amountMinor: bigint; currency: string; feeMinor: bigint }
@@ -67,7 +68,7 @@ export class PaymentsService {
 
   private async commissionFor(tx: Tx, inv: Row): Promise<Array<{ orgId: string; active: boolean; key: string; amountMinor: bigint; explanation: string; entitlementId: string }>> {
     const ent = await must(tx.row(
-      `SELECT e.id, cp.components, op.partner_org_id, op.product_id FROM core.entitlements e JOIN core.commission_policies cp ON cp.id = e.policy_id JOIN core.opportunities op ON op.id = e.opportunity_id WHERE e.opportunity_id = $1`, [inv.opportunity_id]), 'Entitlement')
+      `SELECT e.id, cp.components, op.partner_org_id, op.product_id, l.campaign_bps FROM core.entitlements e JOIN core.commission_policies cp ON cp.id = e.policy_id JOIN core.opportunities op ON op.id = e.opportunity_id JOIN core.leads l ON l.id = op.lead_id WHERE e.opportunity_id = $1`, [inv.opportunity_id]), 'Entitlement')
     // Tiers depend on running totals, so payments for one partner and product are taken in turn.
     await tx.rows(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`tier:${ent.partner_org_id}:${ent.product_id}`])
     const history: Record<string, { periods: number; earnedMinor: bigint }> = {}
@@ -79,7 +80,7 @@ export class PaymentsService {
       `SELECT coalesce(sum(i.base_minor - i.refunded_minor * i.base_minor / i.total_minor), 0)::bigint AS collected
        FROM core.invoices i JOIN core.orders o ON o.id = i.order_id JOIN core.opportunities op ON op.id = o.opportunity_id
        WHERE i.paid_at IS NOT NULL AND op.partner_org_id = $1 AND op.product_id = $2 AND i.currency = $3`, [ent.partner_org_id, ent.product_id, inv.currency]), 'Total')
-    const lines = calculateCommission(readPolicy(ent.components), { trigger: inv.trigger as Trigger, baseMinor: inv.base_minor, history, collectedBeforeMinor: collected })
+    const lines = calculateCommission(withCampaignRate(readPolicy(ent.components), ent.campaign_bps), { trigger: inv.trigger as Trigger, baseMinor: inv.base_minor, history, collectedBeforeMinor: collected })
 
     const shares = await tx.rows(`SELECT s.partner_org_id, s.role, s.share_bps, o.status FROM core.entitlement_shares s JOIN core.organizations o ON o.id = s.partner_org_id WHERE s.entitlement_id = $1 ORDER BY s.share_bps DESC, s.partner_org_id`, [ent.id])
     const list: Share[] = shares.map((s) => ({ partnerOrgId: s.partner_org_id, role: s.role, shareBps: s.share_bps }))
@@ -93,10 +94,10 @@ export class PaymentsService {
   /** Records a refund, or money the customer's bank took back, and recovers each party's part of it. A bank's chargeback fee is the platform's cost. */
   async refund(actor: Actor, invoiceId: string, amountMinor: bigint, reason: string, chargeback?: { feeMinor: bigint }): Promise<void> {
     const now = this.clock.now()
-    await this.db.system(async (tx) => {
+    const sendBack = await this.db.system(async (tx) => {
       const inv = await must(tx.row(`SELECT i.*, o.entity_id, o.opportunity_id FROM core.invoices i JOIN core.orders o ON o.id = i.order_id WHERE i.id = $1 FOR UPDATE OF i`, [invoiceId]), 'Invoice')
       if (inv.status !== 'paid' && inv.status !== 'part_refunded') throw new RuleError('Only a paid invoice can be refunded')
-      const payment = await must(tx.row(`SELECT id FROM core.payments WHERE invoice_id = $1 AND applied`, [invoiceId]), 'Payment')
+      const payment = await must(tx.row(`SELECT id, provider, provider_ref FROM core.payments WHERE invoice_id = $1 AND applied`, [invoiceId]), 'Payment')
       const originals = await tx.rows(`SELECT * FROM core.payables WHERE payment_id = $1 AND reverses_id IS NULL ORDER BY kind, id FOR UPDATE`, [payment.id])
       const partners = originals.filter((o) => o.kind === 'commission')
       const supplier = originals.find((o) => o.kind === 'supplier')
@@ -106,7 +107,15 @@ export class PaymentsService {
       const full = inv.refunded_minor + amountMinor === inv.total_minor
 
       const refund = await must(tx.row(`INSERT INTO core.refunds (payment_id, amount_minor, reason, created_by, created_at, kind, fee_minor) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, [payment.id, amountMinor, reason, actor.userId, now, chargeback ? 'chargeback' : 'refund', chargeback?.feeMinor ?? 0n]), 'Refund')
+      await tx.rows(`INSERT INTO core.credit_notes (invoice_id, refund_id, currency, tax_minor, total_minor, reason, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`, [invoiceId, refund.id, inv.currency, back.taxMinor, amountMinor, chargeback ? 'Payment reversed by the bank' : reason, now])
       const entries: Entry[] = [credit('cash', amountMinor), debit('tax_payable', back.taxMinor), debit('platform_margin', back.marginMinor), ...(chargeback ? [debit('gateway_fees', chargeback.feeMinor), credit('cash', chargeback.feeMinor)] : [])]
+      const changed = new Map<string, { was: bigint; back: bigint; currency: string }>()
+      for (const [i, o] of partners.entries()) {
+        if (back.partnerMinor[i]! <= 0n) continue
+        const before = await must(tx.row(`SELECT coalesce(sum(amount_minor), 0)::bigint AS taken FROM core.payables WHERE reverses_id = $1`, [o.id]), 'Commission')
+        const sum = changed.get(o.org_id) ?? { was: 0n, back: 0n, currency: o.currency }
+        changed.set(o.org_id, { was: sum.was + BigInt(o.amount_minor) + BigInt(before.taken), back: sum.back + back.partnerMinor[i]!, currency: o.currency })
+      }
       for (const [original, amount] of [...(supplier ? [[supplier, back.supplierMinor] as const] : []), ...partners.map((o, i) => [o, back.partnerMinor[i]!] as const)]) {
         const leftAlready = original.status === 'processing' || original.status === 'paid'
         if (amount > 0n) {
@@ -122,9 +131,23 @@ export class PaymentsService {
         if (full && !leftAlready) await tx.rows(`UPDATE core.payables SET status = 'reversed' WHERE (id = $1 OR reverses_id = $1) AND status NOT IN ('processing', 'paid')`, [original.id])
         if (full && original.status === 'paid') await tx.rows(`UPDATE core.payables SET status = 'clawed_back' WHERE id = $1`, [original.id])
       }
+      for (const [orgId, c] of changed) await notify(tx, { orgId, action: 'money', title: `A refund changed your commission on ${inv.ref}: it was ${formatMoney(c.was, c.currency)}, it is now ${formatMoney(c.was - c.back, c.currency)}`, place: 'money', email: true, opportunityId: inv.opportunity_id })
       await post(tx, { entityId: inv.entity_id, currency: inv.currency, kind: 'refund', sourceId: refund.id, at: now }, entries)
       await tx.rows(`UPDATE core.invoices SET refunded_minor = refunded_minor + $2, status = $3 WHERE id = $1`, [invoiceId, amountMinor, full ? 'refunded' : 'part_refunded'])
       await recordEvent(tx, actor, { type: 'payment.refunded', subject: ['invoice', invoiceId], opportunityId: inv.opportunity_id, visibleTo: ['partner'], summary: chargeback ? `Payment for ${inv.ref} was reversed by the bank` : `${full ? 'Full' : 'Partial'} refund on ${inv.ref}`, details: { amountMinor, chargebackFee: chargeback?.feeMinor, reason, ...back } })
+      // Money taken through a gateway goes back through it, once these records are saved.
+      if (chargeback || !gateway(payment.provider)) return undefined
+      await tx.rows(`INSERT INTO core.gateway_refunds (refund_id, state, at) VALUES ($1, 'sending', $2)`, [refund.id, now])
+      return { provider: payment.provider as string, providerRef: payment.provider_ref as string, refundId: refund.id as string, amountMinor, currency: inv.currency as string, reason, ref: inv.ref as string, opportunityId: inv.opportunity_id as string }
+    })
+    if (sendBack) await this.throughGateway(sendBack)
+  }
+
+  private async throughGateway(r: { provider: string; providerRef: string; refundId: string; amountMinor: bigint; currency: string; reason: string; ref: string; opportunityId: string }): Promise<void> {
+    const out = await gateway(r.provider)!.refund(r).then((x) => ({ ...x, detail: null as string | null }), (e: Error) => ({ state: 'failed' as const, ref: null, detail: e.message.slice(0, 500) }))
+    await this.db.system(async (tx) => {
+      await tx.rows(`UPDATE core.gateway_refunds SET state = $2, ref = $3, detail = $4, at = $5 WHERE refund_id = $1`, [r.refundId, out.state, out.ref, out.detail, this.clock.now()])
+      if (out.state === 'failed') await openTask(tx, { key: `refund-send:${r.refundId}`, kind: 'customer_credit', title: `The gateway did not send back ${formatMoney(r.amountMinor, r.currency)} for ${r.ref}. Check it there, then send it by hand.`, opportunityId: r.opportunityId, dueAt: addDays(this.clock.now(), 2) })
     })
   }
 }

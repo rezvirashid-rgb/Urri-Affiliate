@@ -54,6 +54,16 @@ stateDiagram-v2
 
 Any amount before `processing` can be put on hold or marked disputed, then resumed.
 
+## Withdrawals
+
+A partner withdraws the whole ready balance of one currency, to the default payout account or another confirmed one, once it reaches the smallest amount for that currency. `requested → processing → completed | failed`, or `cancelled` before it is put in a payout. Asking moves no money, so cancelling books nothing. A failed transfer returns the amount to the ready balance, and an account refused twice running is blocked.
+
+## Dated changes and cancellations
+
+A new price or new commission terms can start on a later day. Partners who sell the product are told when it is saved. Referrals already registered keep their terms. Only one of the two can be waiting at a time.
+
+Cancelling an order drops invoices for the time to come. Invoices already due stay owed.
+
 ## Before money leaves
 
 A payout is created only when all of these are true:
@@ -81,3 +91,15 @@ The customer's country and the product's currency choose the entity. Bangladesh 
 ## Ledger accounts
 
 `cash`, `tax_payable`, `customer_credit`, `supplier_held`, `supplier_released`, `partner_held`, `partner_released`, `platform_margin`, `gateway_fees`. A second payment for the same invoice goes to `customer_credit` and creates a task.
+
+## Member shares
+
+An organization may pass part of its commission to its own people. This is a second record that does not touch the ledger above. See [decision 16](adr/0016-member-shares.md).
+
+## Campaign rates
+
+A campaign may set a percentage for referrals made inside its dates. The campaign and its rate are fixed on the referral when it is made, so later changes do not touch it. It replaces a lower percentage in the product's terms and never lowers one; tiered and fixed parts are unchanged. Of several campaigns, the highest rate wins. The margin check counts it, both when the campaign is saved and when a price or terms change.
+
+## Cases under review
+
+While a fraud case is open, the partner is left out of payout batches and cannot ask for a withdrawal. Commission is still recorded. Closing the case releases it. Amounts found to be abusive are put on hold one by one; money already paid is recovered by hand.

@@ -19,6 +19,8 @@
 
 Suppliers see nothing, because they have no account.
 
+Inside a partner organization, a member sees their own referrals, their team's or all of them, as the owner chooses. A team leader sees their team's. Money is seen by owners, admins and finance. A personal account and an organization never see each other's records, even for the same person.
+
 ## Layers of protection
 
 1. **Views without the fields.** The partner and customer views have no column for a hidden supplier, purchase cost or margin.

@@ -14,6 +14,10 @@ beforeAll(async () => {
     ids.supplier = await org('supplier', 'Orbit Systems'); ids.partnerA = await org('partner', 'A'); ids.partnerB = await org('partner', 'B')
     ids.entity = (await tx.row(`INSERT INTO core.legal_entities (code, name, currencies) VALUES ('X', 'X', '{USD}') RETURNING id`))!.id
     await tx.rows(`INSERT INTO core.payouts (entity_id, org_id, currency, amount_minor) VALUES ($1, $2, 'USD', 500)`, [ids.entity, ids.partnerA])
+    for (const p of ['A', 'B']) {
+      ids[`owner${p}`] = (await tx.row(`INSERT INTO core.users (email, name, password_hash) VALUES ($1, $2, 'x') RETURNING id`, [`${p.toLowerCase()}@example.test`, p]))!.id
+      await tx.rows(`INSERT INTO core.memberships (user_id, org_id, role) VALUES ($1, $2, 'owner')`, [ids[`owner${p}`], ids[`partner${p}`]])
+    }
   })
 })
 afterAll(() => db.close())
@@ -56,9 +60,12 @@ describe('isolation', () => {
   })
   it('a login with no role set can read nothing', async () => { await expect(db.pool.query('SELECT * FROM core.organizations')).rejects.toThrow(/permission denied/) })
   it('one partner cannot see another', async () => {
-    const seen = (orgId: string) => db.run({ as: 'partner', orgId }, (tx) => tx.rows('SELECT * FROM partner_api.payouts'))
-    expect(await seen(ids.partnerA!)).toHaveLength(1)
-    expect(await seen(ids.partnerB!)).toHaveLength(0)
+    const seen = (orgId: string, userId?: string) => db.run({ as: 'partner', orgId, userId }, (tx) => tx.rows('SELECT * FROM partner_api.payouts'))
+    expect(await seen(ids.partnerA!, ids.ownerA)).toHaveLength(1)
+    expect(await seen(ids.partnerB!, ids.ownerB)).toHaveLength(0)
+    // Money is shown to a person with the right role, never to a request that names nobody or somebody else's person.
+    expect(await seen(ids.partnerA!)).toHaveLength(0)
+    expect(await seen(ids.partnerA!, ids.ownerB)).toHaveLength(0)
   })
   it('row-level security still hides rows after a mistaken grant', async () => {
     const owner = new Database(admin)

@@ -59,6 +59,26 @@ An AI sales assistant drafts emails, answers and next steps for partners once an
 | Supplier quality is invisible | The desk sees wins, ratings and late deliveries for each supplier | Built |
 | One supplier may fail a deal | The desk can replace the supplier behind a product. Running deals keep their terms | Built, automatic routing is not |
 
+## Partner platform, phase 1
+
+Built: personal and organization accounts with six roles and teams; two-step sign-in, devices and history; product codes, availability, favourites, comparison and filters; campaigns with end notices; links and codes per member with a permanent attribution record; several payout accounts and trackable withdrawals; notice settings; dated price and terms changes; delivery steps and confirmation status.
+
+Not built, because each needs an outside provider: codes by SMS and sign-in with Google.
+
+## Partner platform, phase 2
+
+Built: member shares, levels, leader incentive and member payments; departments, branches, custom roles, lead handover and bulk invitations; joining campaigns, campaign rates and targets, new versions of sales material; reports for any dates with comparisons, reconciliation, monthly targets and Excel; ticket attachments, stages, reopening and escalation; organization contacts, document dates, turning a personal account into an organization, uploading referrals, account export and announcements; six roles for the platform's own team.
+
+Limits: an upload takes CSV or pasted cells, not an Excel file; a report becomes a PDF through the browser's print button.
+
+## Partner platform, phase 3
+
+Built: fraud checks (flagged referrals, unusual traffic, failed codes, related accounts) and cases that pause payouts; a referral kept across devices by confirmed email; incentives inside an organization; moving a member to another organization; tracking outage notices; Bangla for menus, page titles and the partner home page.
+
+Limits: money already paid out is recovered by hand; related accounts are matched by bank account, phone and website, not by device; most page text is still English, and the Bangla wording needs a check by a native speaker.
+
+Not built, because each needs an outside provider: codes by SMS and sign-in with Google. Later: supplier connections and deeper results.
+
 ## Deliberate limits
 
 - **Some products cannot be hidden.** Machinery and packaged goods must show the original brand, because labels and warranties name it.

@@ -8,5 +8,5 @@ export default async function Template({ params }: { params: Promise<{ id: strin
   const [{ id }, { brand: b, templates, products }] = await Promise.all([params, load('/desk/marketing')]), t = templates.find((x: Row) => x.id === id)
   if (!t) notFound()
   return <><Head title={t.name}>Changes to the picture, layout and colour also reach the pieces that partners already made. Their words stay.</Head>
-    <TemplateForm brand={{ name: b.name, logo: file(b.logo_file_id), colour: b.colour ?? '#a31f2b' }} products={products} picture={file(t.picture_file_id)} start={{ name: t.name, productId: t.product_id ?? undefined, format: t.format, layout: t.layout, colour: t.colour, headline: t.headline, body: t.body, action: t.action, caption: t.caption }} to={{ method: 'PUT', path: `/desk/marketing/templates/${id}`, done: 'Saved' }} submit="Save template" /></>
+    <TemplateForm brand={{ name: b.name, logo: file(b.logo_file_id), colour: b.colour ?? '#4338ca' }} products={products} picture={file(t.picture_file_id)} start={{ name: t.name, productId: t.product_id ?? undefined, format: t.format, layout: t.layout, colour: t.colour, headline: t.headline, body: t.body, action: t.action, caption: t.caption }} to={{ method: 'PUT', path: `/desk/marketing/templates/${id}`, done: 'Saved' }} submit="Save template" /></>
 }

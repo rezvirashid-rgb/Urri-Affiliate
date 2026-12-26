@@ -1,14 +1,14 @@
 import { buildWorkflow, type StageType, validateBreaks, type VolumeBreak, WORKFLOW_TEMPLATES } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { FilesService, type Upload } from '../files/files.service.ts'
-import { type Actor, Clock, Db, must, notify, recordEvent, RuleError, toJson } from '../shared/core.ts'
+import { type Actor, Clock, Db, must, notify, recordEvent, RuleError, toJson, setting } from '../shared/core.ts'
 import { assertHidden } from './catalogue.service.ts'
 import { money } from './policy.ts'
 
 export interface ListingInput {
   name?: string; summary?: string; description?: string; productType: string; industries: string[]; segments: string[]; countries: string[]
   problems?: string; features: string[]; alternatives?: string; requirements?: string; support?: string
-  priceOnRequest: boolean; maxDiscountBps: number; volumeBreaks: VolumeBreak[]; recruitment: 'open' | 'approval' | 'invite'; trainingRequired: boolean; allowCompeting: boolean; allowSubPartners: boolean
+  priceOnRequest: boolean; maxDiscountBps: number; volumeBreaks: VolumeBreak[]; recruitment: 'open' | 'approval' | 'invite'; trainingRequired: boolean; trainingException?: string; allowCompeting: boolean; allowSubPartners: boolean
   attribution: 'lead_owner' | 'first_touch' | 'last_touch'; onboarding: string[]; salesControl?: string
 }
 
@@ -24,12 +24,12 @@ export class ListingService {
       const p = await must(tx.row(`SELECT * FROM core.products WHERE id = $1 FOR UPDATE`, [productId]), 'Product')
       const details = { problems: l.problems ?? '', features: l.features, alternatives: l.alternatives ?? '', requirements: l.requirements ?? '', support: l.support ?? '' }
       await assertHidden(tx, productId, [l.name, l.summary, l.description, details.problems, ...details.features, details.alternatives, details.requirements, details.support, ...l.onboarding, ...l.industries, ...l.segments])
-      if (l.trainingRequired && !(await tx.row(`SELECT 1 FROM core.courses WHERE product_id = $1 AND status = 'published'`, [productId]))) throw new RuleError('Publish a course for this product before making training compulsory')
+      if (!l.trainingRequired && !l.trainingException && await setting(tx, 'training_needs_course')) throw new RuleError('Say why this product needs no training')
       await tx.rows(
         `UPDATE core.products SET name = $2, summary = $3, description = $4, product_type = $5, industries = $6, segments = $7, countries = $8, details = $9, price_on_request = $10, max_discount_bps = $11, volume_breaks = $12,
-           recruitment = $13, training_required = $14, allow_competing = $15, allow_sub_partners = $16, attribution = $17, onboarding = $18, sales_control = $19 WHERE id = $1`,
+           recruitment = $13, training_required = $14, allow_competing = $15, allow_sub_partners = $16, attribution = $17, onboarding = $18, sales_control = $19, training_exception = $20 WHERE id = $1`,
         [productId, l.name ?? p.name, l.summary ?? p.summary, l.description ?? p.description, l.productType, l.industries, l.segments, l.countries, toJson(details), l.priceOnRequest, l.maxDiscountBps, toJson(l.volumeBreaks),
-          l.recruitment, l.trainingRequired, l.allowCompeting, l.allowSubPartners, l.attribution, l.onboarding, l.salesControl ?? p.sales_control])
+          l.recruitment, l.trainingRequired, l.allowCompeting, l.allowSubPartners, l.attribution, l.onboarding, l.salesControl ?? p.sales_control, l.trainingRequired ? null : l.trainingException ?? null])
       await recordEvent(tx, me, { type: 'product.edited', subject: ['product', productId], summary: `Product "${l.name ?? p.name}" edited`, details: { recruitment: l.recruitment, trainingRequired: l.trainingRequired, maxDiscountBps: l.maxDiscountBps } })
     })
   }

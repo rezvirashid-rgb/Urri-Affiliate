@@ -1,9 +1,10 @@
+import { addDays } from '@app/domain'
 import type { Row } from '@app/db'
 import { Inject, Injectable, UnauthorizedException } from '@nestjs/common'
 import { PaymentsService } from '../billing/payments.service.ts'
 import { TestProvider } from '../billing/providers.ts'
 import { hashToken, IdentityService } from '../identity/identity.service.ts'
-import { Clock, Db, must, NotFound, recordEvent, RuleError } from '../shared/core.ts'
+import { Clock, Db, must, NotFound, openTask, recordEvent, RuleError } from '../shared/core.ts'
 import type { PortalKey } from '../shared/http.ts'
 
 /** Someone with a private link for one partner's sales, or a signed-in customer who sees the deals made with their own address. */
@@ -44,6 +45,17 @@ export class PortalService {
   }
   async accept(body: Buffer, headers: Record<string, string | string[] | undefined>): Promise<{ result: string }> {
     return { result: await this.payments.receive({ provider: this.test.name, ...this.test.readWebhook(body, headers) }, 'customer') }
+  }
+
+  /** "Would you recommend us", 0 to 10. A low score is something to act on, so it becomes a task. */
+  async recommend(orderId: string, score: number, comment?: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      const o = await must(tx.row(`SELECT o.delivered_at, o.ref, c.name FROM core.orders o JOIN core.customers c ON c.id = o.customer_id WHERE o.id = $1`, [orderId]), 'Order')
+      if (!o.delivered_at) throw new RuleError('You can answer once it is delivered')
+      const saved = await tx.row(`INSERT INTO core.recommendations (order_id, score, comment, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING order_id`, [orderId, score, comment ?? null, this.clock.now()])
+      if (!saved) throw new RuleError('You have already answered for this order')
+      if (score <= 6) await openTask(tx, { key: `recommend:${orderId}`, kind: 'low_score', title: `${o.name} gave ${score} out of 10 for ${o.ref}. Ask what went wrong`, dueAt: addDays(this.clock.now(), 2) })
+    })
   }
 
   async rateOrder(orderId: string, stars: number, comment?: string): Promise<void> {

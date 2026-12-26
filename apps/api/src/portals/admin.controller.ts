@@ -10,14 +10,14 @@ import { CatalogueService } from '../catalogue/catalogue.service.ts'
 import { ListingService } from '../catalogue/listing.service.ts'
 import { FilesService } from '../files/files.service.ts'
 import { IdentityService } from '../identity/identity.service.ts'
-import { type Actor, Db, must } from '../shared/core.ts'
-import { amount, Audience, bps, country, currency, email, Id, Input, Me, optionalText, Query, Roles, text, uuid } from '../shared/http.ts'
+import { type Actor, Db, must, RuleError, notify, recordEvent } from '../shared/core.ts'
+import { amount, Audience, bps, country, currency, email, Id, Input, Me, offset, Paging, optionalText, Query, Roles, text, uuid } from '../shared/http.ts'
 import { SweepService } from '../sweep.service.ts'
 import { TicketsService } from '../support/tickets.service.ts'
 
 const Plan = z.object({ id: uuid.optional(), name: text(60), monthly: amount, currency, maxProducts: z.number().int().min(1).nullable().default(null), maxTeam: z.number().int().min(1).nullable().default(null), apiAccess: z.boolean().default(false), active: z.boolean().default(true) })
 const Category = z.object({ id: uuid.optional(), name: text(80), regulated: z.boolean().default(false), mustDisclose: z.boolean().default(false), active: z.boolean().default(true) })
-const TicketUpdate = z.object({ priority: z.enum(['low', 'normal', 'high']).optional(), assigneeId: uuid.optional(), shareWithPartner: z.boolean().optional() })
+const TicketUpdate = z.object({ priority: z.enum(['low', 'normal', 'high']).optional(), assigneeId: uuid.optional(), shareWithPartner: z.boolean().optional(), investigating: z.boolean().optional() })
 
 /** Support, checks and the rules of the marketplace. */
 @Audience('platform') @Controller('desk')
@@ -30,15 +30,32 @@ export class AdminController {
   @Get('organizations/:id') organization(@Id() id: string) {
     return this.read(async (tx) => ({
       organization: await must(tx.row(`SELECT o.*, l.name AS lead_partner, coalesce(o.plan_id, (SELECT d.id FROM core.plans d WHERE d.kind = o.kind AND d.is_default)) AS plan FROM core.organizations o LEFT JOIN core.organizations l ON l.id = o.lead_partner_id WHERE o.id = $1 AND o.id <> core.house() AND o.kind <> 'supplier'`, [id]), 'Organization'),
-      members: await tx.rows(`SELECT u.id, u.name, u.email, u.phone, u.email_verified_at IS NOT NULL AS email_verified, m.role, m.joined_at FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY m.joined_at`, [id]),
+      members: await tx.rows(`SELECT u.id, u.name, u.email, u.phone, u.email_verified_at IS NOT NULL AS email_verified, u.totp_on, m.role, m.joined_at FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 ORDER BY m.joined_at`, [id]),
       documents: await tx.rows(`SELECT id, label, mime, size, created_at FROM core.files WHERE org_id = $1 AND purpose = 'verification' ORDER BY created_at DESC`, [id]),
       payoutAccounts: await tx.rows(`SELECT id, method, holder, institution, country, hint, status, created_at FROM core.payout_accounts WHERE org_id = $1 AND status <> 'replaced' ORDER BY created_at DESC`, [id]),
       plans: await tx.rows(`SELECT p.* FROM core.plans p JOIN core.organizations o ON o.kind = p.kind WHERE o.id = $1 AND p.active ORDER BY monthly_minor`, [id]), stats: await tx.row(`SELECT * FROM core.partner_stats WHERE partner_org_id = $1`, [id]),
       products: await tx.rows(`SELECT p.id, p.name, ps.status FROM core.partnerships ps JOIN core.products p ON p.id = ps.product_id WHERE ps.partner_org_id = $1 ORDER BY p.name`, [id]),
       results: await tx.rows(`SELECT r.ref, c.title, u.name AS person, r.score_bps, r.passed, r.taken_at FROM core.course_results r JOIN core.courses c ON c.id = r.course_id JOIN core.users u ON u.id = r.user_id WHERE r.org_id = $1 ORDER BY r.taken_at DESC LIMIT 20`, [id]),
+      // What the account has asked the team to decide, in its own words.
+      asked: await tx.rows(`SELECT title FROM core.tasks WHERE status = 'open' AND kind IN ('close_account', 'review_reactivation') AND split_part(dedupe_key, ':', 2) = $1`, [id]),
       subPartners: await tx.rows(`SELECT id, name, override_bps FROM core.organizations WHERE lead_partner_id = $1 ORDER BY name`, [id]),
       tickets: await tx.rows(`SELECT id, ref, kind, subject, status, created_at FROM core.tickets WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20`, [id]),
     }))
+  }
+  @Post('organizations/:id/ownership') @HttpCode(204) async ownership(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['approved', 'rejected']), note: optionalText(500) })) b: { status: 'approved' | 'rejected'; note?: string }) {
+    if (b.status === 'rejected' && !b.note) throw new RuleError('Tell them why')
+    await this.db.system(async (tx) => {
+      await must(tx.row(`UPDATE core.organizations SET ownership = $2, ownership_note = $3 WHERE id = $1 AND ownership IS NOT NULL RETURNING id`, [id, b.status, b.note ?? null]), 'Organization account')
+      await recordEvent(tx, me, { type: `ownership.${b.status}`, subject: ['organization', id], partnerOrgId: id, summary: `Ownership ${b.status}` })
+      await notify(tx, { orgId: id, action: 'account', title: b.status === 'approved' ? 'Ownership of your organization is approved' : `Ownership was not approved: ${b.note}`, place: 'account', email: true })
+    })
+  }
+  @Post('organizations/:id/document-requests') @HttpCode(204) async askDocument(@Me() me: Actor, @Id() id: string, @Input(z.object({ label: text(200), dueOn: z.iso.date(), note: optionalText(500) })) b: { label: string; dueOn: string; note?: string }) {
+    await this.db.system(async (tx) => {
+      await tx.rows(`INSERT INTO core.document_requests (org_id, label, note, due_on, requested_by, created_at) VALUES ($1, $2, $3, $4, $5, now())`, [id, b.label, b.note ?? null, b.dueOn, me.userId])
+      await recordEvent(tx, me, { type: 'organization.document_asked', subject: ['organization', id], partnerOrgId: id, summary: `Document asked for: ${b.label}` })
+      await notify(tx, { orgId: id, action: 'account', title: `Please send us: ${b.label}, by ${b.dueOn}`, place: 'account', email: true })
+    })
   }
   @Post('organizations/:id/verification') @HttpCode(204) verify(@Me() me: Actor, @Id() id: string, @Input(z.object({ status: z.enum(['verified', 'rejected']), note: optionalText(500) })) b: { status: 'verified' | 'rejected'; note?: string }) { return this.admin.decideVerification(me, id, b.status, b.note) }
   @Put('organizations/:id/terms') @Roles('finance') @HttpCode(204) terms(@Me() me: Actor, @Id() id: string, @Input(z.object({ planId: uuid, withholdingBps: bps })) b: { planId: string; withholdingBps: number }) { return this.admin.setTerms(me, id, b) }
@@ -46,10 +63,10 @@ export class AdminController {
   @Post('payout-accounts/:id/reveal') @Roles('finance') @HttpCode(200) reveal(@Me() me: Actor, @Id() id: string) { return this.accounts.revealPayoutAccount(me, id) }
 
   // Support, disputes and appeals
-  @Get('tickets') ticketList(@Query(z.object({ status: z.enum(['open', 'resolved']).catch('open') })) q: { status: string }) {
+  @Get('tickets') ticketList(@Query(z.object({ status: z.enum(['open', 'resolved']).catch('open'), page: Paging.shape.page })) q: { status: string; page?: number }) {
     return this.read(async (tx) => ({
       tickets: await tx.rows(`SELECT t.id, t.ref, t.kind, t.subject, t.priority, t.status, t.opened_by, t.due_at, t.created_at, t.resolved_at, coalesce(o.name, c.name) AS opener, a.name AS assignee, d.ref AS deal_ref FROM core.tickets t LEFT JOIN core.organizations o ON o.id = t.org_id LEFT JOIN core.customers c ON c.id = t.customer_id LEFT JOIN core.users a ON a.id = t.assignee_id LEFT JOIN core.opportunities d ON d.id = t.opportunity_id
-        WHERE (t.status = 'resolved') = ($1 = 'resolved') ORDER BY t.priority = 'high' DESC, t.due_at LIMIT 200`, [q.status]),
+        WHERE (t.status = 'resolved') = ($1 = 'resolved') ORDER BY t.priority = 'high' DESC, t.due_at, t.id LIMIT 200 OFFSET $2`, [q.status, offset(q.page, 200)]),
       held: await tx.rows(`SELECT m.id, m.ticket_id, m.sender_kind, m.body, m.created_at, t.ref, o.name AS sender_org FROM core.ticket_messages m JOIN core.tickets t ON t.id = m.ticket_id LEFT JOIN core.organizations o ON o.id = m.org_id WHERE m.status = 'held' ORDER BY m.created_at`),
       files: await tx.rows(`SELECT f.id, f.label, f.purpose, f.mime, f.size, f.visible_to, f.created_at, o.name AS org_name, d.id AS deal_id, d.ref AS deal_ref, p.brand_mode FROM core.files f JOIN core.opportunities d ON d.id = f.opportunity_id JOIN core.products p ON p.id = d.product_id LEFT JOIN core.organizations o ON o.id = f.org_id WHERE f.status = 'held' ORDER BY f.created_at`),
     }))
@@ -58,6 +75,7 @@ export class AdminController {
     return this.read(async (tx) => ({
       ticket: await must(tx.row(`SELECT t.*, coalesce(o.name, c.name) AS opener, d.ref AS deal_ref, p.name AS product_name, p.brand_mode, pt.name AS partner_name, su.name AS supplier_name, y.amount_minor, y.currency, y.status AS payable_status, ap.ref AS appeals_ref FROM core.tickets t LEFT JOIN core.organizations o ON o.id = t.org_id LEFT JOIN core.customers c ON c.id = t.customer_id
         LEFT JOIN core.opportunities d ON d.id = t.opportunity_id LEFT JOIN core.products p ON p.id = d.product_id LEFT JOIN core.organizations pt ON pt.id = d.partner_org_id LEFT JOIN core.organizations su ON su.id = d.supplier_org_id LEFT JOIN core.payables y ON y.id = t.payable_id LEFT JOIN core.tickets ap ON ap.id = t.appeals_id WHERE t.id = $1`, [id]), 'Ticket'),
+      files: await tx.rows(`SELECT id, label, size, created_at FROM core.files WHERE ticket_id = $1 ORDER BY created_at`, [id]),
       messages: await tx.rows(`SELECT m.*, coalesce(u.name, 'Customer') AS sender FROM core.ticket_messages m LEFT JOIN core.users u ON u.id = m.user_id WHERE m.ticket_id = $1 ORDER BY m.created_at`, [id]), team: await this.team(tx),
     }))
   }
@@ -103,10 +121,12 @@ export class AdminController {
   @Put('staff/:id') @Roles() @HttpCode(204) role(@Me() me: Actor, @Id() id: string, @Input(z.object({ role: text(40) })) b: { role: string }) { return this.identity.setRole(me, id, b.role) }
   @Delete('staff/:id') @Roles() @HttpCode(204) remove(@Me() me: Actor, @Id() id: string) { return this.identity.setRole(me, id, null) }
 
-  @Get('audit') audit(@Query(z.object({ type: z.string().trim().max(60).optional() })) q: { type?: string }) {
-    return this.read((tx) => tx.rows(`SELECT e.id, e.at, e.type, e.summary, e.details, e.subject_type, e.opportunity_id, coalesce(u.name, initcap(e.actor_kind)) AS actor, o.name AS actor_org FROM core.domain_events e LEFT JOIN core.users u ON u.id = e.actor_user_id LEFT JOIN core.organizations o ON o.id = e.actor_org_id WHERE $1::text IS NULL OR starts_with(e.type, $1) ORDER BY e.id DESC LIMIT 200`, [q.type || null]))
+  @Post('users/:id/two-step/reset') @Roles() @HttpCode(204) resetTwoStep(@Me() me: Actor, @Id() id: string, @Input(z.object({ reason: text(500) })) b: { reason: string }) { return this.identity.resetTwoStep(me, id, b.reason) }
+  @Get('audit') audit(@Query(z.object({ type: z.string().trim().max(60).optional(), page: Paging.shape.page })) q: { type?: string; page?: number }) {
+    return this.read((tx) => tx.rows(`SELECT e.id, e.at, e.type, e.summary, e.details, e.subject_type, e.opportunity_id, coalesce(u.name, initcap(e.actor_kind)) AS actor, o.name AS actor_org FROM core.domain_events e LEFT JOIN core.users u ON u.id = e.actor_user_id LEFT JOIN core.organizations o ON o.id = e.actor_org_id WHERE $1::text IS NULL OR starts_with(e.type, $1) ORDER BY e.id DESC LIMIT 200 OFFSET $2`, [q.type || null, offset(q.page, 200)]))
   }
   @Get('settings') settings() { return this.read((tx) => tx.rows(`SELECT * FROM core.settings ORDER BY position`)) }
   @Put('settings') @Roles() @HttpCode(204) setSetting(@Me() me: Actor, @Input(z.object({ key: text(60), value: z.number().int().min(0).max(100_000) })) b: { key: string; value: number }) { return this.catalogue.changeSetting(me, b.key, b.value) }
+  @Get('jobs') jobs() { return this.read((tx) => tx.rows(`SELECT name, last_run, last_ok, failures, error FROM core.job_runs ORDER BY failures DESC, name`)) }
   @Post('sweep') @Roles() @HttpCode(200) sweep() { return this.sweeper.run() }
 }

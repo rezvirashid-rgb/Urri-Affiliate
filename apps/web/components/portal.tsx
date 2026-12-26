@@ -1,3 +1,4 @@
+import { MoreUsers } from './more.tsx'
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { Book, freeTimes, Meeting } from '@/components/booking.tsx'
@@ -19,6 +20,10 @@ const CHANNEL: Record<string, string> = { email: 'Email', phone: 'Phone', whatsa
 function Rate({ path }: { path: string }) {
   return <Open label="Rate it"><Form to={{ path, done: 'Thank you' }} submit="Send rating"><fieldset className="rate wide"><legend>Stars, 5 is best</legend>{[1, 2, 3, 4, 5].map((n) => <label key={n} className="check"><input type="radio" name="stars:int" value={n} required />{n}</label>)}</fieldset><Field label="Comment" wide><textarea name="comment" rows={2} /></Field></Form></Open>
 }
+function Recommend({ path }: { path: string }) {
+  return <Open label="Would you recommend us?"><Form to={{ path, done: 'Thank you' }} submit="Send answer"><Field label="How likely, from 0 (not at all) to 10 (certainly)"><select name="score:int" required defaultValue=""><option value="" disabled>Choose</option>{Array.from({ length: 11 }, (_, n) => <option key={n} value={n}>{n}</option>)}</select></Field>
+    <Field label="Why?" wide><textarea name="comment" rows={3} /></Field></Form></Open>
+}
 /** Where a customer's pages are: under their private link, or under their account. */
 export const placeOf = (token: string) => (token === 'me' ? '/my' : `/c/${token}`)
 /** Starts a message about something the customer bought or is buying. */
@@ -28,7 +33,7 @@ export function Write({ api, here, deals }: { api: string; here: string; deals: 
 /** Everything a customer bought or is buying. The same for a private link and for an account (`me`). */
 export async function Portal({ token, top }: { token: string; top?: ReactNode }) {
   const mine = token === 'me', here = placeOf(token), api = `/portal/${token}`
-  const [p, kinds] = await Promise.all([load(api), freeTimes()])
+  const [p, kinds, progress] = await Promise.all([load(api), freeTimes(), load(`${api}/progress`)])
   const customer = p.deals[0]?.customer_name, advisor = p.deals[0]
   const quotes = p.quotes.filter((q: Row) => q.status === 'sent' || q.status === 'viewed'), unpaid = p.invoices.filter((i: Row) => i.status === 'open')
   const steps = p.steps.filter((s: Row) => s.yours && !s.done_at), demos = p.demos.filter((d: Row) => d.status === 'completed' && !d.rating)
@@ -39,12 +44,16 @@ export async function Portal({ token, top }: { token: string; top?: ReactNode })
     {p.managers.length > 0 && p.managers[0].name !== advisor?.partner_contact && <p>{p.managers.map((m: Row) => m.name).join(' and ')} at {PLATFORM} looks after your account.</p>}
     <section><h2>Waiting for you</h2>{todo.length === 0 ? <Empty>Nothing is waiting for you.</Empty> : <ul className="todo">{todo.map(([href, text]) => <li key={href + text}>{href.startsWith('#') ? <a href={href}>{text}</a> : <Link href={href}>{text}</Link>}</li>)}</ul>}</section>
     <div className="split"><div>
+      {progress.items.length > 0 && <section id="progress"><h2>Cancellations and refunds</h2><ul className="review">{progress.items.map((x: Row, i: number) => <li key={i}><h3>{x.title}</h3>
+        <ol className="notes">{x.steps.map((s: Row) => <li key={s.label}><span>{s.label}</span> <small>{s.at ? day(s.at) : 'Not yet'}</small></li>)}</ol>{x.note && <p>{x.note}</p>}</li>)}</ul></section>}
       <section id="orders"><h2>Orders</h2>{p.orders.length === 0 ? <Empty>Your order starts when you accept a quote.</Empty> : <ul className="review">{p.orders.map((o: Row) => <li key={o.id}>
         <div className="title"><h3>{o.product_name}</h3><Status v={o.delivered_at ? 'delivered' : o.status} label={o.status === 'active' ? (o.delivered_at ? `Delivered ${day(o.delivered_at)}` : 'In progress') : undefined} /><small>{o.ref}, sold by {o.seller_name}</small></div>
         <p>Quantity {o.quantity}, {o.billing === 'one_time' ? 'one payment' : `billed every ${o.billing === 'monthly' ? 'month' : 'year'}`}{o.renews_at ? `, next period starts ${day(o.renews_at)}` : ''}</p>
         <Steps steps={p.steps.filter((s: Row) => s.order_id === o.id)} base={`${api}/steps`} others="we do this for you" />
+        {o.status === 'active' && o.billing !== 'one_time' && <MoreUsers path={`${api}/orders/${o.id}/more`} />}
+        {o.status === 'active' && o.billing !== 'one_time' && progress.addons.some((a: Row) => a.order_id === o.id) && <MoreUsers path={`${api}/orders/${o.id}/more`} addon={progress.addons.filter((a: Row) => a.order_id === o.id)} />}
         {o.status === 'active' && <Change api={api} here={here} o={o} asked={p.tickets.find((t: Row) => t.order_id === o.id && t.status !== 'resolved' && ['expansion', 'change', 'cancel'].includes(t.kind))} />}
-        {o.stars ? <p>Your rating: <Stars v={o.stars} /></p> : o.delivered_at && <Rate path={`${api}/orders/${o.id}/rating`} />}</li>)}</ul>}</section>
+        {o.stars ? <p>Your rating: <Stars v={o.stars} /></p> : o.delivered_at && <Rate path={`${api}/orders/${o.id}/rating`} />}{o.delivered_at && !progress.answered.includes(o.id) && <Recommend path={`${api}/orders/${o.id}/recommend`} />}</li>)}</ul>}</section>
       <section id="demos"><h2>Meetings</h2>{p.demos.length === 0 ? <Empty>No meetings yet.</Empty> : <ul className="review">{p.demos.map((d: Row) => <li key={d.id}>
         <Meeting m={d} api={`${api}/demos/${d.id}`} calendar={`${api}/demos/${d.id}/calendar`} kinds={kinds} />{d.recording_link && <p><a href={d.recording_link} rel="noreferrer">Watch the recording</a></p>}
         {d.rating ? <p>Your rating: <Stars v={d.rating} /></p> : d.status === 'completed' && <Rate path={`${api}/demos/${d.id}/rating`} />}</li>)}</ul>}

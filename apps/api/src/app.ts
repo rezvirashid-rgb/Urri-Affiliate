@@ -1,3 +1,15 @@
+import { EarningsController, LevelsController, PushController, SandboxController } from './portals/extras.controller.ts'
+import { ReportEmailsController, ReportStopController } from './portals/reports.controller.ts'
+import { FinanceController, TaxController } from './portals/finance.controller.ts'
+import { HelpController, HelpDeskController, PublicHelpController } from './portals/help.controller.ts'
+import { CommunityController, PublicFaqController } from './portals/community.controller.ts'
+import { OfficeController } from './portals/office.controller.ts'
+import { CalendarService } from './booking/calendar.service.ts'
+import { SigningService } from './files/signing.service.ts'
+import { ConnectionsController } from './connections/connections.controller.ts'
+import { ConnectionsService } from './connections/connections.service.ts'
+import { DiscoveryModule } from '@nestjs/core'
+import { ClosedController } from './portals/closed.controller.ts'
 import 'reflect-metadata'
 import { type INestApplication, Module, type OnApplicationBootstrap, type OnApplicationShutdown, Inject, Logger } from '@nestjs/common'
 import { APP_FILTER, APP_GUARD, NestFactory } from '@nestjs/core'
@@ -5,19 +17,26 @@ import type { NestExpressApplication } from '@nestjs/platform-express'
 import { AdminService } from './admin/admin.service.ts'
 import { AccountController } from './account/account.controller.ts'
 import { AccountService } from './account/account.service.ts'
+import { SharesService } from './account/shares.service.ts'
 import { AccountsService } from './customers/accounts.service.ts'
 import { OrdersService } from './billing/orders.service.ts'
+import { ApprovalsService } from './billing/approvals.service.ts'
 import { PaymentsService } from './billing/payments.service.ts'
 import { PayoutsService } from './billing/payouts.service.ts'
 import { QuotesService } from './billing/quotes.service.ts'
+import { CheckoutService } from './billing/checkout.service.ts'
 import { TestProvider } from './billing/providers.ts'
 import { CatalogueService } from './catalogue/catalogue.service.ts'
 import { AssistantService } from './assistant/assistant.service.ts'
 import { EnablementService } from './catalogue/enablement.service.ts'
+import { QualificationService } from './catalogue/qualification.service.ts'
 import { ListingService } from './catalogue/listing.service.ts'
 import { InsightsService } from './insights/insights.service.ts'
 import { CrmService } from './crm/crm.service.ts'
 import { PortalService } from './customers/portal.service.ts'
+import { OrganizationService } from './account/organization.service.ts'
+import { GrowthService } from './account/growth.service.ts'
+import { FraudService } from './support/fraud.service.ts'
 import { FilesService } from './files/files.service.ts'
 import { IdentityController } from './identity/identity.controller.ts'
 import { IdentityService } from './identity/identity.service.ts'
@@ -40,7 +59,7 @@ import { CalendarController, PartnerMeetingsController, PublicBookingController 
 import { DeskMarketingController, MarketingController } from './portals/marketing.controller.ts'
 import { MarketingService } from './marketing/marketing.service.ts'
 import { ConversationsService } from './conversations/conversations.service.ts'
-import { SignedMail } from './conversations/mail.ts'
+import { PostmarkMail, SignedMail } from './conversations/mail.ts'
 import { MailroomService } from './conversations/mailroom.service.ts'
 import { MessagesController } from './portals/messages.controller.ts'
 import { MyController } from './portals/my.controller.ts'
@@ -53,10 +72,11 @@ import { TicketsService } from './support/tickets.service.ts'
 import { SweepService } from './sweep.service.ts'
 
 @Module({
-  controllers: [IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
+  imports: [DiscoveryModule],
+  controllers: [ClosedController, ConnectionsController, IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, OfficeController, ReportEmailsController, ReportStopController, EarningsController, LevelsController, PushController, SandboxController, FinanceController, TaxController, HelpController, PublicHelpController, CommunityController, PublicFaqController, HelpDeskController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
-    { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, PayoutsService,
-    FilesService, OutboxService, AccountService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, AssistantService,
+    { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, CheckoutService, CalendarService, SigningService, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, ApprovalsService, PayoutsService,
+    ConnectionsService, FilesService, OutboxService, AccountService, SharesService, OrganizationService, FraudService, GrowthService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, QualificationService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, PostmarkMail, AssistantService,
     { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_FILTER, useClass: ErrorFilter },
   ],
 })
@@ -66,7 +86,8 @@ export class AppModule implements OnApplicationBootstrap, OnApplicationShutdown 
   onApplicationBootstrap(): void {
     if (process.env.SWEEP === 'off') return
     const log = new Logger('Sweep')
-    this.timer = setInterval(() => { this.sweep.run().then(() => this.outbox.deliver()).catch((e) => log.error(e)) }, 60_000)
+    // Sending does not wait for the other jobs, and does not stop when one of them fails.
+    this.timer = setInterval(() => { this.sweep.run().catch((e) => log.error(e)); this.outbox.deliver().catch((e) => log.error(e)) }, 60_000)
   }
   onApplicationShutdown(): void { clearInterval(this.timer) }
 }

@@ -1,3 +1,4 @@
+import { bookFaults } from '../src/billing/books.ts'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Harness, type Json } from './harness.ts'
 
@@ -33,6 +34,8 @@ describe('36-month subscription at $1,000 and 10%', () => {
     await h.payout()
 
     const mine = await partner.ok('GET', '/partner/earnings')
+    expect((await partner.ok('GET', '/partner/home')).earnings.length).toBeGreaterThan(0)
+    expect((await partner.ok('GET', '/partner/home?from=2000-01-01&to=2000-01-31')).earnings).toEqual([])
     expect(mine.items).toHaveLength(36)
     expect(mine.totals).toEqual([{ currency: 'USD', waiting: '0', payable: '0', paid: '360000', on_hold: '0' }])
     expect(sum((await supplier.detail()).purchases)).toBe(75_000n * 18n)
@@ -175,6 +178,8 @@ describe('refunds', () => {
   it('before payout: partial refunds reduce each share in proportion', async () => {
     const o = await paidOrder()
     await refund(o.invoice, '333.33'); await refund(o.invoice, '166.67')
+    const notices = await h.db.system((tx) => tx.rows(`SELECT n.title FROM core.notifications n JOIN core.memberships m ON m.user_id = n.user_id WHERE m.org_id = $1 AND n.title LIKE 'A refund changed%' ORDER BY n.created_at`, [o.partner.id]))
+    expect(notices.map((n) => n.title.replace(/^.*?: /, ''))).toEqual(['it was USD 100.00, it is now USD 66.67', 'it was USD 66.67, it is now USD 50.00'])
     h.advance(31); await h.payout()
     expect((await o.partner.ok('GET', '/partner/earnings')).totals[0].paid).toBe('5000')
     expect((await o.supplier.detail()).supplier.money.USD.paid).toBe('37500')
@@ -186,6 +191,9 @@ describe('refunds', () => {
     await refund(o.invoice, '1000')
     expect(await h.owed(o.partner.id)).toEqual({ held: 0n, released: -10_000n })
     expect(await h.payout()).toEqual({ created: 0, carriedForward: 2 })
+    const seen = await o.partner.ok('GET', '/partner/earnings')
+    expect(seen.totals[0].payable).toBe('-10000')
+    expect(seen.items.find((e: Json) => e.amount_minor === '-10000')).toMatchObject({ explanation: 'Customer refund', opportunity_id: o.deal, status: 'payable' })
 
     const next = await h.win(await h.deal(o.partner, o.product), { quantity: 3 })
     await h.pay(next.customerToken)
@@ -265,5 +273,118 @@ describe('pricing and entities', () => {
     expect(await checks(), 'paying the renewal closes its check').toBe(before - 1)
     await h.admin.ok('POST', `/desk/orders/${orderId}/cancel`, { reason: 'Customer left' })
     expect(await checks()).toBe(before)
+  })
+
+  it('a withdrawal can be followed and cancelled, goes to the default account, and cancelling leaves the books untouched', async () => {
+    await h.admin.ok('PUT', '/desk/settings', { key: 'payout_needs_account', value: 1 })
+    const { id } = await h.product(oneTime)
+    const partner = await h.partnerFor(id)
+    await partner.ok('PUT', '/account/payout-schedule', { schedule: 'on_request' })
+    const bank = (n: string) => ({ method: 'bank', holder: 'P', institution: `Bank ${n}`, country: 'US', accountNumber: `1234567${n}00` })
+    const confirm = async (n: string) => {
+      await partner.ok('POST', '/account/payout-accounts', bank(n))
+      const a = (await partner.ok('GET', '/account')).payoutAccounts.find((x: Json) => x.institution === `Bank ${n}`)
+      await h.admin.ok('POST', `/desk/payout-accounts/${a.id}/decision`, { status: 'verified' })
+      return a.id as string
+    }
+    const first = await confirm('1'), second = await confirm('2')
+    const view = () => partner.ok('GET', '/partner/earnings')
+    expect((await view()).accounts.map((a: Json) => [a.id, a.is_default])).toEqual([[first, true], [second, false]])
+    expect(await partner.no('DELETE', `/account/payout-accounts/${first}`)).toMatch(/default/)
+
+    const { orderId, customerToken } = await h.win(await h.deal(partner, id))
+    await h.pay(customerToken)
+    await h.admin.ok('POST', `/desk/orders/${orderId}/delivered`, {})
+    h.advance(31); await h.sweep()
+    const before = await h.owed(partner.id)
+    await partner.ok('POST', '/account/payout-requests', { currency: 'USD' })
+    expect(await partner.no('POST', '/account/payout-requests', { currency: 'USD' })).toMatch(/already/)
+    let [w] = (await view()).withdrawals
+    expect(w).toMatchObject({ state: 'requested', amount_minor: '10000', institution: 'Bank 1' })
+    await partner.ok('DELETE', `/account/payout-requests/${w.id}`)
+    expect(await h.owed(partner.id)).toEqual(before)
+    expect((await view()).withdrawals[0].state).toBe('cancelled')
+    expect((await h.admin.ok('POST', '/desk/payouts', {})).created).toBe(0)
+
+    await partner.ok('POST', '/account/payout-requests', { currency: 'USD', accountId: second })
+    await h.admin.ok('POST', '/desk/payouts', {})
+    ;[w] = (await view()).withdrawals
+    expect(w).toMatchObject({ state: 'processing', institution: 'Bank 2' })
+    expect(await partner.no('DELETE', `/account/payout-requests/${w.id}`)).toMatch(/processed/)
+    const payout = (await h.admin.ok('GET', '/desk/money')).payouts.find((x: Json) => x.org_id === partner.id && x.status === 'processing')
+    await h.admin.ok('POST', `/desk/payouts/${payout.id}/settle`, { status: 'failed', note: 'Account closed' })
+    expect((await view()).withdrawals[0]).toMatchObject({ state: 'failed', failure_reason: 'Account closed' })
+    await h.checkBooks()
+    await h.admin.ok('PUT', '/desk/settings', { key: 'payout_needs_account', value: 0 })
+  })
+
+  it('a change set for a later day is announced now and applies only from that day, and notices follow the person\'s settings', async () => {
+    const { id } = await h.product(oneTime)
+    const partner = await h.partnerFor(id)
+    const mine = async () => (await partner.ok('GET', '/partner/products')).products.find((x: Json) => x.id === id)
+    const old = (await mine()).price_minor
+    await h.admin.ok('PUT', `/desk/products/${id}/price`, { price: '2000', from: '2099-01-01' })
+    expect(await mine()).toMatchObject({ price_minor: old, price_changes_on: expect.stringMatching(/^2099-01-01/), next_price_minor: '200000' })
+    const titles = async () => (await partner.ok('GET', '/auth/notifications')).map((n: Json) => n.title).join(' | ')
+    expect(await titles()).toMatch(/changes on 2099-01-01/)
+    expect(await h.admin.no('PUT', `/desk/products/${id}/commission`, { commission: [{ key: 'k', kind: 'percent', rateBps: 500, triggers: ['first_sale'] }] })).toMatch(/starts on/)
+    await partner.ok('PUT', '/auth/notification-settings', { category: 'products', email: true })
+    await h.admin.ok('PUT', `/desk/products/${id}/availability`, { availability: 'paused' })
+    expect(await titles()).not.toMatch(/paused/i)
+  })
+
+  it('a withdrawal below the smallest amount for its currency is refused with that amount', async () => {
+    const { id } = await h.product(oneTime)
+    const partner = await h.partnerFor(id)
+    await partner.ok('PUT', '/account/payout-schedule', { schedule: 'on_request' })
+    const { orderId, customerToken } = await h.win(await h.deal(partner, id))
+    await h.pay(customerToken)
+    await h.admin.ok('POST', `/desk/orders/${orderId}/delivered`, {})
+    h.advance(31); await h.sweep()
+    await h.db.system((tx) => tx.rows(`UPDATE core.currency_rules SET min_payout_minor = 1000000 WHERE currency = 'USD'`))
+    expect((await partner.ok('GET', '/partner/earnings')).ready[0]).toMatchObject({ amount_minor: '10000', minimum_minor: '1000000' })
+    expect(await partner.no('POST', '/account/payout-requests', { currency: 'USD' })).toMatch(/smallest withdrawal/)
+    await h.db.system((tx) => tx.rows(`UPDATE core.currency_rules SET min_payout_minor = 1000 WHERE currency = 'USD'`))
+    await partner.ok('POST', '/account/tickets', { kind: 'complaint', subject: 'Problem with the product', body: 'It does not print.' })
+  })
+})
+
+describe('recovery after a fraud check', () => {
+  const h = new Harness()
+  beforeAll(async () => { await h.start('partner_platform_test_recovery') })
+  afterAll(() => h.stop())
+
+  it('takes paid commission back once, shows why, and keeps the books', async () => {
+    const product = await h.product(), partner = await h.partnerFor(product.id)
+    const deal = await h.deal(partner, product.id), { orderId, customerToken } = await h.win(deal)
+    await h.pay(customerToken)
+    await h.admin.ok('POST', `/desk/orders/${orderId}/delivered`, {})
+    h.advance(31); await h.payout()
+    const { id } = await h.admin.ok('POST', '/desk/fraud/cases', { orgId: partner.id, subject: 'Made-up customers' })
+    await h.admin.ok('POST', `/desk/fraud/cases/${id}/close`, { outcome: 'confirmed', reason: 'Confirmed' })
+    const [paid] = (await h.admin.ok('GET', '/desk/fraud')).recoverable
+    await h.admin.ok('POST', `/desk/fraud/cases/${id}/recover`, { payableId: paid.id, reason: 'Made-up customer' })
+    expect(await h.admin.no('POST', `/desk/fraud/cases/${id}/recover`, { payableId: paid.id, reason: 'again' })).toMatch(/already/)
+    const seen = await partner.ok('GET', '/partner/earnings')
+    expect(seen.items.some((e: Json) => e.explanation === 'Taken back after a check: Made-up customer' && e.amount_minor === `-${paid.amount_minor}`)).toBe(true)
+    expect(await h.db.system((tx) => bookFaults(tx))).toEqual([])
+  })
+})
+
+describe('credit notes', () => {
+  const h = new Harness()
+  beforeAll(async () => { await h.start('partner_platform_test_credit') })
+  afterAll(() => h.stop())
+
+  it('US-226 numbers one for each refund, on the invoice it came from', async () => {
+    const product = await h.product(), partner = await h.partnerFor(product.id)
+    const { customerToken } = await h.win(await h.deal(partner, product.id))
+    await h.pay(customerToken)
+    const [{ id }] = await h.db.system((tx) => tx.rows(`SELECT id FROM core.invoices`)) as any
+    await h.admin.ok('POST', `/desk/invoices/${id}/refund`, { amount: '10', reason: 'Goodwill' })
+    await h.admin.ok('POST', `/desk/invoices/${id}/refund`, { amount: '5', reason: 'Again' })
+    const notes = await h.db.system((tx) => tx.rows(`SELECT ref, invoice_id, total_minor::text FROM core.credit_notes ORDER BY created_at, total_minor DESC`))
+    expect(notes).toHaveLength(2)
+    expect(notes.every((n) => /^CN-\d+$/.test(n.ref) && n.invoice_id === id)).toBe(true)
   })
 })

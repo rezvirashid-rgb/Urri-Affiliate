@@ -3,11 +3,14 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.28.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "db:migrate": "pnpm --filter @app/db migrate",
     "db:reset": "pnpm --filter @app/db reset",
-    "db:seed": "pnpm --filter @app/api seed",
+    "db:seed": "pnpm --filter @app/api seed && pnpm --filter @app/api seed:showcase",
+    "db:seed:small": "pnpm --filter @app/api seed",
     "db:setup": "pnpm --filter @app/api run setup",
     "dev:api": "pnpm --filter @app/api dev",
     "dev:web": "pnpm --filter @app/web dev",
@@ -16,7 +19,9 @@
     "test:db": "pnpm --filter @app/db test",
     "test:api": "pnpm --filter @app/api test",
     "test:e2e": "pnpm --filter @app/web test:e2e",
-    "test:all": "pnpm test && pnpm test:db && pnpm test:api"
+    "test:stories": "node scripts/story-coverage.ts && pnpm --filter @app/web test:stories",
+    "test:all": "pnpm test && pnpm test:db && pnpm test:api",
+    "load": "pnpm --filter @app/api load"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -25,5 +30,10 @@
     "typescript": "~5.9.0",
     "vitest": "^5.1.0"
   },
-  "pnpm": { "onlyBuiltDependencies": ["esbuild", "sharp"] }
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "sharp"
+    ]
+  }
 }

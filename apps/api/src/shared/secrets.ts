@@ -23,3 +23,5 @@ export function unseal<T>(sealed: string, owner: string): T {
   d.setAuthTag(b.subarray(-16))
   return JSON.parse(Buffer.concat([d.update(b.subarray(12, -16)), d.final()]).toString('utf8')) as T
 }
+/** For keys made from the one secret the server holds, so they need no setting of their own. */
+export const secretsKey = (): Buffer => key()

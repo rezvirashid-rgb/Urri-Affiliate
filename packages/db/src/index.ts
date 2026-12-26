@@ -24,7 +24,8 @@ export interface Tx {
 export class Database {
   readonly pool: pg.Pool
   constructor(url: string, max = 10) {
-    this.pool = new pg.Pool({ connectionString: url, max })
+    // No request may hold the database for long.
+    this.pool = new pg.Pool({ connectionString: url, max, statement_timeout: 20_000, idle_in_transaction_session_timeout: 60_000 })
   }
 
   /** Runs `work` in one transaction with only the rights of the given audience. */

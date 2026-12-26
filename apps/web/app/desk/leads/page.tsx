@@ -1,15 +1,19 @@
 import Link from 'next/link'
 import { Field, Form, Open } from '@/components/form.tsx'
-import { CountrySelect, countryName, day, Empty, Head, Money, Status } from '@/components/ui.tsx'
+import { CountrySelect, countryName, day, Empty, Head, Money, Status, Older } from '@/components/ui.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
-export default async function Leads() {
-  const [leads, { products }] = await Promise.all([load<Row[]>('/desk/leads'), load('/desk/products')])
+export default async function Leads({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const page = Math.max(1, Number((await searchParams).page) || 1)
+  const [leads, { products }] = await Promise.all([load<Row[]>(`/desk/leads?page=${page}`), load('/desk/products')])
   const live = products.filter((p: Row) => p.status === 'published')
   return <><Head title="Leads">Businesses your partners want to sell to. Customers you sell to yourself go straight to Deals.</Head>
     {live.length > 0 && <Open label="Add your own customer"><Form to={{ path: '/desk/leads', next: '/desk/:place' }} submit="Open a direct deal">
       <Field label="Product" wide><select name="productId">{live.map((p: Row) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field><Field label="Company"><input name="companyName" required /></Field><Field label="Country"><CountrySelect /></Field><Field label="Contact person"><input name="contactName" required /></Field><Field label="Email"><input name="contactEmail" type="email" required /></Field><Field label="Phone"><input name="contactPhone" type="tel" /></Field><Field label="Website"><input name="website" /></Field><Field label="What do they need?" wide><textarea name="requirement" rows={3} required /></Field>
       <label className="check wide"><input type="checkbox" name="consent:bool" required /><span>The customer agreed to be contacted.</span></label></Form></Open>}
+    {leads.filter((l: Row) => l.status === 'submitted').length > 1 && <Open label="Decide several at once"><Form to={{ path: '/desk/leads/bulk/decision', done: ':done decided, :failed could not be. :why' }} submit="Save decisions">
+      <fieldset className="field wide"><legend>Leads to decide</legend>{leads.filter((l: Row) => l.status === 'submitted').map((l: Row) => <label className="check" key={l.id}><input type="checkbox" name="ids:many" value={l.id} />{l.company_name} ({l.ref}){l.conflict_level !== 'none' && ', possible duplicate'}</label>)}</fieldset>
+      <Field label="Decision"><select name="decision"><option value="accepted">Accept</option><option value="info_requested">Ask for more information</option><option value="rejected">Reject</option></select></Field><Field label="Message to the partners"><input name="partnerMessage" /></Field></Form></Open>}
     {leads.length === 0 ? <Empty>No leads yet.</Empty> : <ul className="review">{leads.map((l) => {
     const open = l.status === 'submitted' || l.status === 'info_requested'
     return <li key={l.id}>
@@ -26,5 +30,5 @@ export default async function Leads() {
         <Field label="Decision"><select name="decision"><option value="accepted">Accept</option><option value="info_requested">Ask for more information</option><option value="rejected">Reject</option></select></Field>
         <Field label="Message to the partner"><input name="partnerMessage" /></Field><Field label="Internal note"><input name="internalNote" /></Field></Form>}
     </li>
-  })}</ul>}</>
+  })}</ul>}<Older path="/desk/leads" page={page} count={leads.length} /></>
 }

@@ -16,6 +16,15 @@ export async function loadReference(db: Database, admin: { name: string; email: 
       ['renewal_notice_days', 30, 'Days before a yearly renewal to start talking to the customer'],
       ['payout_needs_account', 1, 'Pay only to a confirmed payout account (1 = yes, 0 = no)'],
       ['payout_two_people', 0, 'A second person must confirm each payout (1 = yes, 0 = no)'],
+      ['second_person', 1, 'Commission changes, large refunds and payout accounts need a second person (1 = yes, 0 = no)'],
+      ['large_refund', 500, 'A refund from this amount needs a second person (whole currency units)'],
+      ['training_needs_course', 1, 'A product needs a course, or a recorded reason, before partners can sell it (1 = yes, 0 = no)'],
+      ['commitment_needed', 1, 'Sellers sign a short commitment for each product after passing (1 = yes, 0 = no)'],
+      ['onboarding_step_days', 7, 'Days allowed for each setup step after an order (changeable)'],
+      ['device_matching', 0, 'Compare partner devices to spot linked accounts (1 is on; it stores a scrambled device mark)'],
+      ['terms_version', 1, 'Version of the platform terms (whole number; raise it to ask every partner to accept again)'],
+      ['require_two_step', 1, 'Your team and people who handle money must use two-step sign-in (1 = yes, 0 = no)'],
+      ['retention_years', 0, 'Remove contact details of unsuccessful referrals after (years, 0 = keep)'],
     ]
     for (const [i, [key, value, label]] of settings.entries()) await tx.rows(`INSERT INTO core.settings VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [key, value, label, i])
 
@@ -44,6 +53,7 @@ export async function loadReference(db: Database, admin: { name: string; email: 
       ['update', 'News for partners', '{title}', `{title}\n\nOpen your account: {app}/login${bye}`],
       ['invite', 'Invitation to a team', '{inviter} invited you to {platform}', `Hello,\n\n{inviter} from {organization} invited you to work with them on {platform}.\n\nJoin here within 14 days:\n{link}${bye}`],
       ['reset', 'New password', 'Choose a new password', `${hello}Use this link within one hour to choose a new password:\n{link}\n\nIf you did not ask for this, ignore this email.${bye}`],
+      ['resume', 'Finish signing up', 'Finish joining {platform}', `Hello,\n\nCarry on where you left off, on any device, within 7 days:\n{link}\n\nIf you did not ask for this, ignore this email.${bye}`],
       ['verify', 'Confirm email address', 'Confirm your email address', `${hello}Confirm that this is your address:\n{link}${bye}`],
       ['quote', 'Quote for a customer', 'Your quote {quote}', `${hello}Your quote {quote} is ready. You can read, accept or decline it until {until}:\n{link}\n\nThis link is private to you.${bye}`],
       ['invoice', 'Invoice for a customer', 'Invoice {invoice} for {amount}', `${hello}Invoice {invoice} for {amount} is ready. See it and pay here:\n{link}\n\nThis link is private to you.${bye}`],

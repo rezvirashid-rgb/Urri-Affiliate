@@ -198,4 +198,13 @@ describe('incoming email', () => {
     expect((await h.admin.ok('POST', '/desk/messages', { partnerOrgId: partner.id, subject: 'New prices', body: 'From March.' })).status).toBe('delivered')
     expect((await h.admin.req('POST', '/desk/messages', { partnerOrgId: 'd1ec7000-0000-4000-8000-000000000001', subject: 'x', body: 'x' })).status).toBe(404)
   })
+
+  it('US-224 takes a message from Postmark only with the shared secret', async () => {
+    process.env.INBOUND_SECRET = 'pm-secret'
+    const mail = { MessageID: 'pm-1', From: 'someone@stranger.example', FromFull: { Email: 'someone@stranger.example', Name: 'Sam' }, ToFull: [{ Email: 'hello@platform.test' }], Subject: 'Question', TextBody: 'Do you sell software?', Headers: [] }
+    const send = (password: string) => h.call('POST', '/webhooks/email/postmark', mail, undefined, { authorization: `Basic ${Buffer.from(`pm:${password}`).toString('base64')}` })
+    expect((await send('wrong')).status).toBe(401)
+    expect((await send('pm-secret')).status).toBe(200)
+    delete process.env.INBOUND_SECRET
+  })
 })

@@ -34,11 +34,13 @@ const portalOf = async (email: string) => /\/c\/([\w-]+)/.exec((await db.system(
 
 try {
   await loadReference(db, { name: 'Nadia Karim', email: 'desk@demo.test', password: PASSWORD }, process.env.PLATFORM_NAME ?? 'Referral Program')
+  // Demo accounts have no authenticator app, and one person can try every step.
+  await db.system((tx) => tx.rows(`UPDATE core.settings SET value = 0 WHERE key IN ('require_two_step', 'second_person', 'training_needs_course')`))
   if (await db.system((tx) => tx.row(`SELECT 1 FROM core.organizations WHERE kind <> 'platform' AND id <> core.house()`))) throw new Error('The database already has data. Run "pnpm db:reset" first.')
   const desk = as((await http('POST', '/auth/login', { email: 'desk@demo.test', password: PASSWORD })).token)
 
   const join = async (orgName: string, country: string, name: string, email: string, more: object = {}, approve = true) => {
-    const { token } = await http('POST', '/auth/register', { orgName, country, name, email, password: PASSWORD, ...more })
+    const { token } = await http('POST', '/auth/register', { orgName, country, name, email, password: PASSWORD, acceptTerms: true, ...more })
     const org = (await desk('GET', '/desk/approvals')).organizations.find((o: Json) => o.email === email)
     if (approve) await desk('POST', `/desk/organizations/${org.id}/approve`)
     return Object.assign(as(token), { id: org.id as string })
@@ -123,7 +125,11 @@ try {
   await sell(lumen, hr, 'We serve 60 retail chains.')
   for (const lesson of [0, 1]) await lumen('POST', `/partner/courses/${course}/lessons`, { lesson })
   await lumen('POST', `/partner/courses/${course}/test`, { answers: [1, 0] })
+  await lumen('POST', '/partner/commitments', { productId: hr, name: 'Lumen Advisory', accept: true })
   await rafi('POST', `/partner/courses/${course}/lessons`, { lesson: 0 })
+  await rafi('POST', `/partner/courses/${course}/lessons`, { lesson: 1 })
+  await rafi('POST', `/partner/courses/${course}/test`, { answers: [1, 0] })
+  await rafi('POST', '/partner/commitments', { productId: hr, name: 'Rafi Ahmed', accept: true })
   await sell(lumen, route, 'Logistics is our main practice.')
   await sell(lumen, erp, 'Two clients are expanding to Bangladesh.')
 
@@ -237,13 +243,13 @@ try {
   await hana('POST', '/tickets', { kind: 'expansion', subject: 'People for the tenth cafe', body: 'We need 12 more people from next month.', orderId: lotusOrder })
 
   // Marketing: the desk's templates, one of them in Bangla, and a post that Rafi made.
-  await desk('PUT', '/desk/marketing/brand', { colour: '#a31f2b' })
+  await desk('PUT', '/desk/marketing/brand', { colour: '#4338ca' })
   const template = (t: object) => desk('POST', '/desk/marketing/templates', { action: 'Ask for a demo', body: '{summary}', caption: '{product}: {summary}. Ask me for a short demo.', ...t })
-  const { id: launch } = await template({ name: 'Introduce a product', format: 'square', layout: 'statement', colour: '#a31f2b', headline: 'Meet {product}' })
+  const { id: launch } = await template({ name: 'Introduce a product', format: 'square', layout: 'statement', colour: '#4338ca', headline: 'Meet {product}' })
   await template({ name: 'Flyer for a stand or a shop', format: 'a4', layout: 'frame', colour: '#1a6b43', headline: 'Less paper. More time for your business.', body: '{product}. {summary}.' })
-  await template({ name: 'Payday story', productId: hr, format: 'story', layout: 'statement', colour: '#17263a', headline: 'Payday without the paper pile', body: 'Attendance, leave and payslips in one place.' })
-  await template({ name: 'বাংলা পোস্ট', productId: hr, format: 'landscape', layout: 'frame', colour: '#1d4e89', headline: 'বেতন আর হাজিরা এখন এক জায়গায়', body: 'কাগজের ঝামেলা ছাড়াই কর্মীদের ছুটি, হাজিরা ও বেতন।', action: 'ডেমো দেখুন', caption: 'বেতন আর হাজিরার হিসাব এখন সহজ।' })
-  await rafi('PUT', '/partner/marketing/brand', { colour: '#1d4e89', contact: '+880 1700 000000, rafi@demo.test' })
+  await template({ name: 'Payday story', productId: hr, format: 'story', layout: 'statement', colour: '#1e1b4b', headline: 'Payday without the paper pile', body: 'Attendance, leave and payslips in one place.' })
+  await template({ name: 'বাংলা পোস্ট', productId: hr, format: 'landscape', layout: 'frame', colour: '#4338ca', headline: 'বেতন আর হাজিরা এখন এক জায়গায়', body: 'কাগজের ঝামেলা ছাড়াই কর্মীদের ছুটি, হাজিরা ও বেতন।', action: 'ডেমো দেখুন', caption: 'বেতন আর হাজিরার হিসাব এখন সহজ।' })
+  await rafi('PUT', '/partner/marketing/brand', { colour: '#4338ca', contact: '+880 1700 000000, rafi@demo.test' })
   const post = await rafi('POST', '/partner/marketing/designs', { templateId: launch, productId: hr, campaign: 'Facebook, December' })
   await http('GET', `/public/links/${(await rafi('GET', `/partner/marketing/designs/${post.id}`)).design.code}`)
   await sweep()

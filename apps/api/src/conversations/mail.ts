@@ -32,6 +32,28 @@ export class SignedMail implements MailProvider {
   }
 }
 
+/**
+ * Postmark's inbound webhook. Set its address to https://any:THE_SECRET@your-address/webhooks/email/postmark.
+ * Postmark does not say whether the sender's domain really sent the message, so it is treated as unproven.
+ */
+@Injectable()
+export class PostmarkMail implements MailProvider {
+  readonly name = 'postmark'
+  read(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): InboundMail {
+    const secret = process.env.INBOUND_SECRET ?? '', sent = Buffer.from(String(headers.authorization ?? '').replace(/^Basic /i, ''), 'base64').toString()
+    const given = Buffer.from(sent.slice(sent.indexOf(':') + 1)), expected = Buffer.from(secret)
+    if (!secret || given.length !== expected.length || !timingSafeEqual(given, expected)) throw new UnauthorizedException('Invalid signature')
+    const p = JSON.parse(rawBody.toString())
+    const header = (name: string) => String((p.Headers ?? []).find((h: any) => h.Name?.toLowerCase() === name)?.Value ?? '')
+    return Mail.parse({
+      id: p.MessageID, from: p.FromFull?.Email ?? p.From, fromName: String(p.FromFull?.Name ?? '').slice(0, 200) || undefined,
+      to: [...(p.ToFull ?? []), ...(p.CcFull ?? [])].map((x: any) => String(x.Email)).concat(p.OriginalRecipient ? [String(p.OriginalRecipient)] : []),
+      subject: p.Subject ?? '', text: p.TextBody ?? '', attachments: (p.Attachments ?? []).length,
+      automatic: !!header('auto-submitted') && header('auto-submitted') !== 'no',
+    })
+  }
+}
+
 /** The address people write to, such as hello@example.com. Empty until a receiving service is set up. */
 const address = () => process.env.INBOUND_ADDRESS ?? ''
 export const receivesMail = (): boolean => address().includes('@')

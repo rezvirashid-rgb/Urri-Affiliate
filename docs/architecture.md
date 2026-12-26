@@ -17,7 +17,7 @@ flowchart LR
 |---|---|
 | `packages/domain` | Pure rules. No database, clock or network |
 | `packages/db` | Schema, views and the helper that sets the role for each transaction |
-| `apps/api/identity` | Registration, sessions, invitations, email confirmation, new passwords |
+| `apps/api/identity` | Registration, sessions, two-step sign-in, invitations, teams, account switching, notice settings, email confirmation, new passwords |
 | `apps/api/account` | Profile, team, tasks, private notes, payout accounts, API keys, webhooks |
 | `apps/api/admin` | Staff, plans, tax rates, categories, sales processes, email texts |
 | `apps/api/catalogue` | Suppliers, purchase prices, products, spreadsheet import, prices, commission policies, partnerships, supplier replacement, listing details, options, exclusivity, sales material, courses |
@@ -44,6 +44,8 @@ flowchart LR
 
 Once a minute the API issues due invoices and plan fees, releases money, ends lead protection and old quotes, sends reminders for demos, renewals and quiet deals, invites customers to planned check-ins, and escalates overdue tasks and support requests. A database lock allows one run at a time, and a repeated run changes nothing. Emails and webhooks wait in an `outbox` table and are retried with growing pauses ([ADR 4](adr/0004-no-job-queue-yet.md)).
 
+Each timed job runs on its own. Three failures in a row open a task and email the team. Once a day the amounts owed are compared with the books.
+
 ## Email in both directions
 
 Every message is also sent by email, with the whole text and an answer address that holds the conversation's key. A receiving service posts each arriving email to `POST /webhooks/email`. The API then checks, in this order:
@@ -68,9 +70,11 @@ Implement `PaymentProvider` in `apps/api/src/billing/providers.ts`, which verifi
 ## Before running in production
 
 - Set `SECRETS_KEY`, `APP_URL`, `SMTP_URL` and `MAIL_FROM`, and change the `app_login` password.
-- Not built: hosting, backups, monitoring, two-step sign-in, virus scanning of uploaded files.
+- Not built: hosting, backups, an outside monitor, virus scanning of uploaded files. Point a monitor at `GET /health`, which fails when timed work stops.
 - Files are stored in PostgreSQL. Move them to object storage when they grow.
-- Request limits are kept in memory, so they apply per server.
+- Request limits and wrong sign-in tries are counted in the database, so they hold across servers.
+- Run `pnpm load` against a copy with real-sized data before opening to many users.
+- Serve the web app over HTTPS only. It tells browsers to insist on it and to run only its own scripts.
 
 ## Connecting other software
 

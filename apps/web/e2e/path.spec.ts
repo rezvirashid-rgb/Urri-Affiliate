@@ -55,7 +55,7 @@ test('a sale goes from a new product to payout, and the supplier stays hidden', 
   await rafi.goto('/partner/products')
   await shot(rafi, 'partner-products')
   await rafi.getByRole('link', { name: 'Support Inbox' }).click()
-  await rafi.getByRole('checkbox').check()
+  await rafi.getByRole('checkbox', { name: /I accept the partner agreement/ }).check()
   await rafi.getByRole('button', { name: 'Send application' }).click()
   await expect(rafi.getByText('Application sent').first()).toBeVisible()
   await desk.goto('/desk/approvals')

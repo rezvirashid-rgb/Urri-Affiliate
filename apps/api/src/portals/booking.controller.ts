@@ -1,10 +1,14 @@
+import { Query as NestQuery } from '@nestjs/common'
+import { CalendarService } from '../booking/calendar.service.ts'
+import type { Provider } from '../booking/calendars.ts'
 import { Controller, Delete, Get, HttpCode, Inject, Ip, Param, Post, Put, Res } from '@nestjs/common'
 import type { Response } from 'express'
 import { z } from 'zod'
 import { BookingService } from '../booking/booking.service.ts'
 import { type Actor, Clock, Db, NotFound } from '../shared/core.ts'
-import { Audience, Can, country, day, email, Id, Input, limit, link, Me, optionalText, Public, text } from '../shared/http.ts'
+import { Audience, Can, country, day, email, Id, Input, link, Me, optionalText, Public, text } from '../shared/http.ts'
 import { Booking, NewTime, sendCalendar } from './work.controller.ts'
+import { limit } from '../shared/limits.ts'
 
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$|^24:00$/, 'Use a time such as 09:30').transform((v) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3)))
 const Hours = z.object({
@@ -18,11 +22,11 @@ const Off = z.object({ from: day, to: day, note: optionalText(200) })
 @Controller('public')
 export class PublicBookingController {
   constructor(@Inject(BookingService) private booking: BookingService) {}
-  @Public() @Get('times') times(@Ip() ip: string) { limit(`times:${ip}`, 120, 60); return this.booking.times() }
-  @Public() @Post('bookings') book(@Ip() ip: string, @Input(PublicBooking) b: z.infer<typeof PublicBooking>) { limit(`booking:${ip}`, 10, 60); return this.booking.fromEnquiry(b.product, b, b, { code: b.code }) }
+  @Public() @Get('times') async times(@Ip() ip: string) { await limit(`times:${ip}`, 120, 60); return this.booking.times() }
+  @Public() @Post('bookings') async book(@Ip() ip: string, @Input(PublicBooking) b: z.infer<typeof PublicBooking>) { await limit(`booking:${ip}`, 10, 60); return this.booking.fromEnquiry(b.product, b, b, { code: b.code }) }
 
   private async find(ip: string, key: string) {
-    limit(`meeting:${ip}`, 120, 60)
+    await limit(`meeting:${ip}`, 120, 60)
     if (!/^[0-9a-f]{64}$/.test(key)) throw new NotFound('Meeting')
     return this.booking.byKey(key)
   }
@@ -38,7 +42,11 @@ export class PublicBookingController {
 /** Each person in the team keeps their own hours. */
 @Audience('platform') @Controller('desk/calendar')
 export class CalendarController {
-  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(BookingService) private booking: BookingService) {}
+  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(BookingService) private booking: BookingService, @Inject(CalendarService) private external: CalendarService) {}
+  @Get('external') links(@Me() me: Actor) { return this.external.mine(me.userId) }
+  @Get('external/:provider/url') async consent(@Param('provider') provider: string, @NestQuery('state') state = '') { return { url: this.external.url(provider as Provider, state) } }
+  @Post('external/:provider') @HttpCode(204) connect(@Me() me: Actor, @Param('provider') provider: string, @Input(z.object({ code: z.string().min(1).max(2000) })) b: { code: string }) { return this.external.connect(me.userId, provider as Provider, b.code) }
+  @Delete('external') @HttpCode(204) disconnect(@Me() me: Actor) { return this.external.disconnect(me.userId) }
   @Get() mine(@Me() me: Actor) {
     return this.db.system(async (tx) => ({
       calendar: await tx.row(`SELECT * FROM core.staff_calendars WHERE user_id = $1`, [me.userId]) ?? null, hours: await tx.rows(`SELECT weekday, from_minute, to_minute FROM core.staff_hours WHERE user_id = $1 ORDER BY weekday, from_minute`, [me.userId]),

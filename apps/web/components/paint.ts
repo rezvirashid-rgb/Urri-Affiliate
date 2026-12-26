@@ -9,7 +9,7 @@ export const LAYOUTS: Array<[Layout, string]> = [['statement', 'Big statement on
 export interface Side { name: string; logo?: string; colour?: string; contact?: string }
 export interface Spec { format: Format; layout: Layout; colour: string; picture?: string; headline: string; body: string; action: string; brand: Side; partner?: Side; link: string }
 
-const HEAD = "'Anek Bangla Variable', 'Hind Siliguri', sans-serif", BODY = "'Hind Siliguri', sans-serif", DARK = '#17263a'
+const HEAD = "'Anek Bangla Variable', 'Hind Siliguri', sans-serif", BODY = "'Hind Siliguri', sans-serif", DARK = '#1a1a2e'
 const images = new Map<string, Promise<HTMLImageElement | undefined>>()
 function image(src?: string): Promise<HTMLImageElement | undefined> {
   if (!src) return Promise.resolve(undefined)

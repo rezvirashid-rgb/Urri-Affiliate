@@ -19,7 +19,7 @@ interface ComponentBase {
   capMinor: Minor | null
 }
 export type CommissionComponent =
-  | (ComponentBase & { kind: 'percent'; rateBps: number })
+  | (ComponentBase & { kind: 'percent'; rateBps: number; campaign?: boolean })
   | (ComponentBase & { kind: 'fixed'; amountMinor: Minor })
   | (ComponentBase & { kind: 'tiered'; tiers: Tier[] })
   /** Paid once from the platform's margin when a deal reaches a step, before any sale. The platform confirms each one. */
@@ -84,7 +84,7 @@ export function calculateCommission(policy: CommissionPolicy, ctx: CommissionCon
     let explanation: string
     if (c.kind === 'percent') {
       amount = percentOf(ctx.baseMinor, c.rateBps)
-      explanation = `${c.rateBps / 100}% of money received`
+      explanation = `${c.rateBps / 100}% of money received${c.campaign ? ', campaign rate' : ''}`
     } else if (c.kind === 'fixed') {
       amount = c.amountMinor
       explanation = 'Fixed amount'
@@ -115,6 +115,12 @@ function tieredAmount(tiers: Tier[], before: Minor, base: Minor): Minor {
     if (to > from) total += percentOf(to - from, tier.rateBps)
   })
   return total
+}
+
+/** A campaign rate replaces a percentage that is lower than it. It never lowers what the terms already pay. */
+export function withCampaignRate(policy: CommissionPolicy, bps: number | null | undefined): CommissionPolicy {
+  if (!bps) return policy
+  return { ...policy, components: policy.components.map((c) => (c.kind === 'percent' && bps > c.rateBps ? { ...c, rateBps: bps, campaign: true } : c)) }
 }
 
 const milestoneTotal = (policy: CommissionPolicy): Minor => policy.components.reduce((sum, c) => (c.kind === 'milestone' ? sum + c.amountMinor : sum), 0n)

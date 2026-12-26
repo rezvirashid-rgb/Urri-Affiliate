@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Row, Tx } from '@app/db'
-import { addDays, checkInvoiceMargin, type Line, priceLines, screenText, STAGE_TYPES, volumeDiscount, type Workflow } from '@app/domain'
+import { addDays, checkInvoiceMargin, type Line, priceLines, screenText, STAGE_TYPES, volumeDiscount, type Workflow, withCampaignRate } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
 import { assertHidden, hiddenNames, termsOf } from '../catalogue/catalogue.service.ts'
 import { money, readPolicy } from '../catalogue/policy.ts'
@@ -34,7 +34,7 @@ export class QuotesService {
     return this.db.system(async (tx) => {
       await requireActive(tx, actor)
       const d = await must(tx.row(
-        `SELECT o.*, l.country, cp.components, p.name AS product_name, p.sales_control, p.currency, p.billing, p.price_on_request, p.volume_breaks, p.max_discount_bps, pr.id AS price_id, pr.price_minor, s.offer_id
+        `SELECT o.*, l.country, l.campaign_bps, cp.components, p.name AS product_name, p.sales_control, p.currency, p.billing, p.price_on_request, p.volume_breaks, p.max_discount_bps, pr.id AS price_id, pr.price_minor, s.offer_id
          FROM core.opportunities o JOIN core.leads l ON l.id = o.lead_id JOIN core.commission_policies cp ON cp.id = l.policy_id JOIN core.products p ON p.id = o.product_id JOIN core.current_prices pr ON pr.product_id = p.id JOIN core.current_sources s ON s.product_id = p.id
          WHERE o.id = $1 FOR UPDATE OF o`, [dealId]), 'Deal')
       if (d.stage_type === 'won' || d.stage_type === 'lost') throw new RuleError('This deal is already closed')
@@ -60,7 +60,7 @@ export class QuotesService {
 
       const rate = q.taxBps ?? (await tx.row(`SELECT rate_bps FROM core.tax_rates WHERE country = $1`, [d.country]))?.rate_bps
       const guard = { minMarginBps: await setting(tx, 'min_margin_bps'), gatewayAllowanceBps: await setting(tx, 'gateway_allowance_bps') }
-      const policy = readPolicy(d.components)
+      const policy = withCampaignRate(readPolicy(d.components), d.campaign_bps)
       const thin = [first, later].some((t) => t && !checkInvoiceMargin(t.baseMinor, t.supplierMinor, policy, guard).ok)
       const reasons: string[] = []
       if (desk) {

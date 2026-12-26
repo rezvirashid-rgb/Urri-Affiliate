@@ -1,22 +1,31 @@
 import type { Row, Tx } from '@app/db'
+import { levelOf } from '../portals/levels.ts'
 import { addBusinessDays, screenText } from '@app/domain'
 import { Inject, Injectable } from '@nestjs/common'
+import { FilesService, type Upload } from '../files/files.service.ts'
 import { assertHidden, hiddenNames } from '../catalogue/catalogue.service.ts'
-import { type Actor, Clock, Db, must, NotFound, notify, notifyDesk, openTask, queueEmail, recordEvent, RuleError } from '../shared/core.ts'
+import { type Actor, Clock, Db, must, NotFound, notify, notifyDesk, openTask, queueEmail, recordEvent, requireActive, RuleError } from '../shared/core.ts'
 
-export const TICKET_KINDS = ['support', 'expansion', 'change', 'cancel', 'renewal', 'lead_dispute', 'attribution_dispute', 'commission_dispute', 'violation', 'appeal', 'co_marketing', 'privacy', 'other'] as const
+export const TICKET_KINDS = ['support', 'complaint', 'expansion', 'change', 'cancel', 'renewal', 'lead_dispute', 'attribution_dispute', 'commission_dispute', 'violation', 'appeal', 'co_marketing', 'privacy', 'account', 'payment', 'technical', 'other'] as const
 export type TicketKind = (typeof TICKET_KINDS)[number]
 export type Priority = 'low' | 'normal' | 'high'
 /** Working days until the platform must have answered. */
 const ANSWER_IN: Record<Priority, number> = { high: 1, normal: 2, low: 5 }
+/** Days after a decision in which its opener may open the request again. */
+const REOPEN_DAYS = 7
+export type Stage = 'open' | 'assigned' | 'investigating' | 'resolved' | 'closed'
+export function stageOf(t: Row, now: Date): Stage {
+  if (t.status === 'resolved') return now.getTime() - new Date(t.resolved_at).getTime() > REOPEN_DAYS * 86_400_000 ? 'closed' : 'resolved'
+  return t.investigating_at ? 'investigating' : (t.assigned ?? !!t.assignee_id) ? 'assigned' : 'open'
+}
 /** A signed-in person, or the customer behind a private link. */
 export type Asker = Actor | { kind: 'customer'; customerId: string; partnerOrgId: string }
-export interface TicketInput { kind: TicketKind; subject: string; body: string; priority: Priority; dealId?: string; orderId?: string; leadId?: string; payableId?: string; appealsId?: string }
+export interface TicketInput { kind: TicketKind; subject: string; body: string; priority: Priority; dealId?: string; orderId?: string; productId?: string; leadId?: string; payableId?: string; appealsId?: string }
 
 /** Support requests, disputes, reports and appeals share one record, one clock and one conversation. */
 @Injectable()
 export class TicketsService {
-  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock) {}
+  constructor(@Inject(Db) private db: Db, @Inject(Clock) private clock: Clock, @Inject(FilesService) private files: FilesService) {}
 
   async open(who: Asker, t: TicketInput): Promise<{ id: string; ref: string }> {
     const now = this.clock.now()
@@ -34,7 +43,9 @@ export class TicketsService {
         if (await tx.row(`SELECT 1 FROM core.tickets WHERE appeals_id = $1`, [t.appealsId])) throw new RuleError('This decision has already been appealed')
       }
       // Someone who wants to leave is answered first, by whoever looks after them.
-      const priority = customer && t.kind === 'cancel' ? 'high' : t.priority
+      // A level with priority support moves a partner's ordinary request up. It never lowers one.
+      const first = !customer && t.priority === 'normal' && (await levelOf(tx, who.orgId)).priority_support
+      const priority = (customer && t.kind === 'cancel') || first ? 'high' : t.priority
       const manager = customer ? (await tx.row(`SELECT manager_id FROM core.customers WHERE id = $1`, [who.customerId]))?.manager_id ?? null : null
       const ticket = await must(tx.row(
         `INSERT INTO core.tickets (kind, opened_by, org_id, user_id, customer_id, opportunity_id, order_id, payable_id, lead_id, appeals_id, subject, priority, shared_with_partner, due_at, created_at, assignee_id)
@@ -42,6 +53,7 @@ export class TicketsService {
         [t.kind, who.kind, customer ? null : who.orgId, customer ? null : who.userId, customer ? who.customerId : null, dealId, t.orderId ?? null, t.payableId ?? null, t.leadId ?? null, t.appealsId ?? null, t.subject, priority,
           // The partner also hears a customer's question. Privacy requests stay with the desk.
           customer && t.kind !== 'privacy', addBusinessDays(now, ANSWER_IN[priority], 'BD'), now, manager]), 'Ticket')
+      await tx.rows(`UPDATE core.tickets SET product_id = coalesce((SELECT d.product_id FROM core.opportunities d WHERE d.id = $2), (SELECT l.product_id FROM core.leads l WHERE l.id = $3), (SELECT p.id FROM core.products p WHERE p.id = $4 AND p.status = 'published')) WHERE id = $1`, [ticket.id, dealId, t.leadId ?? null, t.productId ?? null])
       await tx.rows(`INSERT INTO core.ticket_messages (ticket_id, sender_kind, org_id, user_id, body, created_at) VALUES ($1, $2, $3, $4, $5, $6)`, [ticket.id, who.kind, customer ? null : who.orgId, customer ? null : who.userId, t.body, now])
       if (t.kind === 'commission_dispute' && payable && ['pending', 'approved', 'payable'].includes(payable.status) && !payable.reverses_id) {
         await tx.rows(`UPDATE core.payables SET status = 'disputed', hold_reason = $2 WHERE (id = $1 OR reverses_id = $1) AND status = $3`, [payable.id, `Disputed in ${ticket.ref}`, payable.status])
@@ -111,7 +123,60 @@ export class TicketsService {
     })
   }
 
-  async update(me: Actor, id: string, u: { priority?: Priority; assigneeId?: string; shareWithPartner?: boolean }): Promise<void> {
+  /** Screenshots and documents for a request. Pictures and PDF only. */
+  async attach(me: Actor, id: string, u: Upload): Promise<{ id: string }> {
+    if (u.mime !== 'application/pdf' && !u.mime.startsWith('image/')) throw new RuleError('Attach a PDF, PNG, JPEG or WebP file')
+    const t = await this.seen(me, id)
+    if (t.status === 'resolved') throw new RuleError('This request is closed')
+    return this.db.system(async (tx) => {
+      await requireActive(tx, me)
+      const fileId = await this.files.store(tx, u, { orgId: me.orgId, userId: me.userId, purpose: 'ticket' })
+      await tx.rows(`UPDATE core.files SET ticket_id = $2 WHERE id = $1`, [fileId, id])
+      await recordEvent(tx, me, { type: 'ticket.file_added', subject: ['ticket', id], opportunityId: t.opportunity_id, summary: `File added to ${t.ref}`, details: { label: u.label } })
+      return { id: fileId }
+    })
+  }
+
+  /** Once the answer date has passed, the opener can push a request to the top, once. */
+  async raise(me: Actor, id: string): Promise<void> {
+    await this.seen(me, id)
+    const now = this.clock.now()
+    await this.db.system(async (tx) => {
+      const t = await must(tx.row(`SELECT * FROM core.tickets WHERE id = $1 FOR UPDATE`, [id]), 'Ticket')
+      if (t.status === 'resolved') throw new RuleError('This request is already solved')
+      if (t.escalated_at) throw new RuleError('This request has already been escalated')
+      if (new Date(t.due_at) > now) throw new RuleError('You can escalate once the answer date has passed')
+      await tx.rows(`UPDATE core.tickets SET priority = 'high', escalated_at = $2 WHERE id = $1`, [id, now])
+      await openTask(tx, { key: `escalation:${id}`, kind: 'overdue_ticket', title: `${t.ref} was escalated: ${t.subject}`, opportunityId: t.opportunity_id, dueAt: now })
+      await notifyDesk(tx, { action: 'support', title: `${t.ref} was escalated`, place: 'support', email: true })
+      await recordEvent(tx, me, { type: 'ticket.escalated', subject: ['ticket', id], opportunityId: t.opportunity_id, summary: `${t.ref} escalated` })
+    })
+  }
+
+  /** Opens a solved request again. The earlier answer stays in the conversation. */
+  async reopen(me: Actor, id: string, body: string): Promise<void> {
+    const mine = await this.seen(me, id)
+    const now = this.clock.now()
+    await this.db.system(async (tx) => {
+      const t = await must(tx.row(`SELECT * FROM core.tickets WHERE id = $1 FOR UPDATE`, [id]), 'Ticket')
+      if (!mine.mine) throw new RuleError('Only whoever asked can open this again')
+      if (stageOf(t, now) !== 'resolved') throw new RuleError(`A request can be opened again for ${REOPEN_DAYS} days after it is solved`)
+      if (t.kind === 'appeal' || await tx.row(`SELECT 1 FROM core.tickets WHERE appeals_id = $1`, [id])) throw new RuleError('This decision has gone to appeal')
+      await tx.rows(`INSERT INTO core.ticket_messages (ticket_id, sender_kind, body, created_at) VALUES ($1, 'platform', $2, $3)`, [id, `Earlier answer: ${t.resolution}`, t.resolved_at])
+      await tx.rows(`INSERT INTO core.ticket_messages (ticket_id, sender_kind, org_id, user_id, body, created_at) VALUES ($1, $2, $3, $4, $5, $6)`, [id, me.kind, me.orgId, me.userId, body, now])
+      await tx.rows(`UPDATE core.tickets SET status = 'open', resolution = NULL, resolved_at = NULL, investigating_at = NULL, due_at = $2 WHERE id = $1`, [id, addBusinessDays(now, ANSWER_IN[t.priority as Priority], 'BD')])
+      await openTask(tx, { key: `reopened:${id}:${now.toISOString()}`, kind: 'overdue_ticket', title: `${t.ref} was opened again: ${t.subject}`, opportunityId: t.opportunity_id, dueAt: addBusinessDays(now, 1, 'BD') })
+      await notifyDesk(tx, { action: 'support', title: `${t.ref} was opened again`, place: 'support' })
+      await recordEvent(tx, me, { type: 'ticket.reopened', subject: ['ticket', id], opportunityId: t.opportunity_id, summary: `${t.ref} opened again` })
+    })
+  }
+
+  /** The request as this person sees it, or nothing. */
+  private async seen(me: Actor, id: string): Promise<Row> {
+    return this.db.run({ as: 'partner', orgId: me.orgId, userId: me.userId }, (tx) => must(tx.row(`SELECT * FROM partner_api.tickets WHERE id = $1`, [id]), 'Ticket'))
+  }
+
+  async update(me: Actor, id: string, u: { priority?: Priority; assigneeId?: string; shareWithPartner?: boolean; investigating?: boolean }): Promise<void> {
     await this.db.system(async (tx) => {
       const t = await must(tx.row(`SELECT t.*, o.product_id FROM core.tickets t LEFT JOIN core.opportunities o ON o.id = t.opportunity_id WHERE t.id = $1 FOR UPDATE OF t`, [id]), 'Ticket')
       if (u.shareWithPartner && !t.shared_with_partner && t.product_id) {
@@ -120,8 +185,8 @@ export class TicketsService {
         await assertHidden(tx, t.product_id, [t.subject, ...all.map((m) => m.released_body ?? m.body)])
       }
       if (u.assigneeId) await must(tx.row(`SELECT 1 FROM core.memberships WHERE org_id = $1 AND user_id = $2`, [me.orgId, u.assigneeId]), 'Team member')
-      await tx.rows(`UPDATE core.tickets SET priority = coalesce($2, priority), assignee_id = coalesce($3, assignee_id), shared_with_partner = coalesce($4, shared_with_partner), due_at = CASE WHEN $2::text IS NULL OR $2 = priority THEN due_at ELSE $5 END WHERE id = $1`,
-        [id, u.priority ?? null, u.assigneeId ?? null, u.shareWithPartner ?? null, addBusinessDays(t.created_at, ANSWER_IN[u.priority ?? t.priority as Priority], 'BD')])
+      await tx.rows(`UPDATE core.tickets SET priority = coalesce($2, priority), assignee_id = coalesce($3, assignee_id), shared_with_partner = coalesce($4, shared_with_partner), investigating_at = CASE WHEN $6::boolean IS TRUE THEN coalesce(investigating_at, $7::timestamptz) WHEN $6::boolean IS FALSE THEN NULL ELSE investigating_at END, due_at = CASE WHEN $2::text IS NULL OR $2 = priority THEN due_at ELSE $5 END WHERE id = $1`,
+        [id, u.priority ?? null, u.assigneeId ?? null, u.shareWithPartner ?? null, addBusinessDays(t.created_at, ANSWER_IN[u.priority ?? t.priority as Priority], 'BD'), u.investigating ?? null, this.clock.now()])
       if (u.assigneeId && u.assigneeId !== me.userId) await notify(tx, { orgId: me.orgId, userId: u.assigneeId, title: `${t.ref} was assigned to you`, place: 'support' })
       await recordEvent(tx, me, { type: 'ticket.updated', subject: ['ticket', id], opportunityId: t.opportunity_id, summary: `${t.ref} updated`, details: { ...u } })
     })
@@ -140,7 +205,7 @@ export class TicketsService {
       }
       const now = this.clock.now()
       await tx.rows(`UPDATE core.tickets SET status = 'resolved', resolution = $2, resolved_at = $3, first_reply_at = coalesce(first_reply_at, $3) WHERE id = $1`, [id, resolution, now])
-      await tx.rows(`UPDATE core.tasks SET status = 'done', done_by = $2, done_at = now() WHERE dedupe_key = $1 AND status = 'open'`, [`ticket:${id}`, me.userId])
+      await tx.rows(`UPDATE core.tasks SET status = 'done', done_by = $2, done_at = now() WHERE (dedupe_key = ANY($1) OR dedupe_key LIKE $3) AND status = 'open'`, [[`ticket:${id}`, `escalation:${id}`], me.userId, `reopened:${id}:%`])
       await this.tellOpener(tx, t, `${t.ref} is resolved`)
       await recordEvent(tx, me, { type: 'ticket.resolved', subject: ['ticket', id], opportunityId: t.opportunity_id, summary: `${t.ref} resolved`, details: { resolution } })
     })

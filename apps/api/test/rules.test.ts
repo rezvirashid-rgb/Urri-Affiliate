@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { codeAt, stepOf } from '../src/identity/totp.ts'
 import { type Client, Harness, HIDDEN, type Json, type Supplier } from './harness.ts'
 
 /** What each side may not do, and how money waits. */
@@ -110,7 +111,7 @@ describe('who may sell what', () => {
 
 describe('teams and access', () => {
   it('each role can do only its own part', async () => {
-    const sales = await join(partner, 'sales@p.test', 'sales'), money = await join(partner, 'money@p.test', 'finance')
+    const sales = await join(partner, 'sales@p.test', 'member'), money = await join(partner, 'money@p.test', 'finance')
     const status = async (c: Client, m: string, p: string, b?: unknown) => (await c.req(m, p, b)).status
     expect(await status(sales, 'GET', '/partner/earnings')).toBe(403)
     expect(await status(sales, 'GET', '/insights')).toBe(403)
@@ -124,7 +125,8 @@ describe('teams and access', () => {
   })
 
   it('a note that names a colleague tells that colleague and nobody else', async () => {
-    const deal = await h.deal(partner, product.id), kim = await join(partner, 'kim@p.test', 'sales')
+    const deal = await h.deal(partner, product.id), kim = await join(partner, 'kim@p.test', 'member')
+    await partner.ok('PUT', '/account/visibility', { memberSees: 'all' })
     const told = async (c: Client) => (await c.ok('GET', '/auth/notifications')).filter((n: Json) => /mentioned you/.test(n.title)).length
     await partner.ok('POST', `/account/deals/${deal}/comments`, { body: 'Please call them, @new person.' })
     await partner.ok('POST', `/account/deals/${deal}/comments`, { body: '@New Personage is someone else' })
@@ -132,6 +134,173 @@ describe('teams and access', () => {
     expect(await told(kim)).toBe(1)
     expect(await told(partner)).toBe(0)
     expect(await told(h.admin)).toBe(0)
+  })
+
+  it('a member sees and changes only what the owner allows', async () => {
+    await partner.ok('PUT', '/account/visibility', { memberSees: 'own' })
+    const deal = await h.deal(partner, product.id), kim = await h.login('kim@p.test')
+    const ids = async (c: Client) => (await c.ok('GET', '/partner/deals')).map((d: Json) => d.id)
+    expect(await ids(partner)).toContain(deal)
+    expect(await ids(kim)).not.toContain(deal)
+    expect((await kim.req('GET', `/partner/deals/${deal}`)).status).toBe(404)
+    expect((await kim.req('POST', `/partner/deals/${deal}/activities`, { kind: 'note', summary: 'Not mine' })).status).toBe(404)
+    expect((await kim.req('GET', '/partner/earnings')).status).toBe(403)
+    expect((await kim.ok('GET', '/partner/home')).earnings).toEqual([])
+
+    // In the same team, when the owner lets teams share.
+    const people = (await partner.ok('GET', '/account/team')).members
+    const id = (email: string) => people.find((x: Json) => x.email === email).id
+    const boss = people.find((x: Json) => x.role === 'owner').id
+    await partner.ok('POST', '/account/teams', { name: 'North' })
+    const [team] = (await partner.ok('GET', '/account/team')).teams
+    for (const who of [boss, id('kim@p.test')]) await partner.ok('PUT', `/account/team/${who}/group`, { teamId: team.id })
+    expect(await ids(kim)).not.toContain(deal)
+    await partner.ok('PUT', '/account/visibility', { memberSees: 'team' })
+    expect(await ids(kim)).toContain(deal)
+
+    // A suspended person is out at once, and back when restored.
+    await partner.ok('PUT', `/account/team/${id('kim@p.test')}/status`, { status: 'suspended' })
+    expect((await kim.req('GET', '/partner/deals')).status).toBe(401)
+    await partner.ok('PUT', `/account/team/${id('kim@p.test')}/status`, { status: 'active' })
+    expect((await (await h.login('kim@p.test')).req('GET', '/partner/deals')).status).toBe(200)
+  })
+
+  it('an admin cannot change an owner, and a partner always has one', async () => {
+    const people = (await partner.ok('GET', '/account/team')).members, owner = people.find((x: Json) => x.role === 'owner')
+    const second = await join(partner, 'second@p.test', 'admin')
+    for (const [method, path, body] of [['PUT', `/account/team/${owner.id}`, { role: 'member' }], ['DELETE', `/account/team/${owner.id}`, undefined], ['PUT', `/account/team/${owner.id}/status`, { status: 'suspended' }]] as const)
+      expect((await second.req(method, path, body)).status).toBe(422)
+    expect((await partner.req('PUT', `/account/team/${owner.id}`, { role: 'admin' })).status).toBe(422)
+    expect((await partner.req('POST', '/account/team/invites', { email: 'o@p.test', role: 'owner' })).status).toBe(422)
+  })
+
+  it('one person can hold a personal account and join one organization, and the two never mix', async () => {
+    const register = (over: Json) => h.call('POST', '/auth/register', { kind: 'partner', accountType: 'individual', country: 'US', name: 'Ria Solo', password: 'test-password-1', ...over })
+    expect((await register({ email: 'ria@solo.test' })).status).toBe(422) // terms not accepted
+    await register({ email: 'ria@solo.test', acceptTerms: true, mobile: '+1 555 0100' })
+    const ria = await h.login('ria@solo.test'), meNow = await ria.ok('GET', '/auth/me')
+    expect(meNow).toMatchObject({ accountType: 'individual', role: 'owner', orgName: 'Ria Solo', phone: '+1 555 0100' })
+    expect((await ria.req('POST', '/account/team/invites', { email: 'x@solo.test', role: 'member' })).status).toBe(422)
+
+    const employer = await h.org('partner')
+    await employer.ok('POST', '/account/team/invites', { email: 'ria@solo.test', role: 'member', validDays: 3 })
+    const token = await mailed('ria@solo.test', 'join')
+    expect((await h.call('GET', `/auth/invites/${token}`)).body).toMatchObject({ existing: true })
+    expect((await h.call('POST', `/auth/invites/${token}`, { password: 'wrong-password' })).status).toBe(422)
+    const joined = await h.call('POST', `/auth/invites/${token}`, { password: 'test-password-1' })
+    expect(joined.status).toBeLessThan(300)
+
+    const both = await h.login('ria@solo.test')
+    const accounts = (await both.ok('GET', '/auth/me')).accounts
+    expect(accounts.map((a: Json) => a.accountType)).toEqual(['individual', 'organization'])
+    const [own, company] = accounts
+    await both.ok('POST', '/auth/switch', { orgId: own.orgId })
+    expect((await both.ok('GET', '/auth/me')).orgId).toBe(own.orgId)
+    expect(await both.ok('GET', '/partner/deals')).toEqual([])
+    expect((await both.ok('GET', '/account/team')).members).toHaveLength(1)
+    await both.ok('POST', '/auth/switch', { orgId: company.orgId })
+    expect((await both.ok('GET', '/auth/me')).role).toBe('member')
+    expect((await both.req('POST', '/auth/switch', { orgId: meNow.accounts[0].orgId.replace(/.$/, (c: string) => (c === '0' ? '1' : '0')) })).status).toBe(404)
+
+    // A second organization is refused.
+    await h.call('POST', '/auth/register', { kind: 'partner', acceptTerms: true, accountType: 'organization', orgName: 'Other Co', country: 'US', name: 'Boss', email: 'boss@other.test', password: 'test-password-1' })
+    const boss = await h.login('boss@other.test')
+    expect((await boss.req('POST', '/account/team/invites', { email: 'ria@solo.test', role: 'member' })).status).toBe(422)
+  })
+
+  it('a declined invitation cannot be used', async () => {
+    const employer = await h.org('partner')
+    await employer.ok('POST', '/account/team/invites', { email: 'no@thanks.test', role: 'member' })
+    const token = await mailed('no@thanks.test', 'join')
+    expect((await h.call('POST', `/auth/invites/${token}/decline`)).status).toBe(204)
+    expect((await h.call('POST', `/auth/invites/${token}`, { name: 'No', password: 'test-password-1' })).status).toBeGreaterThanOrEqual(400)
+  })
+
+  it('two-step sign-in asks for a code that works once, and devices can be signed out', async () => {
+    const who = await h.org('partner', { email: 'safe@two.test' })
+    const { secret } = await who.ok('POST', '/auth/two-step')
+    const key = /Key: (\w+)/.exec(secret)![1]!, backup = secret.split(': ').at(-1).split(' ')[0]
+    const login = (code?: string) => h.call('POST', '/auth/login', { email: 'safe@two.test', password: 'test-password-1', code }, undefined, { 'x-device': 'Chrome on Android' })
+    expect((await login()).status).toBe(200) // not on until a first code is given
+    expect((await who.req('POST', '/auth/two-step/confirm', { code: '000000x' })).status).toBe(422)
+    await who.ok('POST', '/auth/two-step/confirm', { code: codeAt(key, stepOf(Date.now()) - 1) })
+    expect((await login()).body).toMatchObject({ needCode: true })
+    expect((await login(codeAt(key, stepOf(Date.now()) - 1))).status).toBe(401) // already used
+    expect((await login(codeAt(key, stepOf(Date.now())))).status).toBe(200)
+    expect((await login(backup)).status).toBe(200)
+    expect((await login(backup)).status).toBe(401)
+
+    const seen = await who.ok('GET', '/auth/security')
+    expect(seen.twoStep).toBe(true)
+    expect(seen.signIns.map((s: Json) => s.ok)).toContain(false)
+    const other = seen.sessions.find((s: Json) => !s.here && s.device === 'Chrome on Android')
+    expect((await partner.req('DELETE', `/auth/sessions/${other.id}`)).status).toBe(404)
+    await who.ok('DELETE', `/auth/sessions/${other.id}`)
+    await who.ok('POST', '/auth/sessions/others')
+    expect((await who.ok('GET', '/auth/security')).sessions).toHaveLength(1)
+    expect((await who.ok('GET', '/auth/my-data')).profile.email).toBe('safe@two.test')
+  })
+
+  it('a suspended account is told why and can ask to come back', async () => {
+    const who = await h.org('partner')
+    expect((await who.req('POST', '/account/reactivation', { reason: 'Please' })).status).toBe(422)
+    await h.admin.ok('POST', `/desk/organizations/${who.id}/suspend`, { reason: 'Licence has expired' })
+    expect((await who.ok('GET', '/auth/me')).statusReason).toBe('Licence has expired')
+    await who.ok('POST', '/account/reactivation', { reason: 'New licence sent' })
+    expect((await who.req('POST', '/account/reactivation', { reason: 'Again' })).status).toBe(422)
+    await h.admin.ok('POST', `/desk/organizations/${who.id}/approve`)
+    expect(await who.ok('GET', '/auth/me')).toMatchObject({ orgStatus: 'active', statusReason: null })
+    await who.ok('POST', '/account/closing', { reason: 'Stopping the business' })
+    await who.ok('DELETE', '/account/closing')
+  })
+
+  it('a referral keeps one permanent record, and a typed code belongs to the member who owns it', async () => {
+    const slug = (await h.db.system((tx) => tx.row(`SELECT slug FROM core.products WHERE id = $1`, [product.id])))!.slug
+    const ask = (over: Json) => h.call('POST', '/public/enquiries', { product: slug, companyName: 'Code Buyer', country: 'US', contactName: 'Cy', contactEmail: 'cy@buyer.test', message: 'Tell me more', consent: true, ...over })
+    const kim = await h.login('kim@p.test'), codes = (await kim.ok('GET', '/partner/links')).codes
+    const mine = codes.find((c: Json) => c.mine).code
+    expect((await ask({ referralCode: 'NOSUCH00' })).status).toBe(422)
+    expect((await ask({ referralCode: mine.toLowerCase() })).status).toBe(201)
+    expect((await kim.ok('GET', '/partner/prospects')).prospects.map((x: Json) => x.name)).toContain('Code Buyer')
+
+    const deal = await h.deal(partner, product.id)
+    const lead = (await partner.ok('GET', '/partner/leads')).find((l: Json) => l.deal_id === deal)
+    const [record] = await partner.ok('GET', `/partner/attributions/${lead.id}`)
+    expect(record).toMatchObject({ lead_ref: lead.ref, came_by: 'registered', terms_version: expect.any(Number) })
+    expect(await rival.ok('GET', `/partner/attributions/${lead.id}`)).toEqual([])
+    await expect(h.db.system((tx) => tx.rows(`UPDATE core.attributions SET team_name = 'x'`))).rejects.toThrow(/permission denied/)
+  })
+
+  it('a product that is not available takes no new links, leads or enquiries, and favourites are each person\'s own', async () => {
+    await partner.ok('PUT', `/partner/favourites/${product.id}`, { on: true })
+    const favourite = async (c: Client) => (await c.ok('GET', '/partner/products')).products.find((x: Json) => x.id === product.id).favourite
+    expect(await favourite(partner)).toBe(true)
+    expect(await favourite(await h.login('kim@p.test'))).toBe(false)
+    const link = await partner.ok('POST', '/partner/links', { productId: product.id, campaign: 'Before the pause' })
+    await h.admin.ok('PUT', `/desk/products/${product.id}/availability`, { availability: 'paused' })
+    expect((await partner.req('POST', '/partner/links', { productId: product.id, campaign: 'After' })).status).toBe(422)
+    expect((await h.call('GET', `/public/links/${link.code}`)).body).toEqual({ broken: 'unavailable' })
+    expect((await partner.ok('GET', '/partner/products')).products.find((x: Json) => x.id === product.id).availability).toBe('paused')
+    await h.admin.ok('PUT', `/desk/products/${product.id}/availability`, { availability: 'active' })
+    const old = await partner.ok('POST', '/partner/links', { productId: product.id, campaign: 'Ended', endsOn: '2020-01-01' })
+    expect((await h.call('GET', `/public/links/${old.code}`)).body).toEqual({ broken: 'expired' })
+    const seen = (await partner.ok('GET', '/partner/links')).links.find((l: Json) => l.code === old.code)
+    expect([seen.late_visits, seen.visits]).toEqual([1, 0])
+  })
+
+  it('partners are warned once before a campaign ends, and again if it is extended', async () => {
+    h.now = new Date() // The screen's state follows the database's own date.
+    const day = (n: number) => later(n).slice(0, 10)
+    const body = { productId: product.id, title: 'Short offer', terms: 'New customers', startsOn: day(0), endsOn: day(5) }
+    await h.admin.ok('POST', '/desk/campaigns', body)
+    const told = async () => (await partner.ok('GET', '/auth/notifications')).filter((n: Json) => /ends within a week/.test(n.title)).length
+    await h.sweep(); await h.sweep()
+    expect(await told()).toBe(1)
+    const [c] = (await h.admin.ok('GET', '/desk/campaigns')).campaigns
+    await h.admin.ok('PUT', `/desk/campaigns/${c.id}`, { ...body, endsOn: day(6) })
+    await h.sweep()
+    expect(await told()).toBe(2)
+    expect((await partner.ok('GET', '/partner/campaigns'))[0]).toMatchObject({ title: 'Short offer', state: 'open' })
   })
 
   it('a coordinator cannot touch money or the rules', async () => {

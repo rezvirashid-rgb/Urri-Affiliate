@@ -5,7 +5,7 @@ A release starts only when the previous gate is met.
 | Release | Scope | Gate to move on |
 |---|---|---|
 | **Software** (built) | All 12 modules with test payments and manual bank transfers | All automated checks pass |
-| **Private pilot** | Hosting, backups and monitoring, real gateways for both entities, identity checks, mail server, two-step sign-in, signed agreements | One full collect-and-pay cycle in each entity with no unexplained difference |
+| **Private pilot** | Hosting, backups and monitoring, real gateways for both entities, identity checks, mail server, signed agreements | One full collect-and-pay cycle in each entity with no unexplained difference |
 | **Open platform** | Automatic payouts, bank statement matching, WhatsApp, SMS and calendar connections | Partners win deals from products they found on the platform |
 | **Scale** | Regulated categories, automatic supplier routing, separate installations for other companies | Legal and commercial review for each |
 

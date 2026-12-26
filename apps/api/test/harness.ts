@@ -1,3 +1,4 @@
+import { bookFaults } from '../src/billing/books.ts'
 import { createHash } from 'node:crypto'
 import { databaseUrls, type Database, migrate, recreate } from '@app/db'
 import type { INestApplication } from '@nestjs/common'
@@ -36,6 +37,8 @@ export class Harness {
     this.db = this.app.get(Db)
     this.provider = this.app.get(TestProvider)
     await loadReference(this.db, { name: 'Desk Admin', email: 'admin@platform.test', password: PASSWORD }, 'Platform')
+    // Test accounts have no authenticator and tests act as one person. operations.test.ts turns both rules back on.
+    await this.db.system((tx) => tx.rows(`UPDATE core.settings SET value = 0 WHERE key IN ('require_two_step', 'second_person', 'training_needs_course', 'commitment_needed')`))
     this.admin = await this.login('admin@platform.test')
     // Most tests pay without first setting up bank accounts. The payout tests turn this back on.
     await this.admin.ok('PUT', '/desk/settings', { key: 'payout_needs_account', value: 0 })
@@ -53,7 +56,7 @@ export class Harness {
   async login(email: string) { return new Client(this, (await this.call('POST', '/auth/login', { email, password: PASSWORD })).body.token) }
   async org(kind: 'partner', over: Record<string, unknown> = {}): Promise<Client & { id: string }> {
     const n = ++this.n
-    const r = await this.call('POST', '/auth/register', { kind, orgName: `${kind} ${n}`, country: 'US', name: `Person ${n}`, email: `u${n}@${kind}.test`, password: PASSWORD, ...over })
+    const r = await this.call('POST', '/auth/register', { kind, orgName: `${kind} ${n}`, acceptTerms: true, country: 'US', name: `Person ${n}`, email: `u${n}@${kind}.test`, password: PASSWORD, ...over })
     if (r.status !== 201) throw new Error(r.text)
     const { id } = (await this.db.system((tx) => tx.row(`SELECT org_id AS id FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE u.email = $1`, [over.email ?? `u${n}@${kind}.test`])))!
     await this.admin.ok('POST', `/desk/organizations/${id}/approve`)
@@ -121,18 +124,13 @@ export class Harness {
   }
   /** Sums that must hold at any moment, whatever has happened. */
   async checkBooks() {
-    const bad = await this.db.system((tx) => tx.rows(`SELECT t.entity_id, t.currency, sum(l.amount_minor) FROM core.ledger_entries l JOIN core.ledger_transactions t ON t.id = l.transaction_id GROUP BY 1, 2 HAVING sum(l.amount_minor) <> 0`))
-    // What the payables say is still owed must equal what the ledger says is owed.
-    const drift = await this.db.system((tx) => tx.rows(`
-      WITH y AS (SELECT org_id, entity_id, currency, sum(amount_minor) FILTER (WHERE status NOT IN ('paid', 'clawed_back', 'reversed')) AS owed FROM core.payables GROUP BY 1, 2, 3),
-           l AS (SELECT e.org_id, t.entity_id, t.currency, -sum(e.amount_minor) AS owed FROM core.ledger_entries e JOIN core.ledger_transactions t ON t.id = e.transaction_id WHERE e.org_id IS NOT NULL GROUP BY 1, 2, 3)
-      SELECT * FROM y FULL JOIN l USING (org_id, entity_id, currency) WHERE coalesce(y.owed, 0) <> coalesce(l.owed, 0)`))
+    const drift: unknown[] = await this.db.system(bookFaults)
     // The sales report, with the money that belongs to no sale, must give exactly the profit in the books.
     const report = await this.admin.ok('GET', '/desk/sales'), profit = new Map<string, bigint>()
     for (const r of [...report.totals.map((t: Json) => [t.currency, t.profit]), ...report.other.map((t: Json) => [t.currency, t.total])]) profit.set(r[0], (profit.get(r[0]) ?? 0n) + BigInt(r[1]))
     for (const b of await this.db.system((tx) => tx.rows(`SELECT t.currency, -sum(l.amount_minor)::bigint AS profit FROM core.ledger_entries l JOIN core.ledger_transactions t ON t.id = l.transaction_id WHERE l.account IN ('platform_margin', 'gateway_fees') GROUP BY 1`)))
       if ((profit.get(b.currency) ?? 0n) !== BigInt(b.profit)) drift.push({ report: profit.get(b.currency), ...b })
-    if (bad.length || drift.length) throw new Error(`Books do not agree: ${JSON.stringify([bad, drift], (_k, v) => typeof v === 'bigint' ? `${v}` : v)}`)
+    if (drift.length) throw new Error(`Books do not agree: ${JSON.stringify(drift, (_k, v) => typeof v === 'bigint' ? `${v}` : v)}`)
   }
 }
 export const CHECKLIST = { filesRebranded: true, metadataRemoved: true, neutralDemoAddress: true, noCompanyLinks: true }

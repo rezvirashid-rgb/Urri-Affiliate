@@ -32,10 +32,13 @@ Open http://localhost:3000. `db:reset` erases the database it points at. Demo ac
 | rafi@demo.test, lumen@demo.test | Sales partners. Lumen leads a team |
 | mira@demo.test | Sales partner invited by Lumen |
 | hana@lotuscafes.example | Customer with an account |
+| tania@demo.test | Partner organization with a team in several roles |
 
 `pnpm db:seed` also prints two private customer pages: a full customer portal and a single order page.
 
-Demo trading is replayed in seconds, so history entries share one time although invoices and payouts are spread over four months.
+`pnpm db:seed` loads a small set and then a year of fictional trading: 12 products, 27 partners and about 150 customers. `pnpm db:seed:small` loads the small set only, which the tests use. Every name and figure is invented.
+
+Demo trading is replayed in seconds, so some history entries share one time.
 
 For a real installation use `pnpm db:migrate`, then `pnpm db:setup` with `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` set, instead of the demo data. Upgrading an older installation turns its supplier accounts into private records and ends their sign-in; take a backup first. Read [before running in production](docs/architecture.md#before-running-in-production) first.
 
@@ -81,7 +84,7 @@ The assistant sends published product facts and the partner's question to Anthro
 | `pnpm test` | Money, commission, attribution and rules |
 | `pnpm test:db` | Ledger, permissions and append-only records in PostgreSQL |
 | `pnpm test:api` | Whole deals through the API, including the search for leaked supplier names |
-| `pnpm --filter @app/web build && pnpm test:e2e` | In a browser: one sale from a new product to payout, a customer who registers and buys without a partner, a spreadsheet import, one customer from a referral link to a rating, and every screen for each role on desktop and phone width |
+| `pnpm --filter @app/web build && pnpm test:e2e` | In a browser: one sale from a new product to payout, a customer who registers and buys without a partner, a spreadsheet import, one customer from a referral link to a rating, and every screen for each role at phone, tablet and computer width, with an accessibility check |
 
 ## Read more
 
@@ -92,6 +95,7 @@ The assistant sends published product facts and the partner's question to Anthro
 - [Money and commission](docs/money.md)
 - [Workflows](docs/workflows.md)
 - [Permissions](docs/permissions.md)
+- [Design system](docs/design-system.md)
 - [Roadmap and open decisions](docs/roadmap.md)
 - [Decision records](docs/adr/)
 

@@ -6,7 +6,7 @@ import { HIDDEN, open, row, shot, signIn } from './shared.ts'
 test('a referral link leads to a demo, an accepted quote, a payment and a rating', async ({ browser }) => {
   const [rafi, desk, customer] = await Promise.all([signIn(browser, 'rafi@demo.test'), signIn(browser, 'desk@demo.test'), open(browser)])
 
-  await rafi.goto('/partner/customers')
+  await rafi.goto('/partner/links')
   await rafi.locator('summary', { hasText: 'Create a link' }).click()
   await rafi.getByLabel('Product').last().selectOption({ label: 'People Desk' })
   await rafi.getByLabel('Name for this link').fill('Gym owners')
@@ -14,7 +14,7 @@ test('a referral link leads to a demo, an accepted quote, a payment and a rating
   await rafi.getByRole('button', { name: 'Create link' }).click()
   const link = row(rafi, 'Gym owners')
   await customer.goto((await link.locator('a[href^="/r/"]').getAttribute('href'))!)
-  await expect(customer.getByText('Shift plans your trainers will follow')).toBeVisible()
+  await expect(customer.getByRole('heading', { name: 'Shift plans your trainers will follow' })).toBeVisible()
   await customer.getByLabel('Company').fill('Northside Gyms')
   await customer.getByLabel('Country').selectOption('GB')
   await customer.getByLabel('Contact person').fill('Beth Cole')

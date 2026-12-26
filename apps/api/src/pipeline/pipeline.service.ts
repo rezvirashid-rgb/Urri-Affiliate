@@ -13,7 +13,7 @@ export class PipelineService {
   /** A person may act on a deal only if their own views show it. */
   async authorize(actor: Actor, dealId: string): Promise<void> {
     if (actor.kind === 'platform') return
-    const seen = await this.db.run({ as: actor.kind, orgId: actor.orgId }, (tx) => tx.row(`SELECT id FROM ${actor.kind}_api.deals WHERE id = $1`, [dealId]))
+    const seen = await this.db.run({ as: actor.kind, orgId: actor.orgId, userId: actor.userId }, (tx) => tx.row(`SELECT id FROM ${actor.kind}_api.deals WHERE id = $1`, [dealId]))
     if (!seen) throw new NotFound('Deal')
   }
 

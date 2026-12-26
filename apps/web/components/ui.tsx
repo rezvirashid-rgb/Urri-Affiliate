@@ -3,18 +3,63 @@ import Link from 'next/link'
 import { Fragment, type ReactNode } from 'react'
 import type { Me, Row } from '@/lib/api.ts'
 import { homeOf, me, PLATFORM } from '@/lib/api.ts'
-import { signOut } from '@/lib/actions.ts'
+import { signOut, switchAccount } from '@/lib/actions.ts'
 import { redirect } from 'next/navigation'
+import { Bangla } from '@/components/bangla.tsx'
+import { Language } from '@/components/language.tsx'
+import { lang, translator } from '@/lib/i18n.ts'
 import { Field, Form, Open } from './form.tsx'
-import { NavLink } from './nav.tsx'
+import { DataTable } from './table.tsx'
+import { Toaster } from './toast.tsx'
+import { BottomNav, type Section, SideNav, Tabs, TopLink } from './nav.tsx'
 
-type Item = [href: string, label: string, needs?: string]
-const NAV: Record<Me['kind'], Item[][]> = {
-  partner: [[['/partner', 'Today'], ['/partner/tasks', 'Tasks'], ['/partner/messages', 'Messages', 'deals']], [['/partner/products', 'Products'], ['/partner/training', 'Training'], ['/partner/library', 'Library'], ['/partner/marketing', 'Marketing', 'leads']], [['/partner/customers', 'My customers', 'leads'], ['/partner/leads', 'Leads'], ['/partner/deals', 'Deals'], ['/partner/meetings', 'Meetings']],
-    [['/partner/earnings', 'Earnings', 'money'], ['/partner/insights', 'Results', 'insights']], [['/partner/support', 'Support', 'support'], ['/partner/team', 'Team'], ['/partner/account', 'Account']]],
-  customer: [[['/my', 'Overview'], ['/my/messages', 'Messages'], ['/my/ask', 'Ask or get a quote']], [['/#products', 'All products'], ['/my/saved', 'Saved products']], [['/my/company', 'Company and team']]],
-  platform: [[['/desk', 'Today'], ['/desk/approvals', 'Approvals']], [['/desk/products', 'Products'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training']], [['/desk/customers', 'Customers'], ['/desk/enquiries', 'Enquiries'], ['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/demos', 'Meetings'], ['/desk/quotes', 'Quotes']],
-    [['/desk/messages', 'Messages'], ['/desk/support', 'Support']], [['/desk/sales', 'Sales and profit'], ['/desk/money', 'Money'], ['/desk/insights', 'Results']], [['/desk/admin', 'Administration'], ['/desk/records', 'Records']]],
+type Page = [href: string, label: string, needs?: string]
+type Entry = [label: string, icon: Section['icon'], pages: Page[], also?: string[]]
+/** The first four entries are the ones a phone shows at the bottom. */
+const NAV: Record<Me['kind'], Entry[]> = {
+  partner: [
+    ['Home', 'home', [['/partner', 'Home']]],
+    ['Products', 'products', [['/partner/products', 'Products', 'catalogue'], ['/partner/campaigns', 'Campaigns', 'catalogue']]],
+    ['Referrals', 'referrals', [['/partner/leads', 'Leads', 'referrals'], ['/partner/deals', 'Deals', 'referrals'], ['/partner/customers', 'Customers', 'leads']], ['/partner/accounts']],
+    ['Earnings', 'earnings', [['/partner/earnings', 'Earnings', 'money'], ['/partner/shares', 'Member shares']], ['/partner/statements']],
+    ['Promote', 'promote', [['/partner/links', 'Links and codes', 'referrals'], ['/partner/marketing', 'Posts and flyers', 'leads'], ['/partner/library', 'Library', 'catalogue'], ['/partner/training', 'Training', 'catalogue']]],
+    ['Planner', 'planner', [['/partner/tasks', 'Tasks', 'support'], ['/partner/meetings', 'Meetings', 'deals']]],
+    ['Messages', 'messages', [['/partner/messages', 'Messages', 'deals']]],
+    ['Reports', 'reports', [['/partner/insights', 'Reports', 'insights']]],
+    ['Team', 'team', [['/partner/team', 'People', 'people'], ['/partner/team/roles', 'Roles', 'team'], ['/partner/team/history', 'History', 'team'], ['/partner/team/incentives', 'Incentives']]],
+  ],
+  customer: [
+    ['Home', 'home', [['/my', 'Home']]],
+    ['Messages', 'messages', [['/my/messages', 'Messages']]],
+    ['Ask', 'ask', [['/my/ask', 'Ask or get a quote']]],
+    ['Products', 'products', [['/my/saved', 'Saved products']]],
+    ['Company', 'company', [['/my/company', 'Company and team']]],
+  ],
+  platform: [
+    ['Home', 'home', [['/desk', 'Home']]],
+    ['Approvals', 'approvals', [['/desk/approvals', 'Approvals'], ['/desk/fraud', 'Fraud checks'], ['/desk/connections', 'Connections']], ['/desk/organizations']],
+    ['Sales', 'sales', [['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/enquiries', 'Enquiries'], ['/desk/quotes', 'Quotes'], ['/desk/demos', 'Meetings']]],
+    ['Inbox', 'inbox', [['/desk/messages', 'Messages'], ['/desk/support', 'Support'], ['/desk/help', 'Help answers'], ['/desk/community', 'Community']]],
+    ['Catalogue', 'catalogue', [['/desk/products', 'Products'], ['/desk/campaigns', 'Campaigns'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training'], ['/desk/levels', 'Levels and feedback']]],
+    ['Customers', 'customers', [['/desk/customers', 'Customers']]],
+    ['Finance', 'finance', [['/desk/money', 'Money'], ['/desk/sales', 'Sales and profit']]],
+    ['Reports', 'reports', [['/desk/insights', 'Reports']]],
+    ['Settings', 'settings', [['/desk/admin', 'Administration'], ['/desk/records', 'Records'], ['/desk/announcements', 'Announcements']]],
+  ],
+}
+
+/** Whether this person's menu offers a page. */
+function mayOpen(user: Me, href: string, needs?: string): boolean {
+  if (href.startsWith('/partner/team') && user.accountType === 'individual') return false
+  if (href === '/desk/connections' && user.role !== 'admin') return false
+  if (href === '/partner/shares' && (user.accountType === 'individual' || user.role === 'viewer')) return false
+  return !needs || (user.can as string[]).includes(needs) || (needs === 'people' && ((user.can as string[]).includes('team') || user.role === 'leader'))
+}
+/** For links inside text, such as the guide, so that nobody is sent to a page they cannot open. */
+export function canOpen(user: Me, href: string): boolean {
+  if (href === '/partner/account') return user.can.includes('account') || user.can.includes('money')
+  const page = NAV[user.kind].flatMap(([, , pages]) => pages).find(([h]) => h === href)
+  return mayOpen(user, href, page?.[2])
 }
 
 export async function Shell({ kind, children }: { kind: Me['kind']; children: ReactNode }) {
@@ -22,18 +67,44 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   if (!user) redirect('/login')
   if (user.kind !== kind) redirect('/')
   const home = homeOf(kind)
+  const t = await translator()
+  const sections = NAV[kind].flatMap(([label, icon, pages, also]): Section[] => {
+    const tabs = pages.filter(([href, , needs]) => mayOpen(user, href, needs)).map(([href, label]) => ({ href, label: t(href === '/partner/shares' && !user.can.includes('money') ? 'My share' : label) }))
+    return tabs.length ? [{ label: t(label), icon, tabs, also }] : []
+  })
+  const account = <>
+    {kind === 'platform' && <form action="/desk/search" role="search"><input type="search" name="q" aria-label="Search everything" placeholder="Search" minLength={2} required /></form>}
+    {kind === 'partner' && <><TopLink href="/partner/help" label={t('Help')} icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label={t('Account')} icon="settings" />}</>}
+    {kind === 'customer' && <><TopLink href="/my/help" label={t('Help')} icon="help" /><Language /></>}
+    {kind === 'platform' && <TopLink href="/desk/guide" label="Help" icon="help" />}
+    <TopLink href={`${home}/profile`} label={user.name} icon="account" />
+    <form action={signOut}><button className="plain">{t('Sign out')}</button></form>
+  </>
   return (
     <div className="book">
+      {kind !== 'platform' && (await lang()) === 'bn' && <Bangla />}
       <aside className="spine">
         <Link href="/" className="brand">{PLATFORM}</Link>
-        <nav aria-label="Main">{NAV[kind].map((group, i) => <div key={i}>{group.filter(([, , needs]) => !needs || user.can.includes(needs)).map(([href, label]) => <NavLink key={href} href={href}>{label}</NavLink>)}</div>)}</nav>
-        <div className="who"><strong>{user.orgName}</strong><Link href={`${home}/profile`}>{user.name}</Link>{kind !== 'customer' && <Link href={`${home}/news`}>{user.unread ? <strong>{user.unread} new</strong> : 'Notifications'}</Link>}<form action={signOut}><button>Sign out</button></form></div>
+        <SideNav sections={sections} />
       </aside>
-      <main className="page">
-        {user.orgStatus !== 'active' && <p className="notice">{user.orgStatus === 'pending' ? 'Your account is waiting for approval. You can look around, and start work once it is approved.' : 'Your account is suspended. Contact the platform team.'}</p>}
-        {!user.emailVerified && kind !== 'platform' && <div className="notice">Confirm your email address with the link we sent to {user.email}.<Form to={{ path: '/auth/verify', done: 'Sent. Look in your inbox.' }} submit="Send it again" quiet /></div>}
-        {children}
-      </main>
+      <div className="main">
+        <header className="top">
+          <Link href={home} className="brand">{PLATFORM}</Link>
+          {user.accounts.length > 1
+            ? <form action={switchAccount} className="switcher" aria-label="Account in use">{user.accounts.map((a) => <button key={a.orgId} name="orgId" value={a.orgId} aria-pressed={a.orgId === user.orgId}>{a.accountType === 'individual' ? 'Personal' : a.name}</button>)}</form>
+            : <p className="org"><strong>{user.orgName}</strong></p>}
+          <div className="wide-only">{account}</div>
+          {kind !== 'customer' && <TopLink href={`${home}/news`} label={t('Notifications')} icon="bell" count={user.unread} />}
+        </header>
+        <main className="page">
+          <Tabs sections={sections} />
+          {user.orgStatus !== 'active' && <p className="notice">{user.orgStatus === 'pending' ? 'Your account is waiting for approval. You can look around, and start work once it is approved.' : <>Your account is suspended{user.statusReason ? `: ${user.statusReason}` : ''}. {user.reactivationAskedAt ? 'We are looking at your request.' : <>Fix what is asked, then <Link href={user.kind === 'partner' ? '/partner/account' : '/my/account'}>ask us to look again</Link>.</>}</>}</p>}
+          {!user.emailVerified && kind !== 'platform' && <div className="notice">Confirm your email address with the link we sent to {user.email}.<Form to={{ path: '/auth/verify', done: 'Sent. Look in your inbox.' }} submit="Send it again" quiet /></div>}
+          {children}
+        </main>
+      </div>
+      <BottomNav sections={sections} more={t('More')}>{account}</BottomNav>
+      <Toaster />
     </div>
   )
 }
@@ -44,30 +115,31 @@ export const day = (v: string | null | undefined) => (v ? new Date(v).toLocaleDa
 export const moment = (v: string) => new Date(v).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
 export const billing = (b: string) => ({ monthly: 'a month', annual: 'a year', one_time: 'one-time' })[b] ?? b
 
-const GOOD = new Set(['verified', 'confirmed', 'scheduled', 'sent', 'viewed', 'resolved', 'interested', 'active', 'approved', 'accepted', 'published', 'paid', 'won', 'delivered', 'completed', 'payable'])
-const BAD = new Set(['rejected', 'suspended', 'lost', 'reversed', 'clawed_back', 'refunded', 'charged_back', 'declined', 'no_show', 'blocked', 'failed', 'cancelled', 'disputed', 'expired', 'void'])
+const GOOD = new Set(['connected', 'verified', 'confirmed', 'scheduled', 'sent', 'viewed', 'resolved', 'interested', 'active', 'approved', 'accepted', 'published', 'paid', 'won', 'delivered', 'completed', 'payable'])
+const BAD = new Set(['failing', 'rejected', 'suspended', 'lost', 'reversed', 'clawed_back', 'refunded', 'charged_back', 'declined', 'no_show', 'blocked', 'failed', 'cancelled', 'disputed', 'expired', 'void'])
 const WORDS: Record<string, string> = { pending: 'Waiting', approved: 'Approved', payable: 'Ready to pay', processing: 'Being paid', on_hold: 'On hold', clawed_back: 'Taken back', part_refunded: 'Partly refunded', info_requested: 'Needs information', applied: 'Applied', open: 'Unpaid', waiting_approval: 'Being checked', replaced: 'Replaced', no_show: 'Did not take place', none: 'Not checked', submitted: 'Submitted', not_now: 'Not now' }
 export function Status({ v, label }: { v: string; label?: string }) {
   const word = label ?? WORDS[v] ?? v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' ')
   return <span className={`status ${GOOD.has(v) ? 'good' : BAD.has(v) ? 'bad' : 'wait'}`}>{word}</span>
 }
 
-export function Head({ title, children }: { title: string; children?: ReactNode }) { return <header className="head"><h1>{title}</h1>{children && <p>{children}</p>}</header> }
+export async function Head({ title, children }: { title: string; children?: ReactNode }) { const t = await translator(); return <header className="head"><h1>{t(title)}</h1>{children && <p>{children}</p>}</header> }
 /** 1 deal, 2 deals. */
 export const many = (n: number, one: string, more = '') => `${n} ${one}${n === 1 ? '' : 's'}${more}`
 export function Empty({ children }: { children: ReactNode }) { return <p className="empty">{children}</p> }
 
 /** Rows that hold a form need `keys`: without them, an open form could move to another record when the list changes. */
+/** Moves between the pages a long list arrives in. Shows nothing while everything fits on one. */
+export function Older({ path, page, count, size = 200, name = 'page', keep = {} }: { path: string; page: number; count: number; size?: number; name?: string; keep?: Record<string, string> }) {
+  if (page === 1 && count < size) return null
+  const to = (n: number) => `${path}?${new URLSearchParams({ ...keep, [name]: String(n) })}`
+  return <nav className="paging" aria-label="Older and newer records">{page > 1 && <Link className="button quiet" href={to(page - 1)}>Newer</Link>}<span>Page {page}</span>{count >= size && <Link className="button quiet" href={to(page + 1)}>Older</Link>}</nav>
+}
+
 export function Table({ cols, rows, empty, keys }: { cols: Array<string | { label: string; num: true }>; rows: ReactNode[][]; empty: string; keys?: string[] }) {
   if (rows.length === 0) return <Empty>{empty}</Empty>
   const num = cols.map((c) => typeof c !== 'string')
-  const names = cols.map((c) => (typeof c === 'string' ? c : c.label))
-  return (
-    <div className="scroll"><table>
-      <thead><tr>{names.map((n, i) => <th key={i} className={num[i] ? 'num' : ''}>{n}</th>)}</tr></thead>
-      <tbody>{rows.map((r, i) => <tr key={keys?.[i] ?? i}>{r.map((cell, j) => <td key={j} data-label={names[j]} className={num[j] ? 'num' : ''}>{cell}</td>)}</tr>)}</tbody>
-    </table></div>
-  )
+  return <DataTable cols={cols.map((c) => (typeof c === 'string' ? c : c.label))} num={num} rows={rows} keys={keys} />
 }
 
 export function Track({ workflow, at }: { workflow: Row[]; at: string }) {
@@ -184,11 +256,16 @@ export const Choices = ({ from }: { from: Array<[string, string]> | string[] }) 
 
 export function Todo({ tasks, hrefOf, base }: { tasks: Row[]; hrefOf: (t: Row) => string; base?: string }) {
   if (tasks.length === 0) return <Empty>Nothing is waiting for you.</Empty>
-  return <ul className="todo">{tasks.map((t) => {
+  const list = (part: Row[]) => <ul className="todo">{part.map((t) => {
     const late = new Date(t.due_at) < new Date()
     return <li key={t.id}><div><Link href={hrefOf(t)}>{t.title}</Link>{t.notes && <small className="pre">{t.notes}</small>}</div><div className="inline"><small className={late ? 'late' : ''}>{t.priority === 'high' ? 'Urgent. ' : ''}{late ? 'Was due' : 'Due'} {day(t.due_at)}{t.assignee ? `, ${t.assignee}` : ''}</small>
       {base && (t.manual || ['manual', 'follow_up', 'bypass_check', 'customer_credit', 'overdue_task', 'invite_partner', 'check_in'].includes(t.kind)) && <Form to={{ path: `${base}/${t.id}/done`, done: 'Done' }} submit="Mark done" quiet />}</div></li>
   })}</ul>
+  // A busy day can hold hundreds: the most urgent are shown, the rest open on request.
+  return <Fold items={tasks} draw={list} />
+}
+export function Fold<T>({ items, draw, first = 12 }: { items: T[]; draw: (part: T[]) => ReactNode; first?: number }) {
+  return <>{draw(items.slice(0, first))}{items.length > first && <details className="rest"><summary>Show {items.length - first} more</summary>{draw(items.slice(first))}</details>}</>
 }
 export function AddTask({ path, team, children }: { path: string; team: Row[]; children?: ReactNode }) {
   return <Open label="Add a task"><Form to={{ path, done: 'Task added' }} submit="Add task">{children}
@@ -206,7 +283,7 @@ export function DealFacts({ rows }: { rows: Array<[string, ReactNode]> }) {
 /** What must happen after an order is paid. Each side ticks off its own steps. */
 export function Steps({ steps, base, others = 'by the other side' }: { steps: Row[]; base: string; others?: string }) {
   if (steps.length === 0) return null
-  return <ul className="steps">{steps.map((s) => <li key={s.id} className={s.done_at ? 'done' : ''}><span>{s.title}{!s.yours && !s.done_at && <small> {others}</small>}</span>{s.done_at ? <small>Done {day(s.done_at)}</small> : s.yours && <Form to={{ path: `${base}/${s.id}/done`, done: 'Done' }} submit="Mark done" quiet className="inline" />}</li>)}</ul>
+  return <ul className="steps">{steps.map((s) => <li key={s.id} className={s.done_at ? 'done' : ''}><span>{s.title}{!s.yours && !s.done_at && <small> {others}</small>}{!s.done_at && s.due_on && <small className={new Date(s.due_on) < new Date(new Date().toDateString()) ? 'late' : undefined}> Due {day(s.due_on)}{new Date(s.due_on) < new Date(new Date().toDateString()) && ', late'}</small>}</span>{s.done_at ? <small>Done {day(s.done_at)}</small> : s.yours && <Form to={{ path: `${base}/${s.id}/done`, done: 'Done' }} submit="Mark done" quiet className="inline" />}</li>)}</ul>
 }
 
 export function Orders({ orders, children }: { orders: Row[]; children?: (o: Row) => ReactNode }) {

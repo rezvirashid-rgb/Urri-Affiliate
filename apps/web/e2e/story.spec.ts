@@ -40,7 +40,7 @@ test('from a new product to the profit on its first sale', async ({ browser }) =
   // 2. A partner chooses it and makes a co-branded post.
   await rafi.goto('/partner/products')
   await rafi.getByRole('link', { name: 'Clinic Calendar' }).click()
-  await rafi.getByRole('checkbox').check()
+  await rafi.getByRole('checkbox', { name: /I accept the partner agreement/ }).check()
   await rafi.getByRole('button', { name: 'Send application' }).click()
   await expect(rafi.getByText('Application sent').first()).toBeVisible()
   await desk.goto('/desk/approvals')
