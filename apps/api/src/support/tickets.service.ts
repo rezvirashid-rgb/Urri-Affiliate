@@ -6,7 +6,7 @@ import { FilesService, type Upload } from '../files/files.service.ts'
 import { assertHidden, hiddenNames } from '../catalogue/catalogue.service.ts'
 import { type Actor, Clock, Db, must, NotFound, notify, notifyDesk, openTask, queueEmail, recordEvent, requireActive, RuleError } from '../shared/core.ts'
 
-export const TICKET_KINDS = ['support', 'complaint', 'expansion', 'change', 'cancel', 'renewal', 'lead_dispute', 'attribution_dispute', 'commission_dispute', 'violation', 'appeal', 'co_marketing', 'privacy', 'other'] as const
+export const TICKET_KINDS = ['support', 'complaint', 'expansion', 'change', 'cancel', 'renewal', 'lead_dispute', 'attribution_dispute', 'commission_dispute', 'violation', 'appeal', 'co_marketing', 'privacy', 'account', 'payment', 'technical', 'other'] as const
 export type TicketKind = (typeof TICKET_KINDS)[number]
 export type Priority = 'low' | 'normal' | 'high'
 /** Working days until the platform must have answered. */

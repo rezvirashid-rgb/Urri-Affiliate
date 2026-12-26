@@ -133,8 +133,8 @@ export class InsightsService {
     return this.read(me, async (tx) => ({
       from: from.toISOString().slice(0, 10), to: range.to ?? null, by,
       trend: await tx.rows(`SELECT date_trunc($3, submitted_at, 'UTC') AS period, ${counts} ${within} GROUP BY 1 ORDER BY 1`, [...v, by]),
-      funnel: await tx.row(`SELECT (SELECT coalesce(sum(visits), 0)::int FROM partner_api.link_days WHERE day BETWEEN $1::date AND $2::date) AS clicks, ${counts} ${within}`, v),
-      channels: await tx.rows(`WITH clicks AS (SELECT coalesce(channel, 'No channel given') AS channel, sum(visits)::int AS clicks FROM partner_api.link_days WHERE day BETWEEN $1::date AND $2::date GROUP BY 1),
+      funnel: await tx.row(`SELECT (SELECT coalesce(sum(visits), 0)::int FROM partner_api.link_days WHERE day BETWEEN ($1::timestamptz AT TIME ZONE 'UTC')::date AND ($2::timestamptz AT TIME ZONE 'UTC')::date) AS clicks, ${counts} ${within}`, v),
+      channels: await tx.rows(`WITH clicks AS (SELECT coalesce(channel, 'No channel given') AS channel, sum(visits)::int AS clicks FROM partner_api.link_days WHERE day BETWEEN ($1::timestamptz AT TIME ZONE 'UTC')::date AND ($2::timestamptz AT TIME ZONE 'UTC')::date GROUP BY 1),
           made AS (SELECT CASE WHEN link_id IS NULL THEN 'Registered without a link' ELSE coalesce(channel, 'No channel given') END AS channel, ${counts} ${within} GROUP BY 1)
         SELECT channel, coalesce(clicks, 0) AS clicks, coalesce(referrals, 0) AS referrals, coalesce(accepted, 0) AS accepted, coalesce(won, 0) AS won FROM clicks FULL JOIN made USING (channel) ORDER BY won DESC, referrals DESC, clicks DESC`, v),
       links: await tx.rows(`SELECT link AS name, 'Link' AS kind, ${counts} ${within} AND link_id IS NOT NULL GROUP BY link_id, link
