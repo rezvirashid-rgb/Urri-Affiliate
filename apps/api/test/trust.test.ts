@@ -107,4 +107,19 @@ describe('keeping the programme honest', () => {
     expect(await ids(to)).not.toContain(lead.id)
     expect(await ids(await h.login(email))).not.toContain(lead.id)
   })
+
+  it('US-193 nothing is earned until money arrives', async () => {
+    const { id: product } = await h.product(), partner = await h.partnerFor(product)
+    const order = await h.win(await h.deal(partner, product))
+    expect(await earnings(partner)).toEqual([])
+    await h.pay(order.customerToken)
+    expect((await earnings(partner)).map((e) => e.amount_minor)).toEqual(['10000'])
+  })
+
+  it('US-192 half the money back takes half the commission back', async () => {
+    const { partner, deal } = await paid()
+    const invoice = (await h.admin.ok('GET', `/desk/deals/${deal}`)).invoices.find((i: Json) => i.status === 'paid')
+    await h.admin.ok('POST', `/desk/invoices/${invoice.id}/refund`, { amount: '500', reason: 'Half returned' })
+    expect((await earnings(partner)).map((e) => e.amount_minor).sort()).toEqual(['-5000', '10000'])
+  })
 })
