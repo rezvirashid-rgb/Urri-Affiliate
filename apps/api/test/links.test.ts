@@ -15,6 +15,9 @@ function signedPdf(): Buffer {
   return Buffer.from(`${head(b, c, tail.length)}<3031${digest.padEnd(room - 6, '0')}>${tail}`)
 }
 
+// Long enough that sealed text, which is random, cannot contain it by chance.
+const REFRESH = 'google-refresh-token-for-the-test'
+
 /** Stands in for Meta, Google and DocuSign. */
 const got: Array<{ path: string; method: string; body: string; auth: string }> = []
 let busy: Array<{ start: string; end: string }> = [], envelope = 'sent'
@@ -25,7 +28,7 @@ const stub = createServer((req, res) => {
     const path = req.url!.split('?')[0]!, send = (b: unknown) => res.end(JSON.stringify(b))
     got.push({ path, method: req.method!, body, auth: String(req.headers.authorization ?? '') })
     if (path.endsWith('/messages')) return send({ messages: [{ id: 'wamid.1' }] })
-    if (path === '/token') return send({ access_token: 'at', refresh_token: 'rt' })
+    if (path === '/token') return send({ access_token: 'at', refresh_token: REFRESH })
     if (path === '/freeBusy') return send({ calendars: { primary: { busy } } })
     if (path.startsWith('/calendars/primary/events')) return req.method === 'DELETE' ? res.writeHead(204).end() : send({ id: 'ev1' })
     if (path === '/oauth/token') return send({ access_token: 'ds' })
@@ -79,7 +82,7 @@ describe('the last connections', () => {
     expect((await h.admin.ok('GET', '/desk/calendar/external'))[0]).toMatchObject({ id: 'google', connected: true })
     expect(await times()).not.toContain(first)
     const [link] = await sql(`SELECT token_sealed FROM core.calendar_links`)
-    expect(link.token_sealed).not.toContain('rt')
+    expect(link.token_sealed).not.toContain(REFRESH)
 
     await partner.ok('POST', '/partner/meetings', { kind: 'demo', startsAt: (await times())[0], timeZone: 'UTC' })
     await h.sweep()
