@@ -92,12 +92,12 @@ export class IdentityService {
   }
 
   // Links sent by email -----------------------------------------------------------
-  private async sendLink(tx: Tx, kind: LinkKind, l: { days?: number; email: string; userId?: string; orgId?: string; role?: string; overrideBps?: number; createdBy?: string }, values: Record<string, string>): Promise<string> {
+  private async sendLink(tx: Tx, kind: LinkKind, l: { days?: number; email?: string; phone?: string; userId?: string; orgId?: string; role?: string; overrideBps?: number; createdBy?: string }, values: Record<string, string>): Promise<string> {
     const token = randomBytes(32).toString('base64url')
-    await tx.rows(`INSERT INTO core.access_links (token_hash, kind, user_id, org_id, email, role, override_bps, created_by, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9))`,
-      [hashToken(token), kind, l.userId ?? null, l.orgId ?? null, l.email, l.role ?? null, l.overrideBps ?? null, l.createdBy ?? null, (l.days ?? LINK_DAYS[kind]) * 86_400])
+    await tx.rows(`INSERT INTO core.access_links (token_hash, kind, user_id, org_id, email, role, override_bps, created_by, expires_at, phone) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9), $10)`,
+      [hashToken(token), kind, l.userId ?? null, l.orgId ?? null, l.email, l.role ?? null, l.overrideBps ?? null, l.createdBy ?? null, (l.days ?? LINK_DAYS[kind]) * 86_400, l.phone ?? null])
     const link = appUrl(`/${{ invite: 'join', reset: 'reset', verify: 'verify' }[kind]}/${token}`)
-    await queueEmail(tx, { to: l.email, orgId: l.orgId, template: kind, values: { ...values, link } })
+    if (l.email) await queueEmail(tx, { to: l.email, orgId: l.orgId, template: kind, values: { ...values, link } })
     return link
   }
   private async useLink(tx: Tx, kind: LinkKind, token: string) {
@@ -162,8 +162,14 @@ export class IdentityService {
 
   // Team ----------------------------------------------------------------------------
   /** Invites a colleague, or with `overrideBps` a new partner who will work under this one. */
-  async invite(me: Actor<OrgKind>, input: { email: string; role: string; overrideBps?: number; validDays?: number }): Promise<{ link: string }> {
-    return this.db.system((tx) => this.inviteOne(tx, me, input))
+  async invite(me: Actor<OrgKind>, input: { email?: string; mobile?: string; role: string; overrideBps?: number; validDays?: number }): Promise<{ link: string }> {
+    const phone = input.email ? undefined : international(input.mobile ?? '')
+    if (!input.email && !phone) throw new RuleError('Enter an email address, or a mobile number with its country code, for example +880 1712 345678')
+    if (phone && (me.kind !== 'partner' || input.overrideBps !== undefined)) throw new RuleError('Invite by email address here')
+    const sent = await this.db.system((tx) => this.inviteOne(tx, me, { ...input, phone }))
+    // The link is also shown to the person inviting, so a text message that does not go out loses nothing.
+    if (phone && smsReady()) await sendSms(phone, `${me.userName} invited you to join ${me.orgName}: ${sent.link}`).catch(() => {})
+    return sent
   }
   /** Checks a list of invitations row by row. Nothing is sent unless every row is right and sending was asked for. */
   async inviteList(me: Actor<OrgKind>, sheet: string, send: boolean): Promise<{ rows: Array<{ line: number; email: string; role: string; errors: string[] }>; sent: number }> {
@@ -190,12 +196,12 @@ export class IdentityService {
       return { rows, sent: rows.length }
     })
   }
-  private async inviteOne(tx: Tx, me: Actor<OrgKind>, input: { email: string; role: string; overrideBps?: number; validDays?: number }): Promise<{ link: string }> {
+  private async inviteOne(tx: Tx, me: Actor<OrgKind>, input: { email?: string; phone?: string; role: string; overrideBps?: number; validDays?: number }): Promise<{ link: string }> {
       await requireActive(tx, me)
       const own = await tx.row(`SELECT account_type FROM core.organizations WHERE id = $1`, [me.orgId])
       if (me.kind === 'partner' && own?.account_type === 'individual' && input.overrideBps === undefined) throw new RuleError('A personal account has no team. Register your organization to invite people.')
       // Someone with only a personal account may also join one organization.
-      const theirs = await tx.rows(`SELECT o.kind, o.account_type FROM core.users u JOIN core.memberships m ON m.user_id = u.id JOIN core.organizations o ON o.id = m.org_id WHERE u.email = $1`, [input.email])
+      const theirs = !input.email ? [] : await tx.rows(`SELECT o.kind, o.account_type FROM core.users u JOIN core.memberships m ON m.user_id = u.id JOIN core.organizations o ON o.id = m.org_id WHERE u.email = $1`, [input.email])
       if (theirs.length && !(me.kind === 'partner' && input.overrideBps === undefined && theirs.every((t) => t.kind === 'partner' && t.account_type === 'individual'))) throw new RuleError('This person already has an account')
       if (me.kind === 'customer' && !(await tx.row(`SELECT 1 FROM core.users WHERE id = $1 AND email_verified_at IS NOT NULL`, [me.userId]))) throw new RuleError('Confirm your own email address first')
       const sub = input.overrideBps !== undefined
@@ -209,9 +215,9 @@ export class IdentityService {
         const { n } = await must(tx.row(`SELECT (SELECT count(*) FROM core.memberships WHERE org_id = $1)::int + (SELECT count(*) FROM core.access_links WHERE org_id = $1 AND kind = 'invite' AND override_bps IS NULL AND used_at IS NULL AND expires_at > now())::int AS n`, [me.orgId]), 'Team')
         if (plan?.max_team && n >= plan.max_team) throw new RuleError(`Your ${plan.name} plan allows ${plan.max_team} people. Ask the platform to change your plan.`)
       }
-      await tx.rows(`UPDATE core.access_links SET expires_at = now() WHERE org_id = $1 AND email = $2 AND kind = 'invite' AND used_at IS NULL`, [me.orgId, input.email])
-      const link = await this.sendLink(tx, 'invite', { days: input.validDays, email: input.email, orgId: me.orgId, role: sub ? 'admin' : input.role, overrideBps: input.overrideBps, createdBy: me.userId }, { inviter: me.userName, organization: me.orgName })
-      await recordEvent(tx, me, { type: 'team.invited', subject: ['organization', me.orgId], summary: sub ? 'Partner invited' : 'Team member invited', details: { email: input.email, role: input.role, overrideBps: input.overrideBps } })
+      await tx.rows(`UPDATE core.access_links SET expires_at = now() WHERE org_id = $1 AND (email = $2 OR phone = $3) AND kind = 'invite' AND used_at IS NULL`, [me.orgId, input.email ?? null, input.phone ?? null])
+      const link = await this.sendLink(tx, 'invite', { days: input.validDays, email: input.email, phone: input.phone, orgId: me.orgId, role: sub ? 'admin' : input.role, overrideBps: input.overrideBps, createdBy: me.userId }, { inviter: me.userName, organization: me.orgName })
+      await recordEvent(tx, me, { type: 'team.invited', subject: ['organization', me.orgId], summary: sub ? 'Partner invited' : 'Team member invited', details: { email: input.email ?? input.phone, role: input.role, overrideBps: input.overrideBps } })
       return { link }
   }
   async cancelInvite(me: Actor<OrgKind>, id: string): Promise<void> {
@@ -219,7 +225,7 @@ export class IdentityService {
   }
   /** What someone sees before accepting an invitation. */
   async readInvite(token: string) {
-    return must(this.db.system((tx) => tx.row(`SELECT l.email, l.role, l.override_bps IS NOT NULL AS new_partner, o.name AS organization, o.kind,
+    return must(this.db.system((tx) => tx.row(`SELECT l.email, l.phone, l.role, l.override_bps IS NOT NULL AS new_partner, o.name AS organization, o.kind,
         EXISTS (SELECT 1 FROM core.users u JOIN core.memberships m ON m.user_id = u.id WHERE u.email = l.email) AS existing,
         o.kind = 'partner' AND o.account_type = 'organization' AND l.override_bps IS NULL AS shares,
         coalesce((SELECT keep_pending FROM core.exit_rules e WHERE e.org_id = o.id ORDER BY set_at DESC, e.id LIMIT 1), true) AS keep_pending
@@ -229,13 +235,17 @@ export class IdentityService {
     await this.db.system(async (tx) => {
       const link = await this.useLink(tx, 'invite', token)
       await tx.rows(`UPDATE core.access_links SET declined_at = now() WHERE id = $1`, [link.id])
-      await notify(tx, { orgId: link.org_id, action: 'team', title: `${link.email} declined your invitation`, place: 'team' })
+      await notify(tx, { orgId: link.org_id, action: 'team', title: `${link.email ?? link.phone} declined your invitation`, place: 'team' })
     })
   }
-  async acceptInvite(token: string, input: { name?: string; password: string; orgName?: string; country?: string }): Promise<{ token: string }> {
+  async acceptInvite(token: string, input: { name?: string; email?: string; password: string; orgName?: string; country?: string }): Promise<{ token: string }> {
     const password = await hashPassword(input.password)
     return this.db.system(async (tx) => {
       const link = await this.useLink(tx, 'invite', token)
+      // Invited by mobile number, they say which address is theirs, and confirm it afterwards.
+      const byPhone = !link.email
+      if (byPhone && !input.email) throw new RuleError('Enter your email address')
+      link.email ??= input.email
       // Someone who already has a personal account proves it is theirs, and keeps their password.
       const known = await tx.row(`SELECT u.id, u.name, u.password_hash FROM core.users u WHERE u.email = $1 AND EXISTS (SELECT 1 FROM core.memberships m WHERE m.user_id = u.id)`, [link.email])
       if (known) {
@@ -247,6 +257,7 @@ export class IdentityService {
         return { token: await this.startSession(tx, known.id, link.org_id) }
       }
       if (!input.name) throw new RuleError('Enter your name')
+      if (byPhone && await tx.row(`SELECT 1 FROM core.users WHERE email = $1`, [link.email])) throw new RuleError('That address already has a record here. Ask to be invited by email.')
       if (link.override_bps !== null) {
         if (!input.orgName || !input.country) throw new RuleError('Enter your business name and country')
         return this.createOrg(tx, { kind: 'partner', orgName: input.orgName, country: input.country, name: input.name, email: link.email }, password, { orgId: link.org_id, overrideBps: link.override_bps })
@@ -256,7 +267,7 @@ export class IdentityService {
       await tx.rows(`INSERT INTO core.memberships (user_id, org_id, role) VALUES ($1, $2, $3)`, [user.id, link.org_id, link.role])
       const org = await must(tx.row(`SELECT name, kind FROM core.organizations WHERE id = $1`, [link.org_id]), 'Organization')
       await recordEvent(tx, { userId: user.id, userName: input.name, orgId: link.org_id, orgName: org.name, kind: org.kind, role: link.role }, { type: 'team.joined', subject: ['organization', link.org_id], summary: 'Team member joined', details: { role: link.role } })
-      if (org.kind === 'customer') await this.sendLink(tx, 'verify', { email: link.email, userId: user.id, orgId: link.org_id }, { name: input.name })
+      if (org.kind === 'customer' || byPhone) await this.sendLink(tx, 'verify', { email: link.email, userId: user.id, orgId: link.org_id }, { name: input.name })
       return { token: await this.startSession(tx, user.id, link.org_id) }
     })
   }

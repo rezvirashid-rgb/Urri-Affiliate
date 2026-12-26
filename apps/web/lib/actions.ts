@@ -28,7 +28,7 @@ export async function send(target: Target, _previous: FormState, form: FormData)
   if (body.text !== undefined) return { text: body.text, amount: body.amount, ...(body.left !== undefined && { done: `${body.left} more today` }) }
   revalidatePath('/', 'layout')
   const fill = (s: string) => s.replace(/:([a-z]\w*)/gi, (all, key) => (body[key] === undefined ? all : String(body[key])))
-  if (target.next && /^\/[^/]/.test(target.next)) redirect(fill(target.next))
+  if (target.next && /^\/(?!\/)/.test(target.next)) redirect(fill(target.next))
   if (body.status === 'held') return { done: 'Held for a quick check. It will be delivered after review.' }
   if (body.status === 'needs_second') return { done: 'Sent for a second person to approve. Nothing has changed yet.' }
   if (body.status === 'waiting_approval') return { done: 'Saved. The platform checks it before it can be sent.' }

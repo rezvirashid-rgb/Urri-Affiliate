@@ -7,7 +7,7 @@ const API = 'http://localhost:4100'
 export const PASSWORD = 'story-password-1'
 let n = 0
 /** Addresses that no other story uses, so each one can run on its own. */
-export const unique = (name: string) => `${name}-${Date.now().toString(36)}-${++n}@story.example`
+export const unique = (name: string) => `${name}-${Date.now().toString(36)}-${++n}${Math.random().toString(36).slice(2, 6)}@story.example`
 
 export async function sql<T = Record<string, any>>(text: string, values: unknown[] = []): Promise<T[]> {
   const db = new pg.Client({ connectionString: databaseUrls('partner_platform_e2e').admin })
@@ -50,6 +50,14 @@ export async function enter(browser: Browser, email: string, password = PASSWORD
 export const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
 export const productId = async (slug: string) => (await sql<{ id: string }>(`SELECT id FROM core.products WHERE slug = $1`, [slug]))[0]!.id
 
+/** One person passes the courses of a demo product. Each seller has to, not only the business. */
+export async function train(token: string, slug: string) {
+  for (const { id: course, lessons } of await sql(`SELECT id, jsonb_array_length(lessons) AS lessons FROM core.courses WHERE product_id = $1 AND status = 'published'`, [await productId(slug)])) {
+    for (let lesson = 0; lesson < lessons; lesson++) await call('POST', `/partner/courses/${course}/lessons`, { lesson }, token)
+    await call('POST', `/partner/courses/${course}/test`, { answers: [1, 0] }, token)
+  }
+}
+
 /** A new partner who has finished everything needed to sell these demo products. */
 export async function seller(slugs: string[] = ['business-suite'], more: Record<string, unknown> = {}) {
   const partner = await newPartner(more), staff = await desk()
@@ -59,11 +67,7 @@ export async function seller(slugs: string[] = ['business-suite'], more: Record<
     const asked = (await call('GET', '/desk/approvals', undefined, staff)).partnerships.find((p: any) => p.status === 'applied' && p.org_id === partner.id)
       ?? (await sql(`SELECT id FROM core.partnerships WHERE partner_org_id = $1 AND product_id = $2`, [partner.id, id]))[0]
     await call('POST', `/desk/partnerships/${asked.id}/decision`, { status: 'approved' }, staff)
-    for (const { id: course } of await sql(`SELECT id FROM core.courses WHERE product_id = $1 AND status = 'published'`, [id])) {
-      const [{ lessons }] = await sql(`SELECT jsonb_array_length(lessons) AS lessons FROM core.courses WHERE id = $1`, [course])
-      for (let lesson = 0; lesson < lessons; lesson++) await call('POST', `/partner/courses/${course}/lessons`, { lesson }, partner.token)
-      await call('POST', `/partner/courses/${course}/test`, { answers: [1, 0] }, partner.token)
-    }
+    await train(partner.token, slug)
     await call('POST', '/partner/commitments', { productId: id, name: 'Story Person', accept: true }, partner.token)
   }
   return partner
@@ -82,8 +86,10 @@ export async function newProduct(name = `Story Product ${unique('p').split('@')[
 }
 
 /** Registers a referral through the API, for stories that start with one. */
-export async function lead(partner: { token: string }, product: string, company = `Client ${unique('c').split('@')[0]}`, more: Record<string, unknown> = {}) {
+/** A name unlike any other in the test database, so it is not taken for a possible duplicate. */
+const madeUpName = () => Array.from({ length: 9 }, () => 'bdfgklmnprstvz'[Math.floor(Math.random() * 14)]! + 'aeiou'[Math.floor(Math.random() * 5)]!).join('').replace(/^./, (c) => c.toUpperCase())
+export async function lead(partner: { token: string }, product: string, company = madeUpName(), more: Record<string, unknown> = {}) {
   const domain = `${company.toLowerCase().replace(/[^a-z0-9]/g, '')}.example`
-  const r = await call('POST', '/partner/leads', { productId: await productId(product), companyName: company, country: 'BD', website: domain, contactName: 'Dana Buyer', contactEmail: `dana@${domain}`, contactPhone: '+880 1700 000111', requirement: 'Needs it this quarter', consent: true, ...more }, partner.token)
+  const r = await call('POST', '/partner/leads', { productId: await productId(product), companyName: company, country: 'BD', website: domain, contactName: 'Dana Buyer', contactEmail: `dana@${domain}`, contactPhone: `+88017${String(Math.random()).slice(2, 10)}`, requirement: 'Needs it this quarter', consent: true, ...more }, partner.token)
   return { id: r.id as string, company, domain }
 }

@@ -19,7 +19,7 @@ const Register = z.object({
   acceptTerms: z.boolean().optional(),
 }).superRefine((r, ctx) => { if (r.kind === 'partner' && !r.acceptTerms) ctx.addIssue({ code: 'custom', path: ['acceptTerms'], message: 'Accept the terms to continue' }) })
 const Login = z.object({ email, password: z.string().max(200), code: optionalText(20) })
-const Join = z.object({ name: optionalText(120), password, orgName: optionalText(200), country: country.optional() })
+const Join = z.object({ name: optionalText(120), email: email.optional(), password, orgName: optionalText(200), country: country.optional() })
 
 const adult = (d: string) => { const then = new Date(d); then.setFullYear(then.getFullYear() + 18); return then <= new Date() }
 const Person = z.object({ name: text(120), phone: optionalText(40), notifyEmail: z.boolean(), address: optionalText(300),

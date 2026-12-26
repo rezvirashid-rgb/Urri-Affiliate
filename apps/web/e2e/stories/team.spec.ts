@@ -1,0 +1,230 @@
+import { type Browser, expect, type Page, test } from '@playwright/test'
+import { open } from '../shared.ts'
+import { call, enter, lead, mailWith, linkIn, newPartner, PASSWORD, productId, seller, sql, train, unique } from './helpers.ts'
+
+test.afterEach(async ({ browser }) => { for (const context of browser.contexts()) await context.close() })
+
+type Owner = { email: string; id: string; token: string }
+const company = (more: Record<string, unknown> = {}) => newPartner({ accountType: 'organization', ...more })
+const tokenOf = (link: string) => link.split('/').pop()!
+/** Someone who has accepted an invitation, made through the product's own API. */
+async function member(owner: Owner, role = 'member', name = 'Sam Member') {
+  const email = unique('member'), { link } = await call('POST', '/account/team/invites', { email, role }, owner.token)
+  const { token } = await call('POST', `/auth/invites/${tokenOf(link)}`, { name, password: PASSWORD })
+  const [{ id }] = await sql(`SELECT id FROM core.users WHERE email = $1`, [email])
+  return { email, id: id as string, token: token as string, name }
+}
+const refused = (p: Promise<unknown>) => expect(p).rejects.toThrow(/: (401|403|404|422)/)
+const section = (page: Page, name: string | RegExp) => page.locator('section').filter({ has: page.getByRole('heading', { name }) }).first()
+const rowOf = (page: Page, text: string) => page.getByRole('row').filter({ hasText: text }).first()
+const teamPage = async (browser: Browser, owner: Owner) => { const page = await enter(browser, owner.email); await page.goto('/partner/team'); return page }
+const change = async (page: Page, name: string) => { await rowOf(page, name).getByText('Change', { exact: true }).click(); return page.locator('details.panel[open]') }
+const saved = (page: Page, text: string | RegExp) => expect(page.getByText(text).first()).toBeVisible()
+
+test('US-081 and US-088 the owner sees the whole organization and each member', async ({ browser }) => {
+  const owner = await seller(['business-suite'], { accountType: 'organization' }), sam = await member(owner)
+  await lead({ token: sam.token }, 'business-suite')
+  const page = await teamPage(browser, owner)
+  await expect(rowOf(page, 'Sam Member')).toContainText('1')
+  await page.goto('/partner/insights')
+  await expect(section(page, 'The whole organization')).toContainText('1')
+  await expect(page.getByRole('row').filter({ hasText: 'Sam Member' }).first()).toBeVisible()
+})
+
+test('US-082 and US-085 the owner invites several people by email or mobile number', async ({ browser }) => {
+  const owner = await company(), page = await teamPage(browser, owner)
+  const byEmail = unique('friend')
+  await page.getByText('Invite someone').click()
+  await page.locator('details.panel[open]').getByLabel('Email', { exact: false }).first().fill(byEmail)
+  await page.getByRole('button', { name: 'Send invitation' }).click()
+  await saved(page, /Invitation made/)
+  expect(await mailWith(byEmail, 'join')).toBeTruthy()
+  await page.reload()
+  const mobile = `+88017${String(Math.random()).slice(2, 10)}`
+  await page.getByText('Invite someone').click()
+  await page.getByLabel('Mobile number').fill(mobile)
+  await page.getByRole('button', { name: 'Send invitation' }).click()
+  const link = (await page.locator('details.panel[open] .link-out a').getAttribute('href'))!.replace(/^.*(?=\/join\/)/, '')
+  await page.reload()
+  await expect(section(page, 'Open invitations')).toContainText(mobile)
+  const invited = await open(browser), theirs = unique('texted')
+  await invited.goto(link)
+  await invited.getByLabel('Your email').fill(theirs)
+  await invited.getByLabel('Your name').fill('Tara Texted')
+  await invited.getByLabel('Password').fill(PASSWORD)
+  await invited.getByRole('button', { name: 'Accept invitation' }).click()
+  await expect(invited.getByRole('heading', { name: /^Today/ }).first()).toBeVisible()
+  await member(owner, 'member', 'Third Person')
+  await page.reload()
+  await expect(rowOf(page, 'Tara Texted')).toBeVisible()
+  await expect(rowOf(page, 'Third Person')).toBeVisible()
+})
+
+test('US-083 an invited person accepts or declines', async ({ browser }) => {
+  const owner = await company(), yes = unique('yes'), no = unique('no')
+  for (const email of [yes, no]) await call('POST', '/account/team/invites', { email, role: 'member' }, owner.token)
+  const page = await open(browser)
+  await page.goto(linkIn(await mailWith(no, 'join'), 'join'))
+  await page.getByRole('button', { name: 'Decline invitation' }).click()
+  await page.waitForURL(/\/$/)
+  await page.goto(linkIn(await mailWith(yes, 'join'), 'join'))
+  await page.getByLabel('Your name').fill('Yes Person')
+  await page.getByLabel('Password').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Accept invitation' }).click()
+  await expect(page.getByRole('heading', { name: /^Today/ }).first()).toBeVisible()
+  expect(await sql(`SELECT 1 FROM core.users WHERE email = $1`, [no])).toHaveLength(0)
+})
+
+test('US-084 an invitation stops working after the period the owner chose', async ({ browser }) => {
+  const owner = await company(), page = await teamPage(browser, owner), email = unique('late')
+  await page.getByText('Invite someone').click()
+  await page.locator('details.panel[open]').getByLabel('Email', { exact: false }).first().fill(email)
+  await page.getByLabel(/days/i).fill('2')
+  await page.getByRole('button', { name: 'Send invitation' }).click()
+  await saved(page, /Invitation made/)
+  const [{ days }] = await sql(`SELECT round(extract(epoch FROM expires_at - created_at) / 86400)::int AS days FROM core.access_links WHERE email = $1`, [email])
+  expect(days).toBe(2)
+  const link = linkIn(await mailWith(email, 'join'), 'join')
+  await sql(`UPDATE core.access_links SET expires_at = now() - interval '1 minute' WHERE email = $1`, [email])
+  await expect(call('GET', `/auth/invites/${tokenOf(link)}`)).rejects.toThrow(/404/)
+})
+
+test('US-086 and US-091 each role reaches only its own work', async ({ browser }) => {
+  const owner = await company(), sam = await member(owner), page = await teamPage(browser, owner)
+  await expect(section(page, 'What each role can do')).toContainText('Team leader')
+  const panel = await change(page, 'Sam Member')
+  await panel.getByLabel('Role').selectOption('viewer')
+  await panel.getByRole('button', { name: 'Save role' }).click()
+  await saved(page, 'Role saved')
+  await refused(call('GET', '/partner/earnings', undefined, sam.token))
+  await refused(call('POST', '/account/team/invites', { email: unique('x'), role: 'member' }, sam.token))
+})
+
+test('US-087, US-097 and US-098 units are built, given a leader, and people move between them', async ({ browser }) => {
+  const owner = await seller(['business-suite'], { accountType: 'organization' }), lee = await member(owner, 'leader', 'Lee Leader'), sam = await member(owner)
+  await lead({ token: sam.token }, 'business-suite')
+  const page = await teamPage(browser, owner)
+  const add = async (name: string, kind: string, leader?: string) => {
+    await page.getByText('Add a unit').click()
+    const panel = page.locator('details.panel[open]')
+    await panel.getByLabel('Name').fill(name)
+    await panel.getByLabel('Kind').selectOption(kind)
+    if (leader) await panel.getByLabel('Leader').selectOption(leader)
+    await panel.getByRole('button', { name: 'Add unit' }).click()
+    await saved(page, 'Added')
+    await page.reload()
+  }
+  await add('Sales department', 'department')
+  await add('Dhaka branch', 'branch')
+  await add('North team', 'team', lee.id)
+  await expect(section(page, 'Structure')).toContainText('Lee Leader')
+  for (const [person, unit] of [['Lee Leader', 'North team'], ['Sam Member', 'North team'], ['Sam Member', 'Dhaka branch']] as const) {
+    const panel = await change(page, person)
+    await panel.locator('select[name=teamId]').selectOption({ label: unit })
+    await panel.getByRole('button', { name: 'Save team' }).click()
+    await saved(page, 'Team saved')
+    await page.reload()
+  }
+  await expect(rowOf(page, 'Sam Member')).toContainText('Dhaka branch')
+  await expect(rowOf(page, 'Sam Member').getByRole('cell').nth(3)).toHaveText('1')
+})
+
+test('US-089 and US-100 access is suspended, restored and ended at once', async ({ browser }) => {
+  const owner = await company(), sam = await member(owner), page = await teamPage(browser, owner), theirs = await enter(browser, sam.email)
+  page.on('dialog', (d) => d.accept())
+  const act = async (button: string, done?: string) => {
+    const panel = await change(page, 'Sam Member')
+    await panel.getByRole('button', { name: button }).click()
+    const sure = page.getByRole('button', { name: /^Yes/ })
+    if (await sure.isVisible().catch(() => false)) await sure.click()
+    if (done) await saved(page, done)
+    else await expect(page.getByRole('row').filter({ hasText: 'Sam Member' })).toHaveCount(0)
+    await page.reload()
+  }
+  await act('Suspend access', 'Access suspended')
+  await theirs.goto('/partner')
+  await expect(theirs).toHaveURL(/login/)
+  await act('Restore access', 'Access restored')
+  const back = await enter(browser, sam.email)
+  await act('Remove from team')
+  await back.goto('/partner/customers')
+  await expect(back).toHaveURL(/login/)
+  await refused(call('GET', '/partner/leads', undefined, sam.token))
+})
+
+test('US-090 removing a member keeps what they brought', async ({ browser }) => {
+  const owner = await seller(['business-suite'], { accountType: 'organization' }), sam = await member(owner)
+  const brought = await lead({ token: sam.token }, 'business-suite')
+  await call('DELETE', `/account/team/${sam.id}`, undefined, owner.token)
+  const page = await enter(browser, owner.email)
+  await page.goto('/partner/leads')
+  await expect(page.getByText(brought.company).first()).toBeVisible()
+  await page.goto('/partner/team/history')
+  await expect(page.getByText(/Sam Member/).first()).toBeVisible()
+})
+
+test('US-092 and US-099 the owner makes a role, gives it out, and the change is on record', async ({ browser }) => {
+  const owner = await company(), sam = await member(owner), page = await enter(browser, owner.email)
+  await page.goto('/partner/team/roles')
+  await page.getByText('Create a role').click()
+  const panel = page.locator('details.panel[open]')
+  await panel.getByLabel('Name').fill('Money checker')
+  await panel.getByRole('checkbox', { name: /money|earnings/i }).first().check()
+  await panel.getByRole('button', { name: 'Create role' }).click()
+  await saved(page, 'Role created')
+  await page.goto('/partner/team')
+  const person = await change(page, 'Sam Member')
+  await person.getByLabel('Custom role').selectOption({ label: 'Money checker' })
+  await person.getByRole('button', { name: 'Save custom role' }).click()
+  await saved(page, 'Role saved')
+  await call('GET', '/partner/earnings', undefined, sam.token)
+  await page.goto('/partner/team/history')
+  await expect(page.getByRole('row').filter({ hasText: 'Sam Member' }).filter({ hasText: 'Money checker' }).first()).toBeVisible()
+})
+
+test('US-093 and US-094 one person is given, or refused, the right to see money', async ({ browser }) => {
+  const owner = await company(), sam = await member(owner), page = await teamPage(browser, owner)
+  await refused(call('GET', '/partner/earnings', undefined, sam.token))
+  const panel = await change(page, 'Sam Member')
+  const allow = panel.getByRole('group', { name: 'Also allow this person to' })
+  await allow.getByRole('checkbox', { name: /money|earnings/i }).first().check()
+  await panel.getByRole('button', { name: 'Save exceptions' }).click()
+  await saved(page, 'Permissions saved')
+  await page.reload()
+  await expect(rowOf(page, 'Sam Member')).toContainText('Also:')
+  await call('GET', '/partner/earnings', undefined, sam.token)
+  await refused(call('POST', '/account/payout-requests', { currency: 'BDT', accountId: '00000000-0000-0000-0000-000000000000' }, sam.token))
+})
+
+test('US-095 the owner decides whose referrals members see', async ({ browser }) => {
+  const owner = await seller(['business-suite'], { accountType: 'organization' }), sam = await member(owner), kim = await member(owner, 'member', 'Kim Other')
+  const brought = await lead({ token: sam.token }, 'business-suite')
+  const theirs = await enter(browser, kim.email)
+  await theirs.goto('/partner/leads')
+  await expect(theirs.getByRole('heading', { name: /Leads/ }).first()).toBeVisible()
+  await expect(theirs.getByText(brought.company)).toHaveCount(0)
+  const page = await teamPage(browser, owner)
+  await page.getByLabel('Team members see').selectOption('all')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await saved(page, 'Saved')
+  await theirs.reload()
+  await expect(theirs.getByText(brought.company).first()).toBeVisible()
+})
+
+test('US-096 a unit promotes only the products chosen for it', async ({ browser }) => {
+  const owner = await seller(['business-suite', 'people-desk'], { accountType: 'organization' }), sam = await member(owner)
+  await call('POST', '/account/teams', { name: 'Payroll team', kind: 'team' }, owner.token)
+  const [{ id: team }] = await sql(`SELECT id FROM core.teams WHERE org_id = $1`, [owner.id])
+  await call('PUT', `/account/team/${sam.id}/group`, { teamId: team }, owner.token)
+  const page = await teamPage(browser, owner)
+  await section(page, 'Structure').getByText('Edit', { exact: true }).click()
+  const panel = page.locator('details.panel[open]')
+  await panel.getByRole('checkbox', { name: 'People Desk' }).check()
+  await panel.getByRole('button', { name: 'Save products' }).click()
+  await saved(page, 'Products saved')
+  await refused(lead({ token: sam.token }, 'business-suite'))
+  await train(sam.token, 'people-desk')
+  await call('POST', '/partner/commitments', { productId: await productId('people-desk'), name: sam.name, accept: true }, sam.token)
+  // Each seller takes the training. People Desk is priced in USD, so the customer is abroad.
+  expect((await lead({ token: sam.token }, 'people-desk', undefined, { country: 'SG' })).id).toBeTruthy()
+})
