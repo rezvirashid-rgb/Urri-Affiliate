@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { type ArgumentsHost, Body, type CanActivate, Catch, type ExceptionFilter, type ExecutionContext, HttpException, Inject, Injectable, Logger, Param, type PipeTransform, Query as NestQuery, SetMetadata, UnauthorizedException, ForbiddenException, createParamDecorator } from '@nestjs/common'
 import { type Action, ORG_ROLES, STAFF_AREAS, staffMay, PERMISSIONS } from '@app/domain'
 import { Reflector } from '@nestjs/core'
@@ -83,9 +84,10 @@ export class ErrorFilter implements ExceptionFilter {
       res.status(error.getStatus()).json({ message: typeof body === 'string' ? body : message ?? error.message, ...(needCode && { needCode }), ...(setUpTwoStep && { setUpTwoStep }) })
       return
     }
-    // Details stay in the server log: a database error could name a supplier.
-    this.log.error(error instanceof Error ? error.stack : String(error))
-    res.status(500).json({ message: 'Something went wrong on our side. Please try again.' })
+    // Details stay in the server log: a database error could name a supplier. The reference finds them there.
+    const reference = randomBytes(4).toString('hex')
+    this.log.error(`[${reference}] ${error instanceof Error ? error.stack : String(error)}`)
+    res.status(500).json({ message: 'Something went wrong on our side. Please try again.', reference })
   }
 }
 

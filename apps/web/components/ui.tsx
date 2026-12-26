@@ -123,7 +123,13 @@ export function Status({ v, label }: { v: string; label?: string }) {
   return <span className={`status ${GOOD.has(v) ? 'good' : BAD.has(v) ? 'bad' : 'wait'}`}>{word}</span>
 }
 
-export async function Head({ title, children }: { title: string; children?: ReactNode }) { const t = await translator(); return <header className="head"><h1>{t(title)}</h1>{children && <p>{children}</p>}</header> }
+/** The top of a page. `crumbs` lead back from a detail page; `action` is its main action. */
+export async function Head({ title, children, crumbs, action }: { title: string; children?: ReactNode; crumbs?: Array<[label: string, href: string]>; action?: ReactNode }) {
+  const t = await translator()
+  return <header className="head">
+    {crumbs && <nav className="crumbs" aria-label="Breadcrumb"><ol>{crumbs.map(([label, href]) => <li key={href}><Link href={href}>{t(label)}</Link></li>)}<li aria-current="page">{t(title)}</li></ol></nav>}
+    <div className="head-line"><h1>{t(title)}</h1>{action}</div>{children && <p>{children}</p>}</header>
+}
 /** 1 deal, 2 deals. */
 export const many = (n: number, one: string, more = '') => `${n} ${one}${n === 1 ? '' : 's'}${more}`
 export function Empty({ children }: { children: ReactNode }) { return <p className="empty">{children}</p> }

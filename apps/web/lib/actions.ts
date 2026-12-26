@@ -14,6 +14,7 @@ function deviceName(agent: string | null): string {
   return `${find([[/Edg/, 'Edge'], [/Firefox/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']]) ?? 'A browser'} on ${find([[/iPhone|iPad/, 'iOS'], [/Android/, 'Android'], [/Windows/, 'Windows'], [/Mac/, 'macOS'], [/Linux/, 'Linux']]) ?? 'an unknown system'}`
 }
 const FAILED = 'The server cannot be reached. Try again in a moment.'
+const parsed = (text: string) => { try { return text ? JSON.parse(text) : {} } catch { return {} } }
 
 /** Sends any form to the API. The API checks who is calling and what they may do. */
 export async function send(target: Target, _previous: FormState, form: FormData): Promise<FormState> {
@@ -23,8 +24,9 @@ export async function send(target: Target, _previous: FormState, form: FormData)
   try { r = await api(target.path, { method, ...(method !== 'DELETE' && { body: await toBody(form) }) }) } catch { return { error: FAILED } }
   if (r.status === 401) redirect('/login')
   const text = await r.text()
-  const body = text ? JSON.parse(text) : {}
-  if (!r.ok) return { error: String(body.message ?? 'Something went wrong. Please try again.') }
+  // A gateway in front of the API can answer with a page instead of JSON.
+  const body = parsed(text)
+  if (!r.ok) return { error: `${body.message ?? 'Something went wrong. Please try again.'}${body.reference ? ` Reference ${body.reference}.` : ''}` }
   if (body.text !== undefined) return { text: body.text, amount: body.amount, ...(body.left !== undefined && { done: `${body.left} more today` }) }
   revalidatePath('/', 'layout')
   const fill = (s: string) => s.replace(/:([a-z]\w*)/gi, (all, key) => (body[key] === undefined ? all : String(body[key])))

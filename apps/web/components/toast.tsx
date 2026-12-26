@@ -1,4 +1,5 @@
 'use client'
+import { CircleCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 export const toast = (text: string) => window.dispatchEvent(new CustomEvent('toast', { detail: text }))
@@ -12,5 +13,5 @@ export function Toaster() {
     addEventListener('toast', show)
     return () => { removeEventListener('toast', show); clearTimeout(timer) }
   }, [])
-  return <p role="status" className={text ? 'toast' : 'sr'}>{text}</p>
+  return <p role="status" className={text ? 'toast' : 'sr'}>{text && <CircleCheck aria-hidden="true" />}{text}</p>
 }

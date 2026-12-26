@@ -22,14 +22,18 @@ export async function api(path: string, init: { method?: string; body?: unknown;
 
 /** Loads data for a page. Sends signed-out visitors to sign in and shows "not found" where it applies. */
 export async function load<T = any>(path: string): Promise<T> {
-  const r = await api(path)
+  // Next.js hides an error's words from the browser but keeps its digest, so the digest carries what may be shown.
+  const r = await api(path).catch(() => { throw Object.assign(new Error('The server cannot be reached'), { digest: 'OFFLINE' }) })
   if (r.status === 401) redirect('/login')
   if (r.status === 403) {
     const body = await r.json().catch(() => ({}))
     redirect(body.setUpTwoStep ? '/secure' : `/no-access?why=${encodeURIComponent(String(body.message ?? ''))}`)
   }
   if (r.status === 404 || r.status === 422) notFound()
-  if (!r.ok) throw new Error(`The server could not load this page (${r.status})`)
+  if (!r.ok) {
+    const { reference } = await r.json().catch(() => ({}))
+    throw Object.assign(new Error(`The server could not load ${path} (${r.status}${reference ? `, reference ${reference}` : ''})`), reference && { digest: `REF-${reference}` })
+  }
   return r.json()
 }
 
