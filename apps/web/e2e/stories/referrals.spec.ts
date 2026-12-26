@@ -110,7 +110,7 @@ test('US-060 and US-067 a second registration of the same customer is checked, a
   await lead(first, 'business-suite', company)
   const { page } = await opened(browser)
   await register(page, company)
-  await expect(page.getByText(/Lead registered|already|check/i).first()).toBeVisible()
+  await expect(page.getByText('Lead registered.').first()).toBeVisible()
   await page.goto('/partner/leads')
   await expect(item(page, company)).toContainText(/Being checked|Under review|Rejected/)
   const own = await enter(browser, first.email)

@@ -45,6 +45,7 @@ test('US-002 the email address is confirmed by a link', async ({ browser }) => {
   await say(page, 'Confirm your email address')
   await page.goto(linkIn(await mailWith(email, 'verify'), 'verify'))
   await page.getByRole('button', { name: 'Confirm email address' }).click()
+  await expect(page).not.toHaveURL(/verify/) // confirmed, and sent on
   await page.goto('/partner')
   await expect(page.getByText('Confirm your email address')).toBeHidden()
 })
@@ -177,8 +178,9 @@ test('US-015 several contacts are kept for different matters', async ({ browser 
   const { email } = await newPartner({ accountType: 'organization' }), page = await enter(browser, email)
   await page.goto('/partner/account')
   for (const [name, mail] of [['Farah Accounts', unique('money')], ['Tanim Operations', unique('ops')]] as const) {
-    await page.getByText('Add a contact', { exact: true }).click()
     const panel = page.locator('details.panel[open]')
+    await expect(panel).toHaveCount(0) // the panel of the contact before has closed
+    await page.getByText('Add a contact', { exact: true }).click()
     await panel.getByLabel('Name').fill(name)
     await panel.getByLabel('Email').fill(mail)
     await panel.getByRole('button').last().click()
