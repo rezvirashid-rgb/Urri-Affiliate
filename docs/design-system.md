@@ -61,4 +61,4 @@ Short sentences in the active voice. A button names what it does ("Request withd
 
 ## Checks
 
-The browser tests open every page each role can reach, at 375, 768 and 1440 pixels, and fail on sideways scrolling or a WCAG 2.1 AA fault found by axe. Keyboard use of side panels has its own test.
+The browser tests open every page each role can reach, at 375, 768, 1024 and 1440 pixels, and fail on sideways scrolling or a WCAG 2.2 AA fault found by axe. Keyboard use of side panels has its own test.

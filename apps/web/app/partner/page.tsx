@@ -51,7 +51,7 @@ function Board({ month, money, referrals }: { month: Row; money: boolean; referr
 /** The platform's notices in one place. One put away stays below, and can be brought back. */
 function Notices({ items }: { items: Row[] }) {
   if (items.length === 0) return null
-  const list = (dismissed: boolean) => <ul className="notices">{items.filter((a) => a.dismissed === dismissed).map((a) => <li key={a.id}><div><strong>{a.title}</strong><p className="pre">{a.body}</p></div>
+  const list = (dismissed: boolean) => <ul className="notices">{items.filter((a) => a.dismissed === dismissed).map((a) => <li key={a.id}><div><h3>{a.title}</h3><p className="pre">{a.body}</p></div>
     <Form to={{ path: `/partner/announcements/${a.id}/dismiss` }} submit={dismissed ? 'Bring back' : 'Dismiss'} quiet className="inline"><input type="hidden" name="on:bool" value={String(!dismissed)} /></Form></li>)}</ul>
   const away = items.filter((a) => a.dismissed).length
   return <section><h2>Notices</h2>{away < items.length && list(false)}{away > 0 && <details className="open"><summary>Dismissed notices ({away})</summary><div>{list(true)}</div></details>}</section>

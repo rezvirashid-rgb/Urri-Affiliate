@@ -89,7 +89,7 @@ test('US-190 a second organization claiming the same customer is stopped for a c
   const [{ conflict_level: level }] = await sql(`SELECT conflict_level FROM core.leads WHERE id = $1`, [two.id])
   expect(level).not.toBe('none')
   const page = await at(browser, second.email, '/partner/leads')
-  await expect(page.getByText('Under review').first()).toBeVisible()
+  await expect(page.locator('.review').getByText('Under review').first()).toBeVisible()
 })
 
 test('US-191, US-193 and US-195 the basis, the payment and the tax are shown', async ({ browser }) => {

@@ -40,13 +40,13 @@ export async function crawl(page: Page, start: string[], secret: boolean, follow
     if (/undefined|\[object Object\]|NaN|Invalid Date/.test(await page.locator('body').innerText())) errors.push(`${path} shows a broken value`)
     if (new URL(page.url()).pathname !== path.split('?')[0]) errors.push(`${path} opened ${page.url()}`)
     for (const a of await page.locator('a[href^="/"]').evaluateAll((all) => all.map((x) => x.getAttribute('href')!))) if (!a.startsWith('/download') && !a.endsWith('/template') && !a.startsWith('/login') && follow(a)) queue.push(a.split('#')[0]!)
-    for (const width of [375, 768, 1440]) {
+    for (const width of [375, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 })
       const wide = await page.evaluate(() => document.documentElement.scrollWidth)
       if (wide > width) errors.push(`${path} is ${wide} wide at ${width}`)
-      // The phone and the computer layouts differ, so both are checked for accessibility (WCAG 2.1 AA).
-      if (width === 768) continue
-      const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      // The phone and the computer layouts differ, so both are checked for accessibility (WCAG 2.2 AA).
+      if (width === 768 || width === 1024) continue
+      const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
       for (const v of violations) errors.push(`${path} at ${width}: ${v.id} ${v.nodes.slice(0, 2).map((n) => n.target.join(' ')).join(' | ')}`)
     }
     await page.setViewportSize({ width: 1360, height: 900 })
