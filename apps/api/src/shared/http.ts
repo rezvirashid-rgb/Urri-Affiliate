@@ -55,7 +55,8 @@ export class AuthGuard implements CanActivate {
     if (token!.startsWith('key_') && (action === 'team' || action === 'account' || action === 'approve')) throw new ForbiddenException('API keys cannot change the team or account')
     // A team member changes only what they can see, so a colleague's referral cannot be reached by its number.
     const reach = actor.kind === 'partner' && req.method !== 'GET' && /^\/(?:partner|account)\/(leads|deals|demos|quotes|prospects|tasks)\/([0-9a-f-]{36})/.exec(req.path)
-    if (reach && !(await this.identity.canSee(actor, reach[1] as 'deals', reach[2]!))) throw new HttpException('Not found', 404)
+    // A finished task is no longer in the partner's view, so putting it back checks for itself whose it was and who finished it.
+    if (reach && !(reach[1] === 'tasks' && req.path.endsWith('/reopen')) && !(await this.identity.canSee(actor, reach[1] as 'deals', reach[2]!))) throw new HttpException('Not found', 404)
     req.actor = actor
     return true
   }
@@ -97,6 +98,9 @@ export const Query = (schema: ZodType) => NestQuery(new ZodPipe(schema))
 /** A long list is read a page at a time, so that nothing is out of reach. */
 export const Paging = z.object({ page: z.coerce.number().int().min(1).max(100_000).catch(1) })
 export const offset = (page: number | undefined, size: number) => ((page ?? 1) - 1) * size
+/** What a list can be searched and narrowed by. */
+export const Listing = Paging.extend({ q: z.string().trim().max(100).catch(''), status: z.string().trim().max(40).catch('') })
+export const like = (q: string | undefined) => `%${(q ?? '').replace(/[\\%_]/g, '\\$&')}%`
 
 // Reusable fields
 export const uuid = z.uuid()

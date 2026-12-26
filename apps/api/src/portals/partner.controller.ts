@@ -1,3 +1,4 @@
+import type { Action } from '@app/domain'
 import { QualificationService } from '../catalogue/qualification.service.ts'
 import { GrowthService } from '../account/growth.service.ts'
 import { OrganizationService } from '../account/organization.service.ts'
@@ -15,7 +16,7 @@ import { CrmService } from '../crm/crm.service.ts'
 import { LeadsService } from '../leads/leads.service.ts'
 import { PipelineService } from '../pipeline/pipeline.service.ts'
 import { type Actor, Clock, Db, must } from '../shared/core.ts'
-import { amount, Audience, bps, Can, country, day, email, Id, Input, Me, optionalText, Query, text, uuid } from '../shared/http.ts'
+import { amount, Audience, bps, Can, country, day, email, Id, Input, Me, optionalText, Query, text, uuid, like } from '../shared/http.ts'
 
 export const Stage = z.object({ to: text(60), evidence: z.record(z.string(), z.string().max(2000)).default({}), exceptionReason: optionalText(500) })
 export const Activity = z.object({ kind: z.enum(['call', 'email', 'whatsapp', 'meeting', 'demo', 'visit', 'proposal', 'feedback', 'negotiation', 'objection', 'note']), summary: text(), nextStep: optionalText(500), occurredAt: z.iso.datetime({ offset: true }).optional() })
@@ -53,6 +54,21 @@ export class PartnerController {
   @Post('leads/sheet') @Can('leads') @HttpCode(200) leadSheet(@Me() me: Actor, @Input(z.object({ sheet: z.string().min(1, 'Choose a file or paste the cells').max(200_000, 'The sheet is too large'), submit: z.boolean().default(false) })) b: { sheet: string; submit: boolean }) {
     return this.organization.leadSheet(me, b.sheet, b.submit, (row) => { const r = Lead.safeParse(row); return r.success ? { data: r.data, errors: [] } : { errors: r.error.issues.filter((i) => i.path[0] !== 'productId').map((i) => `${i.path.join(' ')}: ${i.message}`) } })
   }
+  /**
+   * Only the partner views are read, so nothing of another partner's can be found, and no supplier's name
+   * except where the product is sold under it. Each kind is left out for a role that cannot open it.
+   */
+  @Get('search') search(@Me() me: Actor, @Query(z.object({ q: z.string().trim().max(100).catch('') })) { q }: { q: string }) {
+    if (q.length < 2) return { results: [] }
+    const may = (what: Action) => !!me.can?.includes(what), match = like(q)
+    return this.read(me, async (tx) => ({ results: [
+      ...(may('catalogue') ? await tx.rows(`SELECT 'Product' AS what, '/partner/products/' || slug AS path, name AS title, brand_name AS about FROM partner_api.products WHERE concat_ws(' ', name, brand_name) ILIKE $1 ORDER BY name LIMIT 8`, [match]) : []),
+      ...(may('referrals') ? await tx.rows(`SELECT 'Referral' AS what, '/partner/leads/' || id AS path, company_name AS title, concat_ws(', ', ref, product_name) AS about FROM partner_api.leads WHERE concat_ws(' ', company_name, ref, contact_name) ILIKE $1 ORDER BY submitted_at DESC LIMIT 8`, [match]) : []),
+      ...(may('referrals') ? await tx.rows(`SELECT 'Deal' AS what, '/partner/deals/' || id AS path, customer_name AS title, concat_ws(', ', ref, product_name) AS about FROM partner_api.deals WHERE concat_ws(' ', customer_name, ref, product_name) ILIKE $1 ORDER BY created_at DESC LIMIT 8`, [match]) : []),
+      ...(may('leads') ? await tx.rows(`SELECT 'Business you know' AS what, '/partner/customers/' || id AS path, name AS title, industry AS about FROM partner_api.prospects WHERE concat_ws(' ', name, industry) ILIKE $1 ORDER BY name LIMIT 8`, [match]) : []),
+    ] }))
+  }
+
   @Get('home') async home(@Me() me: Actor, @Query(z.object({ from: z.iso.date().optional(), to: z.iso.date().optional() })) q: { from?: string; to?: string }) {
     const announcements = await this.organization.current(me.orgId, me.userId)
     const money = !!me.can?.includes('money'), now = this.clock.now(), m = monthToDate(now), [before90] = periodBefore(addDays(now, -90), now)
@@ -66,6 +82,7 @@ export class PartnerController {
       },
       announcements, incidents: await this.growth.recentIncidents(),
       tasks: await tx.rows(`SELECT * FROM partner_api.tasks ORDER BY due_at`),
+      done: await this.db.system((s) => s.rows(`SELECT id, title, done_at FROM core.tasks WHERE status = 'done' AND done_by = $1 AND done_at > now() - interval '1 day' AND org_id = $2 ORDER BY done_at DESC LIMIT 20`, [me.userId, me.orgId])),
       counts: await tx.row(`SELECT (SELECT count(*)::int FROM partner_api.leads WHERE status IN ('submitted', 'info_requested')) AS open_leads, (SELECT count(*)::int FROM partner_api.deals WHERE stage_type NOT IN ('won', 'lost')) AS active_deals,
         (SELECT count(*)::int FROM partner_api.deals WHERE stage_type = 'won') AS won_deals, (SELECT count(*)::int FROM partner_api.products WHERE partnership_status = 'approved') AS products`),
       earnings: await this.totals(tx, q),

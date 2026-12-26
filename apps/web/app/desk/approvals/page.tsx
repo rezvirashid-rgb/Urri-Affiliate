@@ -1,9 +1,11 @@
 import Link from 'next/link'
 import { countryName, day, Empty, Head, Status } from '@/components/ui.tsx'
 import { Field, Form, Open } from '@/components/form.tsx'
+import { active, Filters, matches, nothing } from '@/components/filters.tsx'
 import { load, me, type Row } from '@/lib/api.ts'
 
-export default async function Approvals() {
+export default async function Approvals({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const params = await searchParams, choices = [{ name: 'status', label: 'State', options: [['pending', 'To review'], ['active', 'Active'], ['suspended', 'Suspended']] as Array<[string, string]> }], on = active(params, choices)
   const [{ organizations, partnerships, conversions, changes }, { transfers }] = await Promise.all([load('/desk/approvals'), load('/desk/transfers')])
   const user = (await me())!
   const reason = <Field label="Reason" wide><input name="reason" required /></Field>
@@ -28,7 +30,8 @@ export default async function Approvals() {
       <div className="title"><h3>{t.user_name}</h3><small>From {t.from_name} to {t.to_name}, {t.email}</small></div><p>{t.reason}</p>
       <div className="inline"><Form to={{ path: `/desk/transfers/${t.id}`, done: 'Moved' }} submit={`Move ${t.user_name}`} confirm="Move this person now? Check the contracts first."><input type="hidden" name="approve:bool" value="true" /></Form>
         <Open label="Decline"><Form to={{ path: `/desk/transfers/${t.id}`, done: 'Declined' }} submit="Send decision" quiet><input type="hidden" name="approve:bool" value="false" /><Field label="Reason" wide><input name="note" required /></Field></Form></Open></div></li>)}</ul></section>}
-    <section><h2>Partner accounts</h2><ul className="review">{organizations.map((o: Row) => <li key={o.id}>
+    <section><h2>Partner accounts</h2><Filters path="/desk/approvals" on={on} choices={choices} search="Account name" />
+      {Object.keys(on).length > 0 && !organizations.some((o: Row) => matches(on.q, o.name) && (!on.status || o.status === on.status)) && <Empty>{nothing(on, '/desk/approvals', '')}</Empty>}<ul className="review">{organizations.filter((o: Row) => matches(on.q, o.name) && (!on.status || o.status === on.status)).map((o: Row) => <li key={o.id}>
       <div className="title"><h3><Link href={`/desk/organizations/${o.id}`}>{o.name}</Link></h3><Status v={o.status} label={o.status === 'pending' ? 'To review' : undefined} /><small>{countryName(o.country)}, {o.contact}, {o.email}</small></div>
       {o.same_name && <p className="notice">Same legal name as {o.same_name}. Check that this is not a second account.</p>}{o.ownership === 'pending' && <p><Link href={`/desk/organizations/${o.id}`}>Ownership to approve</Link></p>}{o.about && <p>{o.about}</p>}{o.verification === 'submitted' && <p><Link href={`/desk/organizations/${o.id}`}>Identity documents to check</Link></p>}
       {o.status !== 'active' ? <div className="inline"><Form to={{ path: `/desk/organizations/${o.id}/approve` }} submit="Approve account" /></div> : <Open label="Suspend account"><Form to={{ path: `/desk/organizations/${o.id}/suspend` }} submit="Suspend account" danger>{reason}</Form></Open>}

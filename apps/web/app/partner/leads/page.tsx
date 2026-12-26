@@ -1,17 +1,22 @@
 import Link from 'next/link'
 import { Field, Form, Open } from '@/components/form.tsx'
 import { day, Empty, Head, Money, Status } from '@/components/ui.tsx'
+import { active, Filters, matches, nothing } from '@/components/filters.tsx'
 import { load, me, type Row } from '@/lib/api.ts'
 
 const WAITING: Record<string, string> = { documents: 'Waiting for details or documents from you or your customer', provider: 'Waiting for supplier confirmation', checking: 'Being checked by us' }
-export default async function Leads() {
-  const [leads, user] = await Promise.all([load<Row[]>('/partner/leads'), me()])
+export default async function Leads({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
+  const [params, leads, user] = await Promise.all([searchParams, load<Row[]>('/partner/leads'), me()])
+  const choices = [{ name: 'status', label: 'Status', options: [['submitted', 'Under review'], ['info_requested', 'Information asked'], ['accepted', 'Accepted'], ['rejected', 'Rejected'], ['expired', 'Expired']] as Array<[string, string]> }], on = active(params, choices)
+  const shown = leads.filter((l) => matches(on.q, l.company_name, l.ref, l.contact_name, l.product_name) && (!on.status || l.status === on.status))
   const moves = user!.accountType === 'organization' && user!.can.includes('leads') && (user!.can.includes('team') || user!.role === 'leader')
   const { members = [] } = moves ? await load('/account/team') : {}
   return <><Head title="Leads">Register a lead from the page of a product you sell.</Head>
     {user!.can.includes('leads') && <p className="moves"><Link href="/partner/leads/upload">Upload many referrals from a file</Link></p>}
+    {leads.length > 0 && <Filters path="/partner/leads" on={on} choices={choices} search="Company, contact or product" />}
+    {leads.length > 0 && shown.length === 0 && <Empty>{nothing(on, '/partner/leads', '')}</Empty>}
     {leads.length === 0 ? <Empty>No leads yet.{user!.can.includes('leads') && <> <Link href="/partner/products">Choose a product</Link> and introduce your first customer.</>}</Empty> :
-      <ul className="review">{leads.map((l) => <li key={l.id}>
+      <ul className="review">{shown.map((l) => <li key={l.id}>
         <div className="title"><h2>{l.company_name}</h2><Status v={l.status} label={l.status === 'submitted' ? 'Under review' : undefined} /><small>{l.ref}, {l.product_name}, {day(l.submitted_at)}</small></div>
         <p>{l.requirement}</p>
         <p><small>Contact: {[l.contact_name, l.contact_email, l.contact_phone].filter(Boolean).join(', ')}</small></p>

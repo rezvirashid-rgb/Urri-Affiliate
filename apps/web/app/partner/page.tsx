@@ -9,7 +9,7 @@ import { Field, Form } from '@/components/form.tsx'
 
 export default async function Today({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const q = await searchParams, dates = rangeQuery(q)
-  const [{ tasks, counts, earnings, events, announcements, incidents, month }, user, late, checklist] = await Promise.all([load(`/partner/home${dates && `?${dates}`}`), me().then((u) => u!), load('/partner/assignments'), load<Row[]>('/account/checklist')])
+  const [{ tasks, done, counts, earnings, events, announcements, incidents, month }, user, late, checklist] = await Promise.all([load(`/partner/home${dates && `?${dates}`}`), me().then((u) => u!), load('/partner/assignments'), load<Row[]>('/account/checklist')])
   const t = await translator(), sells = user.can.includes('leads'), goal = sells ? await load('/insights/target') : null
   const idle: Row[] = user.can.includes('insights') ? (await load('/insights')).next : []
   const monthName = (m: string) => new Date(m).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
@@ -21,7 +21,7 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
     <Notices items={announcements} />
     {checklist.some((c: Row) => !c.done) && <Start steps={checklist} />}
     <div className="split">
-      <div><section><h2>{t('To do')}</h2><Todo tasks={tasks} base="/account/tasks" hrefOf={(t) => (t.opportunity_id ? `/partner/deals/${t.opportunity_id}` : t.kind === 'add_payout_account' ? '/partner/account' : t.prospect_id ? `/partner/customers/${t.prospect_id}` : '/partner/leads')} /></section>
+      <div><section><h2>{t('To do')}</h2><Todo tasks={tasks} done={done} base="/account/tasks" hrefOf={(t) => (t.opportunity_id ? `/partner/deals/${t.opportunity_id}` : t.kind === 'add_payout_account' ? '/partner/account' : t.prospect_id ? `/partner/customers/${t.prospect_id}` : '/partner/leads')} /></section>
         {idle.length > 0 && <section><h2>Deals to move forward</h2><ul className="todo">{idle.slice(0, 5).map((n) => <li key={n.id}><Link href={`/partner/deals/${n.id}`}>{n.customer_name}</Link><small>No activity for {n.idle} days</small></li>)}</ul></section>}
         {user.can.includes('money') && <section><h2>{t('Your money')}</h2><RangeForm from={q.from} to={q.to} />{dates && <p><small>Earned in these dates. <Link href={`/partner/insights/reconciliation?${dates}`}>Money reconciliation for the same dates</Link></small></p>}<Totals rows={earnings} /></section>}</div>
       <div>{goal && <section><h2>{t('Your target this month')}</h2>

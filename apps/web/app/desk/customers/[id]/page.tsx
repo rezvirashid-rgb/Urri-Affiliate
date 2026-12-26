@@ -12,7 +12,7 @@ export default async function Customer({ params }: { params: Promise<{ id: strin
   const [p, kinds] = await Promise.all([load(`/desk/customers/${id}`), freeTimes()]), { customer: c } = p, manager = p.team.find((u: Row) => u.id === c.manager_id)
   const buying = p.orders.filter((o: Row) => o.status === 'active'), main = p.deals.find((d: Row) => d.id === buying[0]?.opportunity_id) ?? p.deals[0]
   const often = OFTEN.some(([k]) => k === String(c.check_in_days ?? '')) ? OFTEN : [...OFTEN, [String(c.check_in_days), `Every ${c.check_in_days} days`] as [string, string]]
-  return <><Head title={c.name}>{[countryName(c.country), c.domain, p.accounts.length > 0 && `has an account since ${day(p.accounts[0].created_at)}`].filter(Boolean).join(', ')}</Head>
+  return <><Head crumbs={[['Customers', '/desk/customers']]} title={c.name}>{[countryName(c.country), c.domain, p.accounts.length > 0 && `has an account since ${day(p.accounts[0].created_at)}`].filter(Boolean).join(', ')}</Head>
     {p.totals.length > 0 && <div className="totals">{p.totals.map((t: Row) => <dl key={t.currency}><div className="main"><dt>You kept</dt><dd><Money v={t.profit} c={t.currency} /></dd></div><div><dt>Paid by the customer, before tax</dt><dd><Money v={(BigInt(t.price) - BigInt(t.refund)).toString()} c={t.currency} /></dd></div><div><dt>Suppliers</dt><dd><Money v={(-BigInt(t.cost)).toString()} c={t.currency} /></dd></div><div><dt>Partners</dt><dd><Money v={(-BigInt(t.commission)).toString()} c={t.currency} /></dd></div><div><dt>Payment fees</dt><dd><Money v={(-BigInt(t.fee)).toString()} c={t.currency} /></dd></div></dl>)}</div>}
     {p.totals.length > 0 && <p><Link href={`/desk/sales?customer=${c.id}`}>Every payment of this customer</Link></p>}
     <div className="split"><div>

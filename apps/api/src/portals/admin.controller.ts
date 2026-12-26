@@ -11,7 +11,7 @@ import { ListingService } from '../catalogue/listing.service.ts'
 import { FilesService } from '../files/files.service.ts'
 import { IdentityService } from '../identity/identity.service.ts'
 import { type Actor, Db, must, RuleError, notify, recordEvent } from '../shared/core.ts'
-import { amount, Audience, bps, country, currency, email, Id, Input, Me, offset, Paging, optionalText, Query, Roles, text, uuid } from '../shared/http.ts'
+import { amount, Audience, bps, country, currency, email, Id, Input, Me, offset, like, Listing, Paging, optionalText, Query, Roles, text, uuid } from '../shared/http.ts'
 import { SweepService } from '../sweep.service.ts'
 import { TicketsService } from '../support/tickets.service.ts'
 
@@ -63,10 +63,10 @@ export class AdminController {
   @Post('payout-accounts/:id/reveal') @Roles('finance') @HttpCode(200) reveal(@Me() me: Actor, @Id() id: string) { return this.accounts.revealPayoutAccount(me, id) }
 
   // Support, disputes and appeals
-  @Get('tickets') ticketList(@Query(z.object({ status: z.enum(['open', 'resolved']).catch('open'), page: Paging.shape.page })) q: { status: string; page?: number }) {
+  @Get('tickets') ticketList(@Query(z.object({ status: z.enum(['open', 'resolved']).catch('open'), page: Paging.shape.page, q: Listing.shape.q })) q: { status: string; page?: number; q?: string }) {
     return this.read(async (tx) => ({
       tickets: await tx.rows(`SELECT t.id, t.ref, t.kind, t.subject, t.priority, t.status, t.opened_by, t.due_at, t.created_at, t.resolved_at, coalesce(o.name, c.name) AS opener, a.name AS assignee, d.ref AS deal_ref FROM core.tickets t LEFT JOIN core.organizations o ON o.id = t.org_id LEFT JOIN core.customers c ON c.id = t.customer_id LEFT JOIN core.users a ON a.id = t.assignee_id LEFT JOIN core.opportunities d ON d.id = t.opportunity_id
-        WHERE (t.status = 'resolved') = ($1 = 'resolved') ORDER BY t.priority = 'high' DESC, t.due_at, t.id LIMIT 200 OFFSET $2`, [q.status, offset(q.page, 200)]),
+        WHERE (t.status = 'resolved') = ($1 = 'resolved') AND concat_ws(' ', t.subject, t.ref, o.name, c.name, d.ref) ILIKE $3 ORDER BY t.priority = 'high' DESC, t.due_at, t.id LIMIT 200 OFFSET $2`, [q.status, offset(q.page, 200), like(q.q)]),
       held: await tx.rows(`SELECT m.id, m.ticket_id, m.sender_kind, m.body, m.created_at, t.ref, o.name AS sender_org FROM core.ticket_messages m JOIN core.tickets t ON t.id = m.ticket_id LEFT JOIN core.organizations o ON o.id = m.org_id WHERE m.status = 'held' ORDER BY m.created_at`),
       files: await tx.rows(`SELECT f.id, f.label, f.purpose, f.mime, f.size, f.visible_to, f.created_at, o.name AS org_name, d.id AS deal_id, d.ref AS deal_ref, p.brand_mode FROM core.files f JOIN core.opportunities d ON d.id = f.opportunity_id JOIN core.products p ON p.id = d.product_id LEFT JOIN core.organizations o ON o.id = f.org_id WHERE f.status = 'held' ORDER BY f.created_at`),
     }))
@@ -92,6 +92,7 @@ export class AdminController {
   // Work of the desk itself
   @Post('tasks') @HttpCode(204) addTask(@Me() me: Actor, @Input(Task) b: z.infer<typeof Task>) { return this.accounts.addTask(me, b) }
   @Post('tasks/:id/done') @HttpCode(204) done(@Me() me: Actor, @Id() id: string, @Input(Done) b: z.infer<typeof Done>) { return this.accounts.finishTask(me, id, b.evidence) }
+  @Post('tasks/:id/reopen') @HttpCode(204) reopenTask(@Me() me: Actor, @Id() id: string) { return this.accounts.reopenTask(me, id) }
   @Post('deals/:id/comments') @HttpCode(204) comment(@Me() me: Actor, @Id() id: string, @Input(z.object({ body: text(5000) })) b: { body: string }) { return this.accounts.addComment(me, id, b.body) }
   private team(tx: Tx) { return tx.rows(`SELECT u.id, u.name, u.email, m.role, m.joined_at FROM core.memberships m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id WHERE o.kind = 'platform' ORDER BY u.name`) }
 

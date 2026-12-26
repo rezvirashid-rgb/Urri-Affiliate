@@ -11,7 +11,7 @@ export default async function Product({ params }: { params: Promise<{ id: string
   const { offers } = await load('/desk/products')
   const base = `/desk/products/${p.id}`, d = p.details, all = organizations.filter((o: Row) => o.kind === 'partner' && o.status === 'active')
   const featured = p.featured_until && new Date(p.featured_until) > new Date()
-  return <><Head title={p.name}>{p.brand_mode === 'platform' ? 'Sold under our own brand.' : 'Sold under its original brand.'} Bought from <Link href={`/desk/suppliers/${p.supplier_id}`}>{p.supplier_name}</Link>{p.pricing_model === 'net' && ` for ${amountOf(p.net_price_minor, p.currency)}`}, which only your team can see.</Head>
+  return <><Head crumbs={[['Products', '/desk/products']]} title={p.name}>{p.brand_mode === 'platform' ? 'Sold under our own brand.' : 'Sold under its original brand.'} Bought from <Link href={`/desk/suppliers/${p.supplier_id}`}>{p.supplier_name}</Link>{p.pricing_model === 'net' && ` for ${amountOf(p.net_price_minor, p.currency)}`}, which only your team can see.</Head>
     <p><Status v={p.status} /> {amountOf(p.price_minor, p.currency)} {billing(p.billing)}. Price, commission and publishing are under <Link href="/desk/products">Products</Link>.</p>
     <div className="split"><div>
       <section><h2>Product page</h2><Form to={{ method: 'PUT', path: base, done: 'Product page saved' }} submit="Save product page">

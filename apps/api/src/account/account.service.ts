@@ -228,6 +228,14 @@ export class AccountService {
     })
   }
 
+  /** A task marked done by mistake is put back. Only by the person who marked it, and only the same day. */
+  async reopenTask(me: Actor, id: string): Promise<void> {
+    await this.db.system(async (tx) => {
+      await must(tx.row(`UPDATE core.tasks SET status = 'open', done_by = NULL, done_at = NULL, evidence = NULL
+        WHERE id = $1 AND org_id IS NOT DISTINCT FROM $2 AND status = 'done' AND done_by = $3 AND done_at > now() - interval '1 day' RETURNING id`, [id, me.kind === 'platform' ? null : me.orgId, me.userId]), 'Task')
+    })
+  }
+
   async addComment(me: Actor, dealId: string, body: string): Promise<void> {
     if (me.kind !== 'platform') await must(this.db.run({ as: me.kind, orgId: me.orgId, userId: me.userId }, (tx) => tx.row(`SELECT id FROM ${me.kind}_api.deals WHERE id = $1`, [dealId])), 'Deal')
     await this.db.system(async (tx) => {

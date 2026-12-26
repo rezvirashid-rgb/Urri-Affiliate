@@ -10,7 +10,7 @@ export default async function Attribution({ params }: { params: Promise<{ id: st
   const [records, history] = await Promise.all([load<Row[]>(`/partner/attributions/${id}`), load<Row[]>(`/partner/leads/${id}/history`)])
   const first = records[0]
   if (!first) notFound()
-  return <><Head title={`Referral ${first.lead_ref}`}>{first.customer_name}. <Link href="/partner/leads">Back to leads</Link></Head>
+  return <><Head crumbs={[['Leads', '/partner/leads']]} title={`Referral ${first.lead_ref}`}>{first.customer_name}. <Link href="/partner/leads">Back to leads</Link></Head>
     <section><h2>History</h2><ol className="notes">{history.map((h) => <li key={`${h.at}${h.summary}`}><small>{moment(h.at)}</small> {h.summary}</li>)}</ol></section>
     {records.map((a, i) => <section key={a.id}><h2>{i === 0 ? 'Attribution record' : 'Correction'}</h2>{a.reason && <p>{a.reason}</p>}
       <DealFacts rows={[['Referral', a.lead_ref], ['Product', `${a.product_name} (${a.product_code})`], ['Campaign', a.campaign ?? 'None'], ['Referral partner', `${a.partner_name} (${a.partner_ref})`], ['Member', a.member_name ?? 'The organization'], ['Team', a.team_name ?? 'None'],

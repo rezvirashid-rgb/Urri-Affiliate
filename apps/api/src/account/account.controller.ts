@@ -146,6 +146,7 @@ export class AccountController {
   @Get('tasks') tasks(@Me() me: Actor) { return this.read(me, async (tx, api) => ({ tasks: await tx.rows(`SELECT t.*, d.customer_name FROM ${api}.tasks t LEFT JOIN ${api}.deals d ON d.id = t.opportunity_id ORDER BY t.due_at`), team: await tx.rows(`SELECT id, name FROM ${api}.team ORDER BY name`) })) }
   @Post('tasks') @HttpCode(204) addTask(@Me() me: Actor, @Input(Task) b: z.infer<typeof Task>) { return this.accounts.addTask(me, b) }
   @Post('tasks/:id/done') @HttpCode(204) done(@Me() me: Actor, @Id() id: string, @Input(Done) b: z.infer<typeof Done>) { return this.accounts.finishTask(me, id, b.evidence) }
+  @Post('tasks/:id/reopen') @HttpCode(204) reopenTask(@Me() me: Actor, @Id() id: string) { return this.accounts.reopenTask(me, id) }
   @Post('deals/:id/comments') @Can('deals') @HttpCode(204) comment(@Me() me: Actor, @Id() id: string, @Input(z.object({ body: text(5000) })) b: { body: string }) { return this.accounts.addComment(me, id, b.body) }
 
   @Get('tickets') ticketList(@Me() me: Actor) { return this.read(me, (tx, api) => tx.rows(`SELECT * FROM ${api}.tickets ORDER BY status = 'resolved', created_at DESC LIMIT 200`)) }

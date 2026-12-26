@@ -4,6 +4,50 @@
  * The wording still needs a native speaker's check.
  */
 const LINES = `
+Commission earned this month|এ মাসে অর্জিত কমিশন
+Ready to be paid to you|আপনাকে দেওয়ার জন্য প্রস্তুত
+Referrals this month|এ মাসের রেফারেল
+Won from referrals|রেফারেল থেকে বিক্রি
+Past its refund period, waiting for a payout.|রিফান্ডের সময় শেষ, পরিশোধের অপেক্ষায়।
+Past its refund period, waiting for a payout. A minus amount is taken from your next payout.|রিফান্ডের সময় শেষ, পরিশোধের অপেক্ষায়। ঋণাত্মক পরিমাণ পরের পরিশোধ থেকে কাটা হবে।
+None yet|এখনও নেই
+by this day last month|গত মাসের এই দিন পর্যন্ত
+Same as by this day last month|গত মাসের এই দিন পর্যন্ত যা ছিল তাই
+Nothing by this day last month|গত মাসের এই দিন পর্যন্ত কিছু ছিল না
+{}% more than by this day last month|গত মাসের এই দিন পর্যন্ত যা ছিল তার চেয়ে {}% বেশি
+{}% less than by this day last month|গত মাসের এই দিন পর্যন্ত যা ছিল তার চেয়ে {}% কম
+Notices|নোটিশ
+Dismiss|সরিয়ে রাখুন
+Bring back|ফিরিয়ে আনুন
+Dismissed notices ({})|সরিয়ে রাখা নোটিশ ({})
+{} of {} done|{}টি সম্পন্ন, মোট {}টি
+Show what is done|সম্পন্নগুলো দেখুন
+Deals to move forward|যেসব ডিল এগিয়ে নিতে হবে
+No activity for {} days|{} দিন কোনো কাজ হয়নি
+Done today ({})|আজ সম্পন্ন ({})
+Put back|আবার ফিরিয়ে দিন
+Clear filters|ফিল্টার মুছুন
+Filters in use|চালু ফিল্টার
+Nothing matches these filters.|এই ফিল্টারে কিছু মেলেনি।
+Try again|আবার চেষ্টা করুন
+Next|পরের কাজ
+Search your records|আপনার তথ্যে খুঁজুন
+State|অবস্থা
+Company, contact or product|প্রতিষ্ঠান, যোগাযোগকারী বা পণ্য
+Customer or product|গ্রাহক বা পণ্য
+Company, industry or product|প্রতিষ্ঠান, খাত বা পণ্য
+Product or supplier|পণ্য বা সরবরাহকারী
+Lost|হাতছাড়া
+Posts and flyers|পোস্ট ও ফ্লায়ার
+Name or number|নাম বা নম্বর
+Nothing of yours matches.|আপনার কোনো তথ্য মেলেনি।
+Type at least two letters.|অন্তত দুটি অক্ষর লিখুন।
+Your products, referrals, deals and customers.|আপনার পণ্য, রেফারেল, ডিল ও গ্রাহক।
+Business you know|আপনার পরিচিত প্রতিষ্ঠান
+Information asked|তথ্য চাওয়া হয়েছে
+Rejected|প্রত্যাখ্যাত
+Expired|মেয়াদোত্তীর্ণ
+Nothing planned|কিছু ঠিক করা নেই
 Add an add-on|অ্যাড-অন যোগ করুন
 Add-on|অ্যাড-অন
 How many|কতটি

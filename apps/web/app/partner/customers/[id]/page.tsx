@@ -13,7 +13,7 @@ function Contact({ c }: { c?: Row }) {
 export default async function Customer({ params }: { params: Promise<{ id: string }> }) {
   const { prospect: p, contacts, leads, tasks, products, team, conversations } = await load(`/partner/prospects/${encodeURIComponent((await params).id)}`)
   const base = `/partner/prospects/${p.id}`
-  return <><Head title={p.name}>{[countryName(p.country), p.city, p.industry, p.size].filter(Boolean).join(', ')}</Head>
+  return <><Head crumbs={[['Customers', '/partner/customers']]} title={p.name}>{[countryName(p.country), p.city, p.industry, p.size].filter(Boolean).join(', ')}</Head>
     <Form to={{ method: 'PUT', path: `${base}/status`, done: 'Saved' }} submit="Save status" quiet><Field label="Status"><select name="status" defaultValue={p.status}><Choices from={PROSPECT} /></select></Field></Form>
     <div className="split"><div>
       <section><h2>People</h2>{contacts.length === 0 ? <Empty>Nobody yet.</Empty> : <ul className="review">{contacts.map((c: Row) => <li key={c.id}><div className="title"><h3>{c.name}</h3><small>{[c.title, ROLES.find(([k]) => k !== 'unknown' && k === c.buying_role)?.[1]].filter(Boolean).join(', ')}</small></div>

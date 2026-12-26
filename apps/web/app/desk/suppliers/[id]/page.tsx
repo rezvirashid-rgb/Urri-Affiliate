@@ -7,7 +7,7 @@ import { load, me, type Row } from '@/lib/api.ts'
 export default async function Supplier({ params }: { params: Promise<{ id: string }> }) {
   const [x, { categories }, user] = await Promise.all([load(`/desk/suppliers/${encodeURIComponent((await params).id)}`), load('/desk/products'), me()])
   const { supplier: s, offers, purchases, payouts, accounts, files, events } = x, base = `/desk/suppliers/${s.id}`, money = user!.role === 'admin' || user!.role === 'finance'
-  return <><Head title={s.name}>{`${countryName(s.country)}, ${s.ref}. Only your team can see this.`}</Head>
+  return <><Head crumbs={[['Suppliers', '/desk/suppliers']]} title={s.name}>{`${countryName(s.country)}, ${s.ref}. Only your team can see this.`}</Head>
     {s.status !== 'active' && <p className="notice">Stopped. You cannot add new products from this supplier.</p>}
     <div className="totals"><dl>
       <div className="main"><dt>You owe</dt><dd><Sum money={s.money} of={['waiting', 'payable', 'held']} /></dd></div>

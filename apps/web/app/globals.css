@@ -365,3 +365,22 @@ progress { width: 100%; height: 0.5rem; accent-color: var(--brand); }
 .chips a[aria-current] { background: var(--brand); color: #fff; }
 section.kpi > div + div { margin-top: var(--space-2); }
 .presets { margin-bottom: var(--space-3); }
+
+/* Search and filters */
+.filter-bar { display: grid; gap: var(--space-3); }
+.filter-bar .chips { list-style: none; margin: 0; padding: 0; }
+.chips li { display: flex; }
+
+/* The less frequent actions of a row, folded under More. */
+.moves .open.more[open] > div { padding: var(--space-2) var(--space-4); border-left: 2px solid var(--rule); }
+
+/* Where a record stands */
+.page dl.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--space-3) var(--space-5); margin: 0; background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius-card); padding: var(--space-4); }
+.summary dt { font-size: var(--text-s); color: var(--ink-2); }
+.summary dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Forms: what may be left empty, and what was refused. Fields that must be filled are announced as required. */
+.form .field:has(input:not([required], [type="hidden"], [type="checkbox"], [type="radio"]), textarea:not([required])) > label > span::after { content: " (optional)"; font-weight: 400; color: var(--ink-2); }
+html:lang(bn) .form .field:has(input:not([required], [type="hidden"], [type="checkbox"], [type="radio"]), textarea:not([required])) > label > span::after { content: " (ঐচ্ছিক)"; }
+.field-error { color: var(--bad); font-weight: 600; }
+.form [aria-invalid="true"] { border-color: var(--bad); }

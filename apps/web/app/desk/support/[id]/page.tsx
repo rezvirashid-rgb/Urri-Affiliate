@@ -6,7 +6,7 @@ import { load, type Row } from '@/lib/api.ts'
 
 export default async function Ticket({ params }: { params: Promise<{ id: string }> }) {
   const { ticket: t, messages, team, files } = await load(`/desk/tickets/${encodeURIComponent((await params).id)}`), path = `/desk/tickets/${t.id}`
-  return <><Head title={t.subject}>{`${label(t.kind)} from ${t.opener}, ${t.ref}`}</Head>
+  return <><Head crumbs={[['Support', '/desk/support']]} title={t.subject}>{`${label(t.kind)} from ${t.opener}, ${t.ref}`}</Head>
     <div className="split"><div>{t.resolution && <p className="sealed pre">{t.resolution}</p>}
       <Talk messages={messages.map((m: Row) => ({ ...m, mine: m.sender_kind === 'platform' }))} path={`${path}/messages`}><label className="check wide"><input type="checkbox" name="internal:bool" /><span>Only for our team</span></label></Talk>
       {t.status !== 'resolved' && <Open label="Solve it"><Form to={{ path: `${path}/resolve`, done: 'Solved' }} submit="Mark as solved"><Field label="Decision or answer" hint="The person who asked sees this" wide><textarea name="resolution" rows={3} required /></Field></Form></Open>}</div>

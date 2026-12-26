@@ -1,5 +1,5 @@
 import { Assistant, DealTasks, Demos, Files, People, Private, Quotes, Reach } from '@/components/deal.tsx'
-import { Activities, amountOf, countryName, day, DealFacts, Head, Money, Orders, StageForms, Stars, Status, Table, Terms, Thread, Timeline, Track, Steps } from '@/components/ui.tsx'
+import { Activities, amountOf, countryName, day, DealFacts, Head, Money, Orders, StageForms, Stars, Status, Table, Terms, Thread, Timeline, Track, Steps, Summary } from '@/components/ui.tsx'
 import { load, me, type Row } from '@/lib/api.ts'
 
 export default async function Deal({ params }: { params: Promise<{ id: string }> }) {
@@ -7,7 +7,9 @@ export default async function Deal({ params }: { params: Promise<{ id: string }>
   const { deal: d, events, messages, activities, orders, earnings, demos, quotes, files, comments, consents, tasks, team, offer, options, slots, entitlement: e, steps } = x
   const base = `/partner/deals/${d.id}`, act = user!.can.includes('deals')
   return <>
-    <Head title={d.customer_name}>{`${d.product_name}, ${d.ref}`}</Head>
+    <Head crumbs={[['Deals', '/partner/deals']]} title={d.customer_name}>{`${d.product_name}, ${d.ref}`}</Head>
+    <Summary items={[['Stage', <Status key="s" v={d.stage_type} label={d.workflow.find((s: Row) => s.key === d.stage_key)?.label} />], ['Your share', d.my_share_bps !== null && `${d.my_share_bps / 100}%`],
+      ['Expected value', d.expected_value_minor && <Money v={d.expected_value_minor} c={d.currency} />], ['Next', tasks[0]?.title]]} />
     <Track workflow={d.workflow} at={d.stage_key} />
     {d.sales_control === 'supplier_led' ? <p>Our team moves this deal forward. Use the conversation to help.</p> : act && <StageForms base={base} deal={d} />}
     <div className="split">

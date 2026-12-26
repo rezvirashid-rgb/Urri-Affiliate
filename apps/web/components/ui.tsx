@@ -74,7 +74,7 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   })
   const account = <>
     {kind === 'platform' && <form action="/desk/search" role="search"><input type="search" name="q" aria-label="Search everything" placeholder="Search" minLength={2} required /></form>}
-    {kind === 'partner' && <><TopLink href="/partner/help" label={t('Help')} icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label={t('Account')} icon="settings" />}</>}
+    {kind === 'partner' && <><form action="/partner/search" role="search"><input type="search" name="q" aria-label={t('Search your records')} placeholder={t('Search')} minLength={2} maxLength={100} required /></form><TopLink href="/partner/help" label={t('Help')} icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label={t('Account')} icon="settings" />}</>}
     {kind === 'customer' && <><TopLink href="/my/help" label={t('Help')} icon="help" /><Language /></>}
     {kind === 'platform' && <TopLink href="/desk/guide" label="Help" icon="help" />}
     <TopLink href={`${home}/profile`} label={user.name} icon="account" />
@@ -262,15 +262,17 @@ export function Stars({ v, n }: { v: number | null | undefined; n?: number }) { 
 export const label = (v: string) => v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' ')
 export const Choices = ({ from }: { from: Array<[string, string]> | string[] }) => <>{from.map((o) => { const [v, l] = typeof o === 'string' ? [o, label(o)] : o; return <option key={v} value={v}>{l}</option> })}</>
 
-export function Todo({ tasks, hrefOf, base }: { tasks: Row[]; hrefOf: (t: Row) => string; base?: string }) {
-  if (tasks.length === 0) return <Empty>Nothing is waiting for you.</Empty>
+export function Todo({ tasks, hrefOf, base, done = [] }: { tasks: Row[]; hrefOf: (t: Row) => string; base?: string; done?: Row[] }) {
+  // What was marked done by mistake can be put back the same day.
+  const undo = base && done.length > 0 && <details className="open"><summary>Done today ({done.length})</summary><ul className="todo">{done.map((t) => <li key={t.id}><div>{t.title}</div><div className="inline"><Form to={{ path: `${base}/${t.id}/reopen`, done: 'Put back' }} submit="Put back" quiet /></div></li>)}</ul></details>
+  if (tasks.length === 0) return <><Empty>Nothing is waiting for you.</Empty>{undo}</>
   const list = (part: Row[]) => <ul className="todo">{part.map((t) => {
     const late = new Date(t.due_at) < new Date()
     return <li key={t.id}><div><Link href={hrefOf(t)}>{t.title}</Link>{t.notes && <small className="pre">{t.notes}</small>}</div><div className="inline"><small className={late ? 'late' : ''}>{t.priority === 'high' ? 'Urgent. ' : ''}{late ? 'Was due' : 'Due'} {day(t.due_at)}{t.assignee ? `, ${t.assignee}` : ''}</small>
       {base && (t.manual || ['manual', 'follow_up', 'bypass_check', 'customer_credit', 'overdue_task', 'invite_partner', 'check_in'].includes(t.kind)) && <Form to={{ path: `${base}/${t.id}/done`, done: 'Done' }} submit="Mark done" quiet />}</div></li>
   })}</ul>
   // A busy day can hold hundreds: the most urgent are shown, the rest open on request.
-  return <Fold items={tasks} draw={list} />
+  return <><Fold items={tasks} draw={list} />{undo}</>
 }
 export function Fold<T>({ items, draw, first = 12 }: { items: T[]; draw: (part: T[]) => ReactNode; first?: number }) {
   return <>{draw(items.slice(0, first))}{items.length > first && <details className="rest"><summary>Show {items.length - first} more</summary>{draw(items.slice(first))}</details>}</>
@@ -282,6 +284,12 @@ export function AddTask({ path, team, children }: { path: string; team: Row[]; c
     <Field label="Priority"><select name="priority" defaultValue="normal"><Choices from={['low', 'normal', 'high']} /></select></Field>
     {team.length > 1 && <Field label="For"><select name="assigneeId"><option value="">Me</option>{team.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>}
     <Field label="Notes" wide><textarea name="notes" rows={2} /></Field></Form></Open>
+}
+
+/** Where one record stands, at a glance, above its detail. Anything not known is left out. */
+export async function Summary({ items }: { items: Array<[label: string, value: ReactNode]> }) {
+  const t = await translator()
+  return <dl className="summary">{items.filter(([, v]) => v !== null && v !== undefined && v !== '' && v !== false).map(([k, v]) => <div key={k}><dt>{t(k)}</dt><dd>{v}</dd></div>)}</dl>
 }
 
 export function DealFacts({ rows }: { rows: Array<[string, ReactNode]> }) {

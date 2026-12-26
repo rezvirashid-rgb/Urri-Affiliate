@@ -1,11 +1,13 @@
 import Link from 'next/link'
 import { Field, Form, Open } from '@/components/form.tsx'
 import { CountrySelect, countryName, day, Empty, Head, Money, Status, Older } from '@/components/ui.tsx'
+import { active, Filters, nothing } from '@/components/filters.tsx'
 import { load, type Row } from '@/lib/api.ts'
 
 export default async function Leads({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
-  const page = Math.max(1, Number((await searchParams).page) || 1)
-  const [leads, { products }] = await Promise.all([load<Row[]>(`/desk/leads?page=${page}`), load('/desk/products')])
+  const params = await searchParams, page = Math.max(1, Number(params.page) || 1)
+  const choices = [{ name: 'status', label: 'Status', options: [['submitted', 'To decide'], ['info_requested', 'Information asked'], ['accepted', 'Accepted'], ['rejected', 'Rejected'], ['expired', 'Expired']] as Array<[string, string]> }], on = active(params, choices)
+  const [leads, { products }] = await Promise.all([load<Row[]>(`/desk/leads?${new URLSearchParams({ ...on, page: String(page) })}`), load('/desk/products')])
   const live = products.filter((p: Row) => p.status === 'published')
   return <><Head title="Leads">Businesses your partners want to sell to. Customers you sell to yourself go straight to Deals.</Head>
     {live.length > 0 && <Open label="Add your own customer"><Form to={{ path: '/desk/leads', next: '/desk/:place' }} submit="Open a direct deal">
@@ -14,7 +16,8 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
     {leads.filter((l: Row) => l.status === 'submitted').length > 1 && <Open label="Decide several at once"><Form to={{ path: '/desk/leads/bulk/decision', done: ':done decided, :failed could not be. :why' }} submit="Save decisions">
       <fieldset className="field wide"><legend>Leads to decide</legend>{leads.filter((l: Row) => l.status === 'submitted').map((l: Row) => <label className="check" key={l.id}><input type="checkbox" name="ids:many" value={l.id} />{l.company_name} ({l.ref}){l.conflict_level !== 'none' && ', possible duplicate'}</label>)}</fieldset>
       <Field label="Decision"><select name="decision"><option value="accepted">Accept</option><option value="info_requested">Ask for more information</option><option value="rejected">Reject</option></select></Field><Field label="Message to the partners"><input name="partnerMessage" /></Field></Form></Open>}
-    {leads.length === 0 ? <Empty>No leads yet.</Empty> : <ul className="review">{leads.map((l) => {
+    <Filters path="/desk/leads" on={on} choices={choices} search="Company, contact, partner or product" />
+    {leads.length === 0 ? <Empty>{nothing(on, '/desk/leads', 'No leads yet.')}</Empty> : <ul className="review">{leads.map((l) => {
     const open = l.status === 'submitted' || l.status === 'info_requested'
     return <li key={l.id}>
       <div className="title"><h2>{l.company_name}</h2><Status v={l.status} label={l.status === 'submitted' ? 'To decide' : undefined} /><small>{l.ref}, {l.product_name}, {countryName(l.country)}, {day(l.submitted_at)}</small></div>
@@ -30,5 +33,5 @@ export default async function Leads({ searchParams }: { searchParams: Promise<Re
         <Field label="Decision"><select name="decision"><option value="accepted">Accept</option><option value="info_requested">Ask for more information</option><option value="rejected">Reject</option></select></Field>
         <Field label="Message to the partner"><input name="partnerMessage" /></Field><Field label="Internal note"><input name="internalNote" /></Field></Form>}
     </li>
-  })}</ul>}<Older path="/desk/leads" page={page} count={leads.length} /></>
+  })}</ul>}<Older path="/desk/leads" page={page} count={leads.length} keep={on} /></>
 }

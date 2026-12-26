@@ -21,12 +21,18 @@ export function Form({ children, submit, keep, quiet, danger, className, linkLab
     const panel = ref.current?.closest<HTMLDetailsElement>('details.panel')
     if (panel && !state.link && !state.secret) { panel.open = false; toast(state.done); setTold(state) }
   }, [state, keep])
+  // A refusal that names a field ("price: Required") is also said at that field, which takes the focus.
+  useEffect(() => (ref.current && state.error ? pointAt(ref.current, state.error) : undefined), [state])
+  // Leaving a long form with something typed and not sent asks first. A search box or a two-line form does not.
+  const [typed, setTyped] = useState(false)
+  useEffect(() => { if (state.done) setTyped(false) }, [state])
+  useEffect(() => (typed && ref.current && ref.current.querySelectorAll('input:not([type=hidden]), select, textarea').length >= LONG ? guard() : undefined), [typed])
   /** An answer already said by the message at the bottom is not repeated in the closed panel. */
   const [told, setTold] = useState<FormState>()
   const go = (data: FormData) => startTransition(() => run(data))
   if (closed(rest.to)) return null
   return (
-    <form ref={ref} className={`form ${className ?? ''}`} onSubmit={(e) => { e.preventDefault(); const data = new FormData(e.currentTarget); if (danger) { held.current = data; dialog.current?.showModal() } else go(data) }}>
+    <form ref={ref} className={`form ${className ?? ''}`} onInput={() => setTyped(true)} onSubmit={(e) => { e.preventDefault(); if (pending) return; const data = new FormData(e.currentTarget); if (danger) { held.current = data; dialog.current?.showModal() } else go(data) }}>
       {children}
       {state.needCode && <Field label="Code from your authenticator app" hint="Or one of your backup codes" wide><input name="code" inputMode="text" autoComplete="one-time-code" required autoFocus /></Field>}
       <div className="form-end">
@@ -40,6 +46,37 @@ export function Form({ children, submit, keep, quiet, danger, className, linkLab
         <div className="form-end"><button type="button" className="button danger" onClick={() => { dialog.current?.close(); if (held.current) go(held.current) }}>Yes, {submit.charAt(0).toLowerCase() + submit.slice(1)}</button><button type="button" className="button quiet" onClick={() => dialog.current?.close()}>Go back</button></div></dialog>}
     </form>
   )
+}
+
+const LONG = 5
+/** Marks each named field and puts its reason beside it, until it is changed. Returns how to take that away. */
+function pointAt(form: HTMLFormElement, error: string) {
+  const marks: Array<() => void> = []
+  for (const part of error.replace(/ Reference [0-9a-f]+\.$/, '').split('; ')) {
+    const [, name, reason] = /^([A-Za-z]\w*)(?:\.[\w.]+)?: (.+)$/.exec(part) ?? []
+    const input = name && form.querySelector<HTMLElement>(`[name="${name}"], [name^="${name}:"]`), field = input && input.closest('.field')
+    if (!input || !field) continue
+    const note = Object.assign(document.createElement('small'), { className: 'field-error', textContent: reason, id: `error-${name}-${marks.length}` })
+    field.append(note)
+    input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', note.id)
+    const clear = () => { note.remove(); input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby') }
+    input.addEventListener('input', clear, { once: true })
+    if (!marks.length) input.focus()
+    marks.push(clear)
+  }
+  return () => marks.forEach((clear) => clear())
+}
+
+/** Asks before the page is left, by closing it or by following a link. */
+function guard() {
+  const unload = (e: BeforeUnloadEvent) => e.preventDefault()
+  const follow = (e: MouseEvent) => {
+    const link = (e.target as Element).closest?.('a[href]')
+    if (!link || link.getAttribute('href')!.startsWith('#') || link.getAttribute('target') === '_blank' || link.hasAttribute('download') || e.defaultPrevented) return
+    if (!window.confirm('Leave this page? What you typed has not been saved.')) { e.preventDefault(); e.stopPropagation() }
+  }
+  addEventListener('beforeunload', unload); addEventListener('click', follow, true)
+  return () => { removeEventListener('beforeunload', unload); removeEventListener('click', follow, true) }
 }
 
 export function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {

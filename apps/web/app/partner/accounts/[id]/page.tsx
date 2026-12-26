@@ -7,7 +7,7 @@ import { load, PLATFORM, type Row } from '@/lib/api.ts'
 export default async function Account({ params }: { params: Promise<{ id: string }> }) {
   const id = encodeURIComponent((await params).id), [p, kinds] = await Promise.all([load(`/partner/customers/${id}`), freeTimes()]), { customer: c } = p
   const main = p.orders.find((o: Row) => o.status === 'active')?.opportunity_id ?? p.deals[0].id
-  return <><Head title={c.name}>{[countryName(c.country), c.since && `your customer since ${day(c.since)}`].filter(Boolean).join(', ')}</Head>
+  return <><Head crumbs={[['Customers', '/partner/customers']]} title={c.name}>{[countryName(c.country), c.since && `your customer since ${day(c.since)}`].filter(Boolean).join(', ')}</Head>
     <div className="split"><div>
       <section><h2>What they have</h2><Table cols={['Order', 'Status', 'Next period']} empty="Nothing bought yet." keys={p.orders.map((o: Row) => o.id)} rows={p.orders.map((o: Row) => [<><Link href={`/partner/deals/${o.opportunity_id}`}>{o.product_name}</Link><small>{o.quantity} × {every(o.billing)}, {o.ref}</small></>, <Status key="s" v={o.delivered_at && o.status === 'active' ? 'delivered' : o.status} label={o.status === 'active' ? (o.delivered_at ? 'Running' : 'Being delivered') : undefined} />, o.renews_at ? day(o.renews_at) : ''])} /></section>
       <section><h2>Meetings</h2><Meetings items={p.meetings} base="/partner/deals" /><Book label="Book a check-in or visit" path={`/work/deals/${main}/bookings`} kinds={kinds} /></section>

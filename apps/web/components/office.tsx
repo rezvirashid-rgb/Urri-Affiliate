@@ -35,7 +35,7 @@ export async function Support({ base }: P) {
 const STAGES: Record<string, string> = { open: 'Open', assigned: 'Assigned', investigating: 'Under investigation', resolved: 'Solved', closed: 'Closed' }
 export async function Ticket({ base, id }: P & { id: string }) {
   const { ticket: t, messages, files } = await load(`/account/tickets/${encodeURIComponent(id)}`), path = `/account/tickets/${t.id}`
-  return <><Head title={t.subject}>{`${KINDS[t.kind] ?? label(t.kind)}, ${t.ref}${t.customer_name ? `, ${t.customer_name}` : ''}`}</Head>
+  return <><Head crumbs={[['Support', `${base}/support`]]} title={t.subject}>{`${KINDS[t.kind] ?? label(t.kind)}, ${t.ref}${t.customer_name ? `, ${t.customer_name}` : ''}`}</Head>
     <p><Status v={t.status} label={STAGES[t.stage]} /> {t.status !== 'resolved' && <>Answer due {day(t.due_at)}. </>}{t.status === 'waiting' && 'We are waiting for your reply.'}{t.escalated_at && ` Escalated on ${day(t.escalated_at)}.`}</p>
     {t.can_escalate && <Form to={{ path: `${path}/escalate`, done: 'Escalated' }} submit="Escalate to a manager" quiet />}{t.opportunity_id && <p><Link href={`${base}/deals/${t.opportunity_id}`}>Open the deal</Link></p>}
     {t.resolution && <p className="sealed pre">{t.resolution}</p>}<Talk messages={messages} path={`${path}/messages`} />
