@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # its database tools match the PostgreSQL 16 server; newer ones cannot restore into it
     timeout-minutes: 20
     services:
       postgres:
