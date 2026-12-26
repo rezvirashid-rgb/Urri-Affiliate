@@ -425,6 +425,19 @@ try {
 
   now = realNow
   await sweep()
+  // A working desk is nearly up to date. Without this, the year of history leaves months of unanswered work on the home page.
+  const recent = (table: string, column: string, where: string, from: number, spread: number) => db.system((tx) => tx.rows(
+    `UPDATE ${table} x SET ${column} = $1::timestamptz + (($2::int + r.n % $3::int) * interval '1 day') + interval '1 hour'
+       FROM (SELECT id, row_number() OVER (ORDER BY ${column} DESC)::int AS n FROM ${table} WHERE ${where}) r WHERE x.id = r.id AND x.${column} < $1::timestamptz`,
+    [new Date(now), from, spread]))
+  await recent('core.organizations', 'created_at', `kind = 'partner' AND status = 'pending'`, -1, 1)
+  await recent('core.leads', 'submitted_at', `status = 'submitted'`, -1, 1)
+  await recent('core.tickets', 'due_at', `status = 'open' AND due_at IS NOT NULL`, -1, 6)
+  // Old reminders would have been dealt with as they came: keep the newest few of each kind.
+  await db.system((tx) => tx.rows(
+    `UPDATE core.tasks k SET status = 'done' FROM (SELECT id, row_number() OVER (PARTITION BY kind ORDER BY due_at DESC, id)::int AS n FROM core.tasks WHERE status = 'open') r
+      WHERE k.id = r.id AND r.n > 4`))
+  await recent('core.tasks', 'due_at', `status = 'open'`, 0, 8)
   const count = async (sql: string) => Number((await db.system((tx) => tx.row(sql)))!.n)
   console.log(`Showcase data loaded. New sign-ins use "${PASSWORD}", for example tania@demo.test (organization with a team).`)
   console.log(`  products ${await count(`SELECT count(*) AS n FROM core.products`)}, partners ${await count(`SELECT count(*) AS n FROM core.organizations WHERE kind = 'partner'`)}, customers ${await count(`SELECT count(*) AS n FROM core.customers`)}, deals ${await count(`SELECT count(*) AS n FROM core.opportunities`)}, orders ${await count(`SELECT count(*) AS n FROM core.orders`)}, invoices ${await count(`SELECT count(*) AS n FROM core.invoices`)}`)
