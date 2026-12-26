@@ -32,10 +32,10 @@ export function effective(kind: Actor | 'customer', role: string, e: Exceptions 
 export const STAFF_AREAS: Record<string, RegExp> = {
   supplier_manager: /^\/desk\/(suppliers(\/[^/]+(\/(files|offers))?)?$|products\/[^/]+\/cost$|import$)/,
   product_manager: /^\/desk\/(products|campaigns|content|courses|qualification|training-report|options|exclusivities|workflows|templates\/|categories|marketing|import)(\/|$)/,
-  compliance: /^\/desk\/(organizations\/[^/]+\/(approve|suspend|verification)$|conversions\/|partnerships\/|tickets\/|ticket-messages\/|held\/|files\/|leads\/[^/]+\/(clear-conflict|decision)$|fraud\/|transfers\/)/,
+  compliance: /^\/desk\/(organizations\/[^/]+\/(approve|suspend|verification)$|conversions\/|partnerships\/|tickets\/|ticket-messages\/|held\/|files\/|leads\/[^/]+\/(clear-conflict|decision)$|fraud\/|transfers\/)|^\/community\/[^/]+\/status$/,
 }
 /** Anyone on the team handles their own to-dos and messages. */
-export const STAFF_SHARED = /^\/(desk\/(tasks|messages)(\/|$)|insights\/|account\/excel$)/
+export const STAFF_SHARED = /^\/(desk\/(tasks|messages)(\/|$)|community(\/[^/]+\/(answers|accept))?$|insights\/|account\/excel$)/
 
 /** How each permission is named to people. */
 export const PERMISSIONS: Record<string, string> = {

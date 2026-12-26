@@ -39,13 +39,27 @@ const NAV: Record<Me['kind'], Entry[]> = {
     ['Home', 'home', [['/desk', 'Home']]],
     ['Approvals', 'approvals', [['/desk/approvals', 'Approvals'], ['/desk/fraud', 'Fraud checks'], ['/desk/connections', 'Connections']], ['/desk/organizations']],
     ['Sales', 'sales', [['/desk/leads', 'Leads'], ['/desk/deals', 'Deals'], ['/desk/enquiries', 'Enquiries'], ['/desk/quotes', 'Quotes'], ['/desk/demos', 'Meetings']]],
-    ['Inbox', 'inbox', [['/desk/messages', 'Messages'], ['/desk/support', 'Support'], ['/desk/help', 'Help answers']]],
+    ['Inbox', 'inbox', [['/desk/messages', 'Messages'], ['/desk/support', 'Support'], ['/desk/help', 'Help answers'], ['/desk/community', 'Community']]],
     ['Catalogue', 'catalogue', [['/desk/products', 'Products'], ['/desk/campaigns', 'Campaigns'], ['/desk/suppliers', 'Suppliers'], ['/desk/content', 'Sales material'], ['/desk/marketing', 'Marketing'], ['/desk/training', 'Training'], ['/desk/levels', 'Levels and feedback']]],
     ['Customers', 'customers', [['/desk/customers', 'Customers']]],
     ['Finance', 'finance', [['/desk/money', 'Money'], ['/desk/sales', 'Sales and profit']]],
     ['Reports', 'reports', [['/desk/insights', 'Reports']]],
     ['Settings', 'settings', [['/desk/admin', 'Administration'], ['/desk/records', 'Records'], ['/desk/announcements', 'Announcements']]],
   ],
+}
+
+/** Whether this person's menu offers a page. */
+function mayOpen(user: Me, href: string, needs?: string): boolean {
+  if (href.startsWith('/partner/team') && user.accountType === 'individual') return false
+  if (href === '/desk/connections' && user.role !== 'admin') return false
+  if (href === '/partner/shares' && (user.accountType === 'individual' || user.role === 'viewer')) return false
+  return !needs || (user.can as string[]).includes(needs) || (needs === 'people' && ((user.can as string[]).includes('team') || user.role === 'leader'))
+}
+/** For links inside text, such as the guide, so that nobody is sent to a page they cannot open. */
+export function canOpen(user: Me, href: string): boolean {
+  if (href === '/partner/account') return user.can.includes('account') || user.can.includes('money')
+  const page = NAV[user.kind].flatMap(([, , pages]) => pages).find(([h]) => h === href)
+  return mayOpen(user, href, page?.[2])
 }
 
 export async function Shell({ kind, children }: { kind: Me['kind']; children: ReactNode }) {
@@ -55,13 +69,14 @@ export async function Shell({ kind, children }: { kind: Me['kind']; children: Re
   const home = homeOf(kind)
   const t = await translator()
   const sections = NAV[kind].flatMap(([label, icon, pages, also]): Section[] => {
-    const tabs = pages.filter(([href]) => !(href.startsWith('/partner/team') && user.accountType === 'individual')).filter(([href]) => href !== '/desk/connections' || user.role === 'admin').filter(([href]) => href !== '/partner/shares' || (user.accountType !== 'individual' && user.role !== 'viewer')).filter(([, , needs]) => !needs || user.can.includes(needs) || (needs === 'people' && (user.can.includes('team') || user.role === 'leader'))).map(([href, label]) => ({ href, label: t(href === '/partner/shares' && !user.can.includes('money') ? 'My share' : label) }))
+    const tabs = pages.filter(([href, , needs]) => mayOpen(user, href, needs)).map(([href, label]) => ({ href, label: t(href === '/partner/shares' && !user.can.includes('money') ? 'My share' : label) }))
     return tabs.length ? [{ label: t(label), icon, tabs, also }] : []
   })
   const account = <>
     {kind === 'platform' && <form action="/desk/search" role="search"><input type="search" name="q" aria-label="Search everything" placeholder="Search" minLength={2} required /></form>}
-    {kind === 'partner' && <><TopLink href="/partner/support" label={t('Help')} icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label={t('Account')} icon="settings" />}</>}
-    {kind === 'customer' && <Language />}
+    {kind === 'partner' && <><TopLink href="/partner/help" label={t('Help')} icon="help" />{(user.can.includes('account') || user.can.includes('money')) && <TopLink href="/partner/account" label={t('Account')} icon="settings" />}</>}
+    {kind === 'customer' && <><TopLink href="/my/help" label={t('Help')} icon="help" /><Language /></>}
+    {kind === 'platform' && <TopLink href="/desk/guide" label="Help" icon="help" />}
     <TopLink href={`${home}/profile`} label={user.name} icon="account" />
     <form action={signOut}><button className="plain">{t('Sign out')}</button></form>
   </>

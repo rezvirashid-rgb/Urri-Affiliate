@@ -341,14 +341,7 @@ try {
   await campaign(products[0]!.id, 'Winter shop upgrade', 'A higher rate on every new shop signed during the campaign.', date(now - 20 * DAY), date(now + 45 * DAY), { rateBps: 2000, targetKind: 'wins', targetCount: 3 })
   await campaign(products[3]!.id, 'Factory attendance drive', 'Sell five terminals and we add a free site visit for your customer.', date(now - 10 * DAY), date(now + 60 * DAY), { targetKind: 'leads', targetCount: 5 })
   await campaign(products[7]!.id, 'Launch your shop before Eid', 'Places are limited so that every shop is ready in time.', date(now + 15 * DAY), date(now + 75 * DAY), { needsApproval: true, maxPartners: 10 })
-  for (const [title, body, audience] of [
-    ['How do I register a lead?', 'Open the product, choose Add lead and enter the company and contact. The desk answers within three working days.', 'partner'],
-    ['When is commission paid?', 'Commission is ready 30 days after the customer pays. Ask for a withdrawal or wait for the monthly payout.', 'partner'],
-    ['Why can I not sell this product yet?', 'Pass the product course and sign the short commitment. Both are on the Training page.', 'partner'],
-    ['How do I pay an invoice?', 'Open the private link in the invoice email and choose how to pay.', 'customer'],
-    ['How do I add users to my subscription?', 'Open your page, choose the order and ask for more users. You see the price before you agree.', 'customer'],
-    ['How do I cancel?', 'Send a cancellation request from your page. You see each step until it is done.', 'customer'],
-  ]) await desk('POST', '/desk/help-articles', { title, body, audience })
+  // The standard answers come with the platform. These are the questions people ask each other.
 
   // Support requests and tasks from partners, in different states.
   for (const [i, p] of partners.slice(0, 8).entries()) {
@@ -362,6 +355,18 @@ try {
     await desk('POST', `/desk/tickets/${t.id}/messages`, { body: 'Thank you. We are looking into it and will answer by tomorrow.' })
     if (i % 3 === 2) await desk('POST', `/desk/tickets/${t.id}/resolve`, { resolution: 'Sorted and confirmed.' }).catch(() => desk('POST', `/desk/tickets/${t.id}/resolve`, { note: 'Sorted and confirmed.' }))
   }
+  // Questions people ask each other. One with a phone number waits for the team.
+  const talk = async (ask: (typeof partners)[number]['who'], title: string, body: string, replies: Array<[(typeof partners)[number]['who'], string]>, solved = -1) => {
+    const { id } = await ask('POST', '/community', { title, body })
+    const made: string[] = []
+    for (const [who, text] of replies) made.push((await who('POST', `/community/${id}/answers`, { body: text })).id)
+    if (solved >= 0) await ask('POST', `/community/${id}/accept`, { answerId: made[solved] })
+  }
+  const [a, b, c, d] = partners.filter((p) => !['ruksana', 'peter'].some((n) => p.email.startsWith(n))).map((p) => p.who) as [(typeof partners)[number]['who'], (typeof partners)[number]['who'], (typeof partners)[number]['who'], (typeof partners)[number]['who']]
+  await talk(a, 'How do you open a conversation with a shop owner?', 'My first visits often end in two minutes. What works for you?', [[b, 'I ask how they close their cash at night. It usually takes them a while, and that is the opening.'], [c, 'Go after lunch, when the shop is quiet.']], 0)
+  await talk(b, 'Is a demonstration worth it for small cafés?', 'It takes me half a day with travel.', [[d, 'Yes if the owner is there. Book it through the deal so the team can confirm the time.'], [desk, 'You can also request an online demonstration from the deal.']], 1)
+  await talk(c, 'Which products sell best to clinics?', 'I know a few clinic managers and want to start with the right one.', [[a, 'ClinicBook first, then attendance once they trust you.']])
+  await talk(d, 'Can two of us visit the same customer?', 'A colleague and I both know the owner. Call me on 01712 345678 if easier.', [])
   // Referral links that people have opened, and a few public enquiries.
   for (const [i, p] of partners.slice(0, 12).entries()) {
     const product = p.sells[0]!

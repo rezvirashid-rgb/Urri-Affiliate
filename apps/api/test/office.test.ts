@@ -61,6 +61,8 @@ describe('help answers and backup suppliers', () => {
   afterAll(() => h.stop())
 
   it('suggests answers for what is being written, keeping partner answers from customers', async () => {
+    // Every installation starts with standard answers. This test is about the ones added here.
+    for (const a of (await h.admin.ok('GET', '/desk/help-articles')).articles) await h.admin.ok('DELETE', `/desk/help-articles/${a.id}`)
     await h.admin.ok('POST', '/desk/help-articles', { title: 'When is my commission paid?', body: 'After the refund period ends.', audience: 'partner' })
     await h.admin.ok('POST', '/desk/help-articles', { title: 'How do I get a refund?', body: 'Open a request on your order.', audience: 'customer' })
     expect((await partner.ok('GET', '/help?q=commission%20not%20paid')).articles.map((a: Json) => a.title)).toEqual(['When is my commission paid?'])

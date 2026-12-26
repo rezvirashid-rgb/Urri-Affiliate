@@ -2,6 +2,7 @@ import { EarningsController, LevelsController, PushController, SandboxController
 import { ReportEmailsController, ReportStopController } from './portals/reports.controller.ts'
 import { FinanceController, TaxController } from './portals/finance.controller.ts'
 import { HelpController, HelpDeskController, PublicHelpController } from './portals/help.controller.ts'
+import { CommunityController, PublicFaqController } from './portals/community.controller.ts'
 import { OfficeController } from './portals/office.controller.ts'
 import { CalendarService } from './booking/calendar.service.ts'
 import { SigningService } from './files/signing.service.ts'
@@ -72,7 +73,7 @@ import { SweepService } from './sweep.service.ts'
 
 @Module({
   imports: [DiscoveryModule],
-  controllers: [ClosedController, ConnectionsController, IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, OfficeController, ReportEmailsController, ReportStopController, EarningsController, LevelsController, PushController, SandboxController, FinanceController, TaxController, HelpController, PublicHelpController, HelpDeskController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
+  controllers: [ClosedController, ConnectionsController, IdentityController, AccountController, CustomerController, PortalController, MyController, PartnerController, SuppliersController, OfficeController, ReportEmailsController, ReportStopController, EarningsController, LevelsController, PushController, SandboxController, FinanceController, TaxController, HelpController, PublicHelpController, CommunityController, PublicFaqController, HelpDeskController, SalesController, MessagesController, MarketingController, DeskMarketingController, CalendarController, PartnerMeetingsController, PublicBookingController, DeskController, DeskCatalogueController, AdminController, WorkController, InsightsController, AssistantController],
   providers: [
     { provide: Db, useFactory: () => new Db() }, Clock, TestProvider, CheckoutService, CalendarService, SigningService, IdentityService, CatalogueService, LeadsService, PipelineService, OrdersService, PaymentsService, ApprovalsService, PayoutsService,
     ConnectionsService, FilesService, OutboxService, AccountService, SharesService, OrganizationService, FraudService, GrowthService, TicketsService, ListingService, SuppliersService, ImportService, QuotesService, DemosService, SweepService, EnablementService, QualificationService, CrmService, AdminService, PortalService, InsightsService, SalesService, AccountsService, BookingService, MarketingService, ConversationsService, MailroomService, SignedMail, PostmarkMail, AssistantService,

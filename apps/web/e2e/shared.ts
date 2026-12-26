@@ -22,7 +22,7 @@ export const row = (page: Page, text: string) => page.locator('.review > li, .sh
 export const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOTS}/${name.replace(/[^\w.-]+/g, '-')}.png`, fullPage: true })
 
 /** Opens every page a person can reach by following links, and looks for errors, hidden supplier names, overflow and accessibility faults. */
-export async function crawl(page: Page, start: string[], secret: boolean): Promise<string[]> {
+export async function crawl(page: Page, start: string[], secret: boolean, follow: (path: string) => boolean = () => true): Promise<string[]> {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`))
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`${page.url()}: ${m.text()}`) })
@@ -39,7 +39,7 @@ export async function crawl(page: Page, start: string[], secret: boolean): Promi
     if (secret && /net_price|unitNetMinor|unit_net|margin_minor|supplier_minor/.test(html)) errors.push(`${path} reveals the net price`)
     if (/undefined|\[object Object\]|NaN|Invalid Date/.test(await page.locator('body').innerText())) errors.push(`${path} shows a broken value`)
     if (new URL(page.url()).pathname !== path.split('?')[0]) errors.push(`${path} opened ${page.url()}`)
-    for (const a of await page.locator('a[href^="/"]').evaluateAll((all) => all.map((x) => x.getAttribute('href')!))) if (!a.startsWith('/download') && !a.endsWith('/template') && !a.startsWith('/login')) queue.push(a.split('#')[0]!)
+    for (const a of await page.locator('a[href^="/"]').evaluateAll((all) => all.map((x) => x.getAttribute('href')!))) if (!a.startsWith('/download') && !a.endsWith('/template') && !a.startsWith('/login') && follow(a)) queue.push(a.split('#')[0]!)
     for (const width of [375, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 })
       const wide = await page.evaluate(() => document.documentElement.scrollWidth)

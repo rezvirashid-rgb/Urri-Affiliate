@@ -175,7 +175,7 @@ fieldset .check { display: inline-flex; margin: 0.35rem 1.2rem 0 0; }
 /* Public pages */
 .front { min-height: 100vh; background: var(--card); }
 .cover { background: var(--menu); color: #fff; padding: 1.4rem clamp(1.1rem, 6vw, 5rem) 3.4rem; position: relative; }
-.cover header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; } .cover header nav { display: flex; gap: 0.3rem 1.2rem; white-space: nowrap; }
+.cover header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; } .cover header nav { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; white-space: nowrap; }
 .cover a { color: #fff; } .cover :focus-visible { outline-color: #fff; }
 .cover h1 { font-size: clamp(2.3rem, 6vw, 4.2rem); max-width: 21ch; margin-top: 3.2rem; font-stretch: 80%; line-height: 1; }
 .cover p { margin-top: 1.1rem; font-size: 1.15rem; max-width: 52ch; }

@@ -4,7 +4,7 @@ import { Db, must } from '../shared/core.ts'
 import { Audience, Id, Input, Public, Query, text } from '../shared/http.ts'
 import { limit } from '../shared/limits.ts'
 
-const Article = z.object({ title: text(200), body: text(10_000), audience: z.enum(['partner', 'customer', 'both']) })
+const Article = z.object({ topic: z.string().trim().max(60).default(''), title: text(200), body: text(10_000), audience: z.enum(['partner', 'customer', 'both']) })
 const Asked = z.object({ q: z.string().max(300).default('') })
 
 /** Answers whose title or text share words with what is being written, the best first. */
@@ -34,7 +34,7 @@ export class PublicHelpController {
 export class HelpDeskController {
   constructor(@Inject(Db) private db: Db) {}
   @Get() async list() { return { articles: await this.db.system((tx) => tx.rows(`SELECT * FROM core.help_articles ORDER BY title LIMIT 500`)) } }
-  @Post() @HttpCode(204) async add(@Input(Article) a: z.infer<typeof Article>) { await this.db.system((tx) => tx.rows(`INSERT INTO core.help_articles (title, body, audience) VALUES ($1, $2, $3)`, [a.title, a.body, a.audience])) }
-  @Put(':id') @HttpCode(204) async change(@Id() id: string, @Input(Article) a: z.infer<typeof Article>) { await this.db.system((tx) => must(tx.row(`UPDATE core.help_articles SET title = $2, body = $3, audience = $4, updated_at = now() WHERE id = $1 RETURNING id`, [id, a.title, a.body, a.audience]), 'Answer')) }
+  @Post() @HttpCode(204) async add(@Input(Article) a: z.infer<typeof Article>) { await this.db.system((tx) => tx.rows(`INSERT INTO core.help_articles (title, body, audience, topic) VALUES ($1, $2, $3, $4)`, [a.title, a.body, a.audience, a.topic])) }
+  @Put(':id') @HttpCode(204) async change(@Id() id: string, @Input(Article) a: z.infer<typeof Article>) { await this.db.system((tx) => must(tx.row(`UPDATE core.help_articles SET title = $2, body = $3, audience = $4, topic = $5, updated_at = now() WHERE id = $1 RETURNING id`, [id, a.title, a.body, a.audience, a.topic]), 'Answer')) }
   @Delete(':id') @HttpCode(204) async remove(@Id() id: string) { await this.db.system((tx) => tx.rows(`DELETE FROM core.help_articles WHERE id = $1`, [id])) }
 }

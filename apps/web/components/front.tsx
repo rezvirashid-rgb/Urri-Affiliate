@@ -12,7 +12,7 @@ export async function Front({ children, cover, plain }: { children: ReactNode; c
   const user = plain ? null : await me()
   return <div className="front">
     <div className={cover ? 'cover' : 'cover slim'}><header>{plain ? <strong className="brand">{PLATFORM}</strong> : <Link href="/" className="brand">{PLATFORM}</Link>}
-      {!plain && <nav><Link href="/#products">Products</Link><Link href="/sell">Sell with us</Link>{user ? <Link href={homeOf(user.kind)}>Your account</Link> : <><Link href="/login">Sign in</Link><Link href="/register">Create account</Link></>}</nav>}</header>{cover}</div>
+      {!plain && <nav><Link href="/#products">Products</Link><Link href="/sell">Sell with us</Link><Link href="/help">Help</Link>{user ? <Link href={homeOf(user.kind)}>Your account</Link> : <><Link href="/login">Sign in</Link><Link href="/register">Create account</Link></>}</nav>}</header>{cover}</div>
     <main className="inside">{children}</main>
   </div>
 }

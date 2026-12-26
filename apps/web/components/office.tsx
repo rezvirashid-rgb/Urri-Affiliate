@@ -201,10 +201,10 @@ export async function Profile() {
 const PLACE: Record<string, Record<string, string>> = {
   '/partner': { prospects: 'customers', money: 'earnings' }, '/desk': { account: 'approvals', tasks: '' },
 }
-const GROUP: Record<string, string> = { money: 'Money', earnings: 'Money', shares: 'Money', support: 'Support', account: 'Account', team: 'Account', training: 'Training', products: 'Products', marketing: 'Products' }
+const GROUP: Record<string, string> = { help: 'Support', money: 'Money', earnings: 'Money', shares: 'Money', support: 'Support', account: 'Account', team: 'Account', training: 'Training', products: 'Products', marketing: 'Products' }
 export async function News({ base, group }: { base: P['base'] | '/desk'; group?: string }) {
   const all = await load<Row[]>('/auth/notifications')
-  const of = (n: Row) => GROUP[n.place ?? ''] ?? 'Referrals and deals'
+  const of = (n: Row) => GROUP[n.place?.split('/')[0] ?? ''] ?? 'Referrals and deals'
   const groups = [...new Set(all.map(of))].sort(), list = group ? all.filter((n) => of(n) === group) : all
   const to = (n: Row) => (n.opportunity_id ? `${base}/deals/${n.opportunity_id}` : n.place ? `${base}/${PLACE[base]![n.place] ?? n.place}` : base)
   return <><Head title="Notifications" />{groups.length > 1 && <p className="moves">{['', ...groups].map((g) => <Link key={g} href={g ? `?group=${encodeURIComponent(g)}` : '?'} aria-current={(group ?? '') === g ? 'page' : undefined}>{g || 'All'}{g && ` (${all.filter((n) => of(n) === g && !n.read_at).length} new)`}</Link>)}</p>}{list.some((n) => !n.read_at) && <Form to={{ path: '/auth/notifications/read', done: '' }} submit="Mark all as read" quiet />}
