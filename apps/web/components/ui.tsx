@@ -241,11 +241,16 @@ export const Choices = ({ from }: { from: Array<[string, string]> | string[] }) 
 
 export function Todo({ tasks, hrefOf, base }: { tasks: Row[]; hrefOf: (t: Row) => string; base?: string }) {
   if (tasks.length === 0) return <Empty>Nothing is waiting for you.</Empty>
-  return <ul className="todo">{tasks.map((t) => {
+  const list = (part: Row[]) => <ul className="todo">{part.map((t) => {
     const late = new Date(t.due_at) < new Date()
     return <li key={t.id}><div><Link href={hrefOf(t)}>{t.title}</Link>{t.notes && <small className="pre">{t.notes}</small>}</div><div className="inline"><small className={late ? 'late' : ''}>{t.priority === 'high' ? 'Urgent. ' : ''}{late ? 'Was due' : 'Due'} {day(t.due_at)}{t.assignee ? `, ${t.assignee}` : ''}</small>
       {base && (t.manual || ['manual', 'follow_up', 'bypass_check', 'customer_credit', 'overdue_task', 'invite_partner', 'check_in'].includes(t.kind)) && <Form to={{ path: `${base}/${t.id}/done`, done: 'Done' }} submit="Mark done" quiet />}</div></li>
   })}</ul>
+  // A busy day can hold hundreds: the most urgent are shown, the rest open on request.
+  return <Fold items={tasks} draw={list} />
+}
+export function Fold<T>({ items, draw, first = 12 }: { items: T[]; draw: (part: T[]) => ReactNode; first?: number }) {
+  return <>{draw(items.slice(0, first))}{items.length > first && <details className="rest"><summary>Show {items.length - first} more</summary>{draw(items.slice(first))}</details>}</>
 }
 export function AddTask({ path, team, children }: { path: string; team: Row[]; children?: ReactNode }) {
   return <Open label="Add a task"><Form to={{ path, done: 'Task added' }} submit="Add task">{children}

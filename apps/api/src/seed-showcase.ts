@@ -378,6 +378,10 @@ try {
     if (i < 3) await mine('POST', '/my/enquiries', { product: products[(i + 1) % 8]!.slug, message: 'Would this suit our second branch?', wantsQuote: true, consent: true })
   }
 
+  // Setup steps of older orders have been ticked off.
+  for (const d of deals.filter((x) => x.token && !x.late && x.born < 10)) {
+    for (const step of (await desk('GET', `/desk/deals/${d.id}`)).steps) await desk('POST', `/work/steps/${step.id}/done`).catch(() => {})
+  }
   // Refunds, demonstrations, quotes and meetings on recent work.
   now = realNow - DAY
   const paid = await db.system((tx) => tx.rows(`SELECT id, currency FROM core.invoices WHERE status = 'paid' AND currency = 'BDT' ORDER BY created_at DESC OFFSET 4 LIMIT 3`))

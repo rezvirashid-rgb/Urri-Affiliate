@@ -162,7 +162,8 @@ fieldset .check { display: inline-flex; margin: 0.35rem 1.2rem 0 0; }
 
 /* Lists of things to do or choose */
 .todo li { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.6rem 0; border-bottom: 1px solid var(--rule); }
-.todo small { white-space: nowrap; } .late { color: var(--bad); font-weight: 600; }
+.todo li > small, .todo .inline small { white-space: nowrap; } .todo li > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.rest summary { cursor: pointer; font-weight: 600; padding: 0.75rem 0; } .rest .todo { margin-top: 0; } .late { color: var(--bad); font-weight: 600; }
 .shelf { display: grid; } .shelf > li { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) 15rem; gap: 0.4rem 2rem; padding: 1.2rem 0; border-bottom: 1px solid var(--rule); align-items: start; }
 .shelf > li > :nth-child(3) { text-align: right; }
 .shelf > li:first-child { border-top: 2px solid var(--ink); }
@@ -201,7 +202,7 @@ fieldset .check { display: inline-flex; margin: 0.35rem 1.2rem 0 0; }
   .scroll { overflow: visible; } table, tbody, tr, td { display: block; } thead { display: none; }
   tr { padding: 0.7rem 0; border-bottom: 1px solid var(--rule); }
   td, td.num, .num + td { border: 0; padding: 0.12rem 0; display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 0.8rem; text-align: left; }
-  td::before { content: attr(data-label); color: var(--ink-2); font-size: 0.88rem; } td > * { grid-column: 2; min-width: 0; justify-self: start; } .page > *, .page section, .review > li > *, .todo > * { min-width: 0; }
+  td { overflow-wrap: anywhere; } td::before { content: attr(data-label); color: var(--ink-2); font-size: 0.88rem; } td > * { grid-column: 2; min-width: 0; justify-self: start; } .page > *, .page section, .review > li > *, .todo > * { min-width: 0; }
   .todo li { flex-direction: column; gap: 0; } .totals dl { width: 100%; }
 }
 @media (prefers-reduced-motion: no-preference) { .button, .spine nav a, .tabs a { transition: background 0.12s; } }
