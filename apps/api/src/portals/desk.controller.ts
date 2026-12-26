@@ -91,7 +91,7 @@ export class DeskController {
     return this.read(async (tx) => ({
       tasks: await tx.rows(`SELECT t.*, u.name AS assignee, o.id AS account_org_id, o.kind AS account_kind FROM core.tasks t LEFT JOIN core.users u ON u.id = t.assignee_id
         LEFT JOIN core.payout_accounts a ON t.kind = 'verify_payout_account' AND a.id::text = split_part(t.dedupe_key, ':', 2)
-        LEFT JOIN core.organizations o ON o.id::text = CASE t.kind WHEN 'add_payout_account' THEN split_part(t.dedupe_key, ':', 2) ELSE a.org_id::text END
+        LEFT JOIN core.organizations o ON o.id::text = CASE WHEN t.kind IN ('add_payout_account', 'close_account', 'review_reactivation') THEN split_part(t.dedupe_key, ':', 2) ELSE a.org_id::text END
         WHERE t.status = 'open' AND t.org_id IS NULL ORDER BY t.priority = 'high' DESC, t.due_at`),
       team: await tx.rows(`SELECT u.id, u.name FROM core.memberships m JOIN core.users u ON u.id = m.user_id JOIN core.organizations o ON o.id = m.org_id WHERE o.kind = 'platform' ORDER BY u.name`),
       counts: await tx.row(`SELECT (SELECT count(*)::int FROM core.organizations WHERE kind = 'partner' AND status = 'pending') AS pending_orgs,

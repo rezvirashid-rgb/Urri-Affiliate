@@ -84,7 +84,7 @@ describe('mobile verification', () => {
   })
   afterAll(async () => { for (const k of ['SMS_PROVIDER', 'TWILIO_SID', 'TWILIO_TOKEN', 'TWILIO_FROM', 'SMS_BASE_URL']) delete process.env[k]; sms.close(); await h.stop() })
 
-  it('accepts the right code once, and refuses a wrong or old one', async () => {
+  it('US-003 accepts the right code once, and refuses a wrong or old one', async () => {
     const partner = await h.org('partner')
     await h.db.system((tx) => tx.rows(`UPDATE core.users SET phone = '01712 345678' WHERE id IN (SELECT user_id FROM core.memberships WHERE org_id = $1)`, [partner.id]))
     await partner.ok('POST', '/auth/phone/send', {})
@@ -115,7 +115,7 @@ describe('Google sign-in', () => {
   })
   afterAll(async () => { for (const k of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_TOKEN_URL']) delete process.env[k]; google.close(); await h.stop() })
 
-  it('joins an account only when its email is confirmed, and refuses a token meant for someone else', async () => {
+  it('US-004 joins an account only when its email is confirmed, and refuses a token meant for someone else', async () => {
     const partner = await h.org('partner')
     const [{ email }] = await sql(`SELECT u.email FROM core.users u JOIN core.memberships m ON m.user_id = u.id WHERE m.org_id = $1`, [partner.id]) as any
     await sql(`UPDATE core.users SET email_verified_at = NULL WHERE email = $1`, [email])

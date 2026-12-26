@@ -36,6 +36,8 @@ export class AdminController {
       plans: await tx.rows(`SELECT p.* FROM core.plans p JOIN core.organizations o ON o.kind = p.kind WHERE o.id = $1 AND p.active ORDER BY monthly_minor`, [id]), stats: await tx.row(`SELECT * FROM core.partner_stats WHERE partner_org_id = $1`, [id]),
       products: await tx.rows(`SELECT p.id, p.name, ps.status FROM core.partnerships ps JOIN core.products p ON p.id = ps.product_id WHERE ps.partner_org_id = $1 ORDER BY p.name`, [id]),
       results: await tx.rows(`SELECT r.ref, c.title, u.name AS person, r.score_bps, r.passed, r.taken_at FROM core.course_results r JOIN core.courses c ON c.id = r.course_id JOIN core.users u ON u.id = r.user_id WHERE r.org_id = $1 ORDER BY r.taken_at DESC LIMIT 20`, [id]),
+      // What the account has asked the team to decide, in its own words.
+      asked: await tx.rows(`SELECT title FROM core.tasks WHERE status = 'open' AND kind IN ('close_account', 'review_reactivation') AND split_part(dedupe_key, ':', 2) = $1`, [id]),
       subPartners: await tx.rows(`SELECT id, name, override_bps FROM core.organizations WHERE lead_partner_id = $1 ORDER BY name`, [id]),
       tickets: await tx.rows(`SELECT id, ref, kind, subject, status, created_at FROM core.tickets WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20`, [id]),
     }))

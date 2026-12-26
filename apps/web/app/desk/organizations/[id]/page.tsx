@@ -6,10 +6,11 @@ import { amountOf, countryName, day, DealFacts, Empty, Head, label, Stars, Statu
 import { load, me, type Row } from '@/lib/api.ts'
 
 export default async function Organization({ params }: { params: Promise<{ id: string }> }) {
-  const [x, user] = await Promise.all([load(`/desk/organizations/${encodeURIComponent((await params).id)}`), me()]), { organization: o, members, documents, payoutAccounts, plans, stats, products, results, subPartners, tickets } = x
+  const [x, user] = await Promise.all([load(`/desk/organizations/${encodeURIComponent((await params).id)}`), me()]), { organization: o, members, documents, payoutAccounts, plans, stats, products, results, subPartners, tickets, asked } = x
   const base = `/desk/organizations/${o.id}`, money = user!.can.includes('money') || user!.role === 'admin' || user!.role === 'finance'
   const reason = <Field label="Reason" wide><input name="reason" required /></Field>
   return <><Head title={o.name}>{`Sales partner, ${countryName(o.country)}, ${o.ref}`}</Head><p><Status v={o.status} label={o.status === 'pending' ? 'Waiting for approval' : undefined} /></p>
+    {asked.map((a: Row) => <p key={a.title} className="notice">{a.title}</p>)}
     <div className="moves">{o.status !== 'active' ? <Form to={{ path: `${base}/approve` }} submit="Approve account" /> : <Open label="Suspend account"><Form to={{ path: `${base}/suspend` }} submit="Suspend account" danger>{reason}</Form></Open>}
       <Open label="Write a message"><Form to={{ path: '/desk/messages', next: '/desk/messages/:id' }} submit="Send message"><input type="hidden" name="partnerOrgId" value={o.id} /><Field label="Subject" wide><input name="subject" maxLength={150} required /></Field><Field label="Message" wide><textarea name="body" rows={4} required /></Field></Form></Open></div>
     <div className="split"><div>

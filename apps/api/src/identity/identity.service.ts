@@ -705,7 +705,10 @@ export class IdentityService {
       if (status === 'suspended' && !reason) throw new RuleError('Give a reason for the suspension')
       await tx.rows(`UPDATE core.organizations SET status = $2, status_reason = $3, reactivation_asked_at = NULL, close_asked_at = CASE WHEN $2 = 'active' THEN NULL ELSE close_asked_at END WHERE id = $1`, [orgId, status, status === 'suspended' ? reason : null])
       const admins = await tx.rows(`SELECT u.id, u.email FROM core.memberships m JOIN core.users u ON u.id = m.user_id WHERE m.org_id = $1 AND m.role IN ('owner', 'admin')`, [orgId])
-      for (const a of admins) await queueEmail(tx, { to: a.email, orgId, template: 'update', values: { title: status === 'active' ? 'Your account is approved' : 'Your account is suspended. Please contact us.' } })
+      const title = status === 'active' ? 'Your account is approved' : `Your account is suspended: ${reason}. Sign in to ask for another look.`
+      for (const a of admins) await queueEmail(tx, { to: a.email, orgId, template: 'update', values: { title } })
+      // The same news waits under Notifications. It was emailed just above.
+      await notify(tx, { orgId, title, category: 'security', place: 'account' })
       await recordEvent(tx, actor, { type: 'organization.status_changed', subject: ['organization', orgId], summary: `Organization ${status === 'active' ? 'approved' : 'suspended'}`, details: { from: org.status, to: status, reason } })
     })
   }
