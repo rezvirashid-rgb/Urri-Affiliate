@@ -1,23 +1,11 @@
 import { expect, type Page, test } from '@playwright/test'
 import { open } from '../shared.ts'
-import { call, desk, enter, lead, seller, sql } from './helpers.ts'
+import { call, desk, enter, lead, sale, seller, sql } from './helpers.ts'
 
 test.afterEach(async ({ browser }) => { for (const context of browser.contexts()) await context.close() })
 
 const section = (page: Page, name: string | RegExp) => page.locator('section').filter({ has: page.getByRole('heading', { name }) }).first()
-/** One sale made and paid through the product's own API, with a click before it. */
-async function sold(more: Record<string, unknown> = {}) {
-  const partner = await seller(['business-suite'], more), staff = await desk()
-  const { code } = await call('POST', '/partner/links', { productId: (await sql(`SELECT id FROM core.products WHERE slug = 'business-suite'`))[0]!.id, campaign: 'Trade fair', channel: 'Event' }, partner.token).then(async () => (await call('GET', '/partner/links', undefined, partner.token)).links[0])
-  await fetch(`http://localhost:4100/public/links/${code}`)
-  const first = await lead(partner, 'business-suite')
-  await lead(partner, 'business-suite')
-  const { dealId } = await call('POST', `/desk/leads/${first.id}/decision`, { decision: 'accepted' }, staff)
-  const order = await call('POST', `/desk/deals/${dealId}/win`, { quantity: 1, taxBps: 0 }, staff)
-  for (const i of (await call('GET', `/pay/${order.customerToken}`)).invoices) if (i.status === 'open') await call('POST', `/pay/${order.customerToken}/invoices/${i.id}`)
-  return { partner, company: first.company }
-}
-const signedIn = async (browser: Parameters<typeof enter>[0], path = '/partner') => { const s = await sold(); const page = await enter(browser, s.partner.email); await page.goto(path); return { ...s, page } }
+const signedIn = async (browser: Parameters<typeof enter>[0], path = '/partner') => { const s = await sale(); const page = await enter(browser, s.partner.email); await page.goto(path); return { ...s, page } }
 
 test('US-071 and US-080 the home page sums up the business and tells what happened', async ({ browser }) => {
   const { page, company } = await signedIn(browser)

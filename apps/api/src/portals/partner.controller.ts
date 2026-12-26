@@ -255,6 +255,7 @@ export class PartnerController {
       withdrawals: await tx.rows(`SELECT * FROM partner_api.withdrawals ORDER BY created_at DESC`),
       ready: await tx.rows(`SELECT e.currency, sum(e.amount_minor)::bigint AS amount_minor, m.min_payout_minor AS minimum_minor FROM partner_api.earnings e LEFT JOIN partner_api.payout_minimums m ON m.currency = e.currency
         WHERE e.status = 'payable' GROUP BY e.currency, m.min_payout_minor HAVING sum(e.amount_minor) > 0 ORDER BY e.currency`),
-      accounts: await tx.rows(`SELECT id, institution, hint, is_default FROM partner_api.payout_accounts WHERE status = 'verified' ORDER BY is_default DESC, created_at`) }))
+      accounts: await tx.rows(`SELECT id, institution, hint, is_default FROM partner_api.payout_accounts WHERE status = 'verified' ORDER BY is_default DESC, created_at`),
+      minimums: await tx.rows(`SELECT currency, min_payout_minor FROM partner_api.payout_minimums WHERE min_payout_minor > 0 ORDER BY currency`) }))
   }
 }

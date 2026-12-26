@@ -93,3 +93,33 @@ export async function lead(partner: { token: string }, product: string, company 
   const r = await call('POST', '/partner/leads', { productId: await productId(product), companyName: company, country: 'BD', website: domain, contactName: 'Dana Buyer', contactEmail: `dana@${domain}`, contactPhone: `+88017${String(Math.random()).slice(2, 10)}`, requirement: 'Needs it this quarter', consent: true, ...more }, partner.token)
   return { id: r.id as string, company, domain }
 }
+
+/** One referral won, invoiced and paid, all through the product's own API, with a click and a second referral beside it. */
+export async function sale(more: Record<string, unknown> = {}, from?: { token: string; email: string; id: string }) {
+  const partner = from ?? await seller(['business-suite'], more), staff = await desk()
+  const id = await productId('business-suite')
+  await call('POST', '/partner/links', { productId: id, campaign: 'Trade fair', channel: 'Event' }, partner.token)
+  const { code } = (await call('GET', '/partner/links', undefined, partner.token)).links[0]
+  await fetch(`${API}/public/links/${code}`)
+  const first = await lead(partner, 'business-suite')
+  await lead(partner, 'business-suite')
+  const { dealId } = await call('POST', `/desk/leads/${first.id}/decision`, { decision: 'accepted' }, staff)
+  const order = await call('POST', `/desk/deals/${dealId}/win`, { quantity: 1, taxBps: 0 }, staff)
+  for (const i of (await call('GET', `/pay/${order.customerToken}`)).invoices) if (i.status === 'open') await call('POST', `/pay/${order.customerToken}/invoices/${i.id}`)
+  return { partner, company: first.company, orderId: order.orderId as string, dealId: dealId as string }
+}
+/** Delivers an order and runs the work that time brings. Money is let go when its refund period is also over. */
+export async function ripen(orderId: string) {
+  const staff = await desk()
+  await call('POST', `/desk/orders/${orderId}/delivered`, { note: 'Done' }, staff)
+  await call('POST', '/desk/sweep', undefined, staff)
+}
+/** No refund period for sales made from now on, so their money can be paid out within the test. */
+export const noHoldingPeriod = () => sql(`UPDATE core.settings SET value = '0' WHERE key = 'refund_hold_days'`)
+/** A bank account for a partner, checked by the desk. */
+export async function payoutAccount(token: string, partnerId: string, institution = 'BRAC Bank', verify = true) {
+  await call('POST', '/account/payout-accounts', { method: 'bank', holder: 'Story Person', institution, country: 'BD', accountNumber: String(Math.random()).slice(2, 14) }, token)
+  const [{ id }] = await sql(`SELECT id FROM core.payout_accounts WHERE org_id = $1 AND institution = $2 ORDER BY created_at DESC LIMIT 1`, [partnerId, institution])
+  if (verify) await call('POST', `/desk/payout-accounts/${id}/decision`, { status: 'verified' }, await desk())
+  return id as string
+}
