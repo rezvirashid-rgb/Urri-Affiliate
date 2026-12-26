@@ -6,7 +6,7 @@ beforeAll(async () => { await h.start('community') })
 afterAll(async () => { await h.stop() })
 
 describe('help centre community', () => {
-  it('keeps each side to its own board, holds contact details and marks the answer', async () => {
+  it('US-260 and US-261 keeps each side to its own board, holds contact details and marks the answer', async () => {
     const product = await h.product()
     const asker = await h.partnerFor(product.id), other = await h.partnerFor(product.id)
     const signUp = await h.call('POST', '/auth/register', { kind: 'customer', acceptTerms: true, orgName: 'Lotus Cafes', country: 'BD', name: 'Hana Rahman', email: 'hana@community.test', password: PASSWORD })

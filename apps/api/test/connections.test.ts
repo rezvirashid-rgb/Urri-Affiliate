@@ -43,7 +43,7 @@ describe('outside services', () => {
   const verify = (partner: any, text: string) => partner.req('POST', '/account/verification', { ...file(text), label: 'Proof of address' })
   const states = async () => Object.fromEntries((await h.admin.ok('GET', '/desk/connections')).map((c: any) => [c.id, c.state]))
 
-  it('is hidden until set, then refuses a virus and keeps files outside the database', async () => {
+  it('US-225 is hidden until set, then refuses a virus and keeps files outside the database', async () => {
     expect((await states()).scanner).toBe('ready')
     process.env.CLAMAV_ADDRESS = `127.0.0.1:${(clam.address() as AddressInfo).port}`
     Object.assign(process.env, { S3_ENDPOINT: `http://127.0.0.1:${(s3.address() as AddressInfo).port}`, S3_BUCKET: 'files', S3_ACCESS_KEY: 'test-key', S3_SECRET_KEY: 'test-secret' })

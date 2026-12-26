@@ -22,7 +22,7 @@ describe('finance files', () => {
     expect(() => statementLines(csvRows('a,b'), 'USD')).toThrow(/name the columns/)
   })
 
-  it('matches a statement line to an invoice, once', async () => {
+  it('US-207 matches a statement line to an invoice, once', async () => {
     await h.win(await h.deal(partner, product.id))
     const [inv] = await sql(`SELECT ref, total_minor::text AS total FROM core.invoices WHERE status = 'open'`)
     const amount = (Number(inv.total) / 100).toFixed(2), text = `Date,Description,Amount\n2026-01-05,TRF ${inv.ref},${amount}\n2026-01-05,Unknown,5`
@@ -34,7 +34,7 @@ describe('finance files', () => {
     expect(await h.admin.no('POST', `/desk/bank/${lines[0].id}/match`)).toMatch(/Nothing matches/)
   })
 
-  it('exports a journal whose sides are equal and agree with the books', async () => {
+  it('US-206 exports a journal whose sides are equal and agree with the books', async () => {
     const body = (await file('/insights/export/journal')).text.trim().split('\r\n')
     const head = body[0]!.split(','), at = (n: string) => head.indexOf(n)
     const sum = (n: string) => body.slice(1).reduce((t, r) => t + Math.round(Number(r.split(',')[at(n)]) * 100), 0)
@@ -42,7 +42,7 @@ describe('finance files', () => {
     expect([sum('debit'), sum('credit')]).toEqual([books.debit, books.debit])
   })
 
-  it('puts waiting payouts in a bank file and gives a tax certificate that matches', async () => {
+  it('US-208 and US-228 puts waiting payouts in a bank file and gives a tax certificate that matches', async () => {
     const [org] = await sql(`SELECT m.org_id AS id, m.user_id FROM core.memberships m WHERE m.org_id = $1 LIMIT 1`, [partner.id])
     const [entity] = await sql(`SELECT id FROM core.legal_entities LIMIT 1`)
     const [admin] = await sql(`SELECT user_id FROM core.memberships m JOIN core.organizations o ON o.id = m.org_id WHERE o.kind = 'platform' LIMIT 1`)

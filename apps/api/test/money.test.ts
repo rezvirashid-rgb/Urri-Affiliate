@@ -376,7 +376,7 @@ describe('credit notes', () => {
   beforeAll(async () => { await h.start('partner_platform_test_credit') })
   afterAll(() => h.stop())
 
-  it('numbers one for each refund, on the invoice it came from', async () => {
+  it('US-226 numbers one for each refund, on the invoice it came from', async () => {
     const product = await h.product(), partner = await h.partnerFor(product.id)
     const { customerToken } = await h.win(await h.deal(partner, product.id))
     await h.pay(customerToken)

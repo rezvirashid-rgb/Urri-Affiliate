@@ -32,7 +32,7 @@ describe('qualify to sell', () => {
   const sql = (text: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(text, params))
   const link = (productId: string) => ({ productId, campaign: 'Autumn', headline: 'Hello' })
 
-  it('gives people who already sell 30 days, and others none', async () => {
+  it('US-245 gives people who already sell 30 days, and others none', async () => {
     const running = await h.product(), partner = await h.partnerFor(running.id)
     // Joined and approved ten days before the course came in.
     await sql(`UPDATE core.memberships SET joined_at = $2 WHERE org_id = $1`, [partner.id, new Date(h.now.getTime() - 10 * 86_400_000)])
@@ -61,7 +61,7 @@ describe('qualify to sell', () => {
     await partner.ok('POST', '/partner/links', link(running.id))
   })
 
-  it('refuses to publish or unmark a product without a course or a reason', async () => {
+  it('US-240 refuses to publish or unmark a product without a course or a reason', async () => {
     await sql(`UPDATE core.settings SET value = 1 WHERE key = 'training_needs_course'`)
     const fields = { productType: 'saas', industries: ['Retail'], trainingRequired: false }
     expect(await h.admin.no('PUT', `/desk/products/${product.id}`, fields)).toMatch(/why/i)
@@ -70,7 +70,7 @@ describe('qualify to sell', () => {
     await sql(`UPDATE core.settings SET value = 0 WHERE key = 'training_needs_course'`)
   })
 
-  it('a colleague\'s pass does not count, and the commitment is signed by the person and the owner', async () => {
+  it('US-241, US-243, US-246, US-248, US-252 and US-254 a colleague\'s pass does not count, and the commitment is signed by the person and the owner', async () => {
     const p = await h.product(), owner = await h.partnerFor(p.id)
     const id = await course(p.id)
     const { link: invite } = await owner.ok('POST', '/account/team/invites', { email: 'seller@team.test', role: 'admin' })
@@ -107,7 +107,7 @@ describe('qualify to sell', () => {
     expect((await h.admin.ok('GET', '/desk/qualification')).exceptions[0].reason).toBe('Appeal open')
   })
 
-  it('draws different questions, asks again after a change and reports what people miss', async () => {
+  it('US-250, US-253 and US-255 draws different questions, asks again after a change and reports what people miss', async () => {
     const p = await h.product(), partner = await h.partnerFor(p.id)
     const questions = Array.from({ length: 6 }, (_, i) => ({ prompt: `Question ${i}`, options: ['No', 'Yes'], answer: 1 }))
     const body = { productId: p.id, title: 'Drawn', summary: 'x', passBps: 5000, lessons: [{ title: 'L', body: 'B' }], questions, ask: 3 }
@@ -134,7 +134,7 @@ describe('qualify to sell', () => {
     expect(report.products[0].certified).toBe(1)
   })
 
-  it('reminds before a certificate ends, once for each step', async () => {
+  it('US-249 reminds before a certificate ends, once for each step', async () => {
     const p = await h.product(), partner = await h.partnerFor(p.id)
     await pass(partner, await course(p.id))
     h.advance(340)
@@ -144,7 +144,7 @@ describe('qualify to sell', () => {
     expect(await told()).toBe(1)
   })
 
-  it('guards posts, campaigns and handing over an enquiry, and keeps the credit of a shared link', async () => {
+  it('US-242 guards posts, campaigns and handing over an enquiry, and keeps the credit of a shared link', async () => {
     const p = await h.product(), partner = await h.partnerFor(p.id)
     const code = (await partner.ok('POST', '/partner/links', link(p.id))).code
     const template = (await h.admin.ok('POST', '/desk/marketing/templates', { name: 'Card', format: 'square', layout: 'statement', colour: '#A31F2B', headline: 'Meet {product}', body: '{summary}', action: 'Ask', caption: 'Hello' })).id
@@ -165,7 +165,7 @@ describe('qualify to sell', () => {
     expect(await h.admin.no('POST', `/desk/enquiries/${open!.id}/partner`, { partnerOrgId: partner.id })).toMatch(/finished the training/)
   })
 
-  it('needs the general course for every product, and a course before a product is published', async () => {
+  it('US-244 and US-256 needs the general course for every product, and a course before a product is published', async () => {
     const p = await h.product(), partner = await h.partnerFor(p.id)
     const { id } = await h.admin.ok('POST', '/desk/courses', { title: 'Conduct and privacy', summary: 'For everyone', passBps: 10000, basic: true, lessons: [{ title: 'Honest claims', titleBn: 'সৎ দাবি', body: 'Short.' }], questions: [{ prompt: 'Ready?', promptBn: 'প্রস্তুত?', options: ['No', 'Yes'], optionsBn: ['না', 'হ্যাঁ'], answer: 1 }] })
     await h.admin.ok('POST', `/desk/courses/${id}/status`, { status: 'published' })
@@ -179,7 +179,7 @@ describe('qualify to sell', () => {
     await sql(`UPDATE core.settings SET value = 0 WHERE key = 'training_needs_course'`)
   })
 
-  it('moves a certificate with the person', async () => {
+  it('US-251 moves a certificate with the person', async () => {
     const p = await h.product(), before = await h.partnerFor(p.id), after = await h.partnerFor(p.id)
     await pass(before, await course(p.id))
     const [{ user_id }] = await sql(`SELECT user_id FROM core.memberships WHERE org_id = $1`, [before.id]) as [{ user_id: string }]

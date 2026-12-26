@@ -19,7 +19,7 @@
     "test:db": "pnpm --filter @app/db test",
     "test:api": "pnpm --filter @app/api test",
     "test:e2e": "pnpm --filter @app/web test:e2e",
-    "test:stories": "pnpm --filter @app/web test:stories",
+    "test:stories": "node scripts/story-coverage.ts && pnpm --filter @app/web test:stories",
     "test:all": "pnpm test && pnpm test:db && pnpm test:api",
     "load": "pnpm --filter @app/api load"
   },

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { crawl, open, shot, signIn } from './shared.ts'
 
 /** The help centre: guides, common questions and the community, for every kind of person. */
-test('help centre and community', async ({ browser }) => {
+test('US-257, US-258 and US-259 help centre and community', async ({ browser }) => {
   test.setTimeout(300_000)
   const partner = await signIn(browser, 'rafi@demo.test')
   await partner.getByRole('link', { name: 'Help', exact: true }).first().click()

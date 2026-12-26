@@ -14,7 +14,7 @@ beforeAll(async () => {
 })
 afterAll(() => rm(dir, { recursive: true, force: true }))
 
-it('brings every record and permission back from a backup file', async () => {
+it('US-223 brings every record and permission back from a backup file', async () => {
   const before = new Database(from.app)
   await before.system((tx) => tx.rows(`INSERT INTO core.organizations (kind, name, country, status) VALUES ('partner', 'রহিম ট্রেডার্স', 'BD', 'active')`))
   await before.close()

@@ -14,7 +14,7 @@ describe('helpers for the desk', () => {
   })
   afterAll(() => h.stop())
 
-  it('searches across records, within what the role may read', async () => {
+  it('US-203 searches across records, within what the role may read', async () => {
     const [lead] = await sql(`SELECT company_name FROM core.leads LIMIT 1`)
     const find = async (who = h.admin, q = lead.company_name) => (await who.ok('GET', `/desk/search?q=${encodeURIComponent(q)}`)).results.map((r: Json) => r.what)
     expect(await find()).toEqual(expect.arrayContaining(['Customer', 'Lead', 'Deal', 'Invoice']))
@@ -25,7 +25,7 @@ describe('helpers for the desk', () => {
     expect((await partner.req('GET', '/desk/search?q=ab')).status).toBe(403)
   })
 
-  it('decides several at once, each recorded on its own', async () => {
+  it('US-204 decides several at once, each recorded on its own', async () => {
     const other = await h.product()
     await partner.ok('POST', `/partner/products/${other.id}/apply`, { pitch: 'We sell to this market already.', agreementVersion: 1 })
     const ids = (await sql(`SELECT id FROM core.partnerships WHERE status = 'applied'`)).map((r) => r.id)
@@ -34,7 +34,7 @@ describe('helpers for the desk', () => {
     expect(await sql(`SELECT 1 FROM core.domain_events WHERE type = 'partnership.approved' AND subject_id = ANY ($1)`, [ids])).toHaveLength(ids.length)
   })
 
-  it('puts late decisions at the top and raises one reminder', async () => {
+  it('US-205 puts late decisions at the top and raises one reminder', async () => {
     const other = await h.product()
     await partner.ok('POST', `/partner/products/${other.id}/apply`, { pitch: 'We sell to this market already.', agreementVersion: 1 })
     await sql(`UPDATE core.partnerships SET applied_at = $1 WHERE status = 'applied'`, [h.now])
@@ -60,7 +60,7 @@ describe('help answers and backup suppliers', () => {
   })
   afterAll(() => h.stop())
 
-  it('suggests answers for what is being written, keeping partner answers from customers', async () => {
+  it('US-230 suggests answers for what is being written, keeping partner answers from customers', async () => {
     // Every installation starts with standard answers. This test is about the ones added here.
     for (const a of (await h.admin.ok('GET', '/desk/help-articles')).articles) await h.admin.ok('DELETE', `/desk/help-articles/${a.id}`)
     await h.admin.ok('POST', '/desk/help-articles', { title: 'When is my commission paid?', body: 'After the refund period ends.', audience: 'partner' })
@@ -71,7 +71,7 @@ describe('help answers and backup suppliers', () => {
     expect((await partner.req('POST', '/desk/help-articles', { title: 'x', body: 'y', audience: 'both' })).status).toBe(403)
   })
 
-  it('warns that a backup is ready when the supplier is late, without changing anything', async () => {
+  it('US-232 warns that a backup is ready when the supplier is late, without changing anything', async () => {
     const [same] = await sql(`SELECT offer_id FROM core.current_sources WHERE product_id = $1`, [product.id])
     expect(await h.admin.no('PUT', `/desk/products/${product.id}/backup`, { offerId: same.offer_id })).toMatch(/different supplier/)
     await h.admin.ok('PUT', `/desk/products/${product.id}/backup`, { offerId: other.offerId })

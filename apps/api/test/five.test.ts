@@ -17,7 +17,7 @@ describe('earnings, levels, survey, alerts and test keys', () => {
   afterAll(() => h.stop())
   afterEach(() => vi.unstubAllGlobals())
 
-  it('estimates what the same sale really paid', async () => {
+  it('US-233 estimates what the same sale really paid', async () => {
     const [i] = await sql(`SELECT base_minor::int AS base FROM core.invoices WHERE order_id = $1`, [sale.orderId])
     const [paid] = await sql(`SELECT sum(amount_minor)::int AS earned FROM core.payables WHERE org_id = $1`, [partner.id])
     const e = await partner.ok('GET', `/partner/products/${product.id}/estimate?sale=${i.base / 100}`)
@@ -26,7 +26,7 @@ describe('earnings, levels, survey, alerts and test keys', () => {
     expect(year.payments.length).toBeGreaterThanOrEqual(1)
   })
 
-  it('raises a level by paid sales, gives its benefit and leaves commission alone', async () => {
+  it('US-234 raises a level by paid sales, gives its benefit and leaves commission alone', async () => {
     const before = await sql(`SELECT id, amount_minor FROM core.payables ORDER BY id`)
     expect((await partner.ok('GET', '/partner/level')).level.name).toBe('Member')
     await h.admin.ok('PUT', '/desk/levels', { levels: [{ name: 'Member', minSales: 0, benefit: 'Sell' }, { name: 'Silver', minSales: 1, benefit: 'Answered first', prioritySupport: true }] })
@@ -36,7 +36,7 @@ describe('earnings, levels, survey, alerts and test keys', () => {
     expect(await sql(`SELECT id, amount_minor FROM core.payables ORDER BY id`)).toEqual(before)
   })
 
-  it('turns a low recommendation score into a task', async () => {
+  it('US-237 turns a low recommendation score into a task', async () => {
     const [o] = await sql(`UPDATE core.orders SET delivered_at = now() WHERE id = $1 RETURNING customer_id`, [sale.orderId])
     const token = (await h.db.system((tx) => portalLink(tx, o.customer_id, partner.id, h.now))).split('/c/')[1]
     const path = `/portal/${token}/orders/${sale.orderId}/recommend`
@@ -46,7 +46,7 @@ describe('earnings, levels, survey, alerts and test keys', () => {
     expect((await h.admin.ok('GET', '/desk/levels')).recommend).toMatchObject({ answers: 1, would_not: 1 })
   })
 
-  it('sends an alert with no text in it and says which page to open', async () => {
+  it('US-209 sends an alert with no text in it and says which page to open', async () => {
     const endpoint = 'https://fcm.googleapis.com/fcm/send/abc'
     await partner.no('POST', '/push/subscribe', { endpoint: 'https://example.com/steal' })
     await partner.ok('POST', '/push/subscribe', { endpoint })
@@ -63,7 +63,7 @@ describe('earnings, levels, survey, alerts and test keys', () => {
     expect(latest.path).toMatch(/^\/partner\//)
   })
 
-  it('keeps a test key away from real records', async () => {
+  it('US-236 keeps a test key away from real records', async () => {
     const [plan] = await sql(`SELECT id FROM core.plans WHERE kind = 'partner' AND api_access LIMIT 1`)
     await sql(`UPDATE core.organizations SET plan_id = $2 WHERE id = $1`, [partner.id, plan.id])
     const { key } = await partner.ok('POST', '/account/api-keys', { name: 'Practice', test: true })

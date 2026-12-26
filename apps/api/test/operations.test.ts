@@ -10,7 +10,7 @@ afterAll(() => h.stop())
 const desk = (sql: string, params: unknown[] = []) => h.db.system((tx) => tx.rows(sql, params))
 
 describe('timed jobs', () => {
-  it('a failing job leaves the others finished, asks for help once and recovers', async () => {
+  it('US-213 and US-214 a failing job leaves the others finished, asks for help once and recovers', async () => {
     const quotes = h.app.get(QuotesService), real = quotes.expire.bind(quotes)
     quotes.expire = async () => { throw new Error('broken on purpose') }
     for (let i = 0; i < 4; i++) expect((await h.sweep()).failed).toEqual(['quotes'])
@@ -25,7 +25,7 @@ describe('timed jobs', () => {
     expect((await h.call('GET', '/health')).status).toBe(200)
   })
 
-  it('a message that finally fails becomes a task, and retrying closes it', async () => {
+  it('US-220 a message that finally fails becomes a task, and retrying closes it', async () => {
     const [m] = await desk(`INSERT INTO core.outbox (channel, recipient, subject, body, attempts) VALUES ('webhook', 'https://127.0.0.1/x', 'test', '{}', 5) RETURNING id`)
     await h.app.get(OutboxService).deliver()
     expect(await desk(`SELECT title FROM core.tasks WHERE kind = 'system' AND status = 'open'`)).toHaveLength(1)
@@ -35,7 +35,7 @@ describe('timed jobs', () => {
 })
 
 describe('long lists', () => {
-  it('reach records beyond the first page', async () => {
+  it('US-216 reach records beyond the first page', async () => {
     const me = (await desk(`SELECT id FROM core.users LIMIT 1`))[0]!.id
     await desk(`INSERT INTO core.domain_events (actor_kind, actor_user_id, type, subject_type, subject_id, summary) SELECT 'platform', $1, 'test.row', 'organization', $1, 'row ' || n FROM generate_series(1, 250) n`, [me])
     const first = await h.admin.ok('GET', '/desk/audit?type=test.row'), second = await h.admin.ok('GET', '/desk/audit?type=test.row&page=2')
@@ -49,7 +49,7 @@ describe('sign-in protection', () => {
   const rule = (value: number) => desk(`UPDATE core.settings SET value = $1 WHERE key = 'require_two_step'`, [value])
   const PASSWORD = 'test-password-1'
 
-  it('keeps the team and money handlers out until two-step sign-in is set up', async () => {
+  it('US-201 keeps the team and money handlers out until two-step sign-in is set up', async () => {
     const partner = await h.org('partner')
     await rule(1)
     for (const who of [h.admin, partner]) {
@@ -76,7 +76,7 @@ describe('sign-in protection', () => {
     expect((await desk(`SELECT count(*)::int AS n FROM core.rate_limits WHERE key LIKE '%@%'`))[0]!.n).toBe(0)
   })
 
-  it('forgets the contact of an old lost deal that had no order', async () => {
+  it('US-202 forgets the contact of an old lost deal that had no order', async () => {
     const product = await h.product(), partner = await h.partnerFor(product.id)
     const deal = await h.deal(partner, product.id)
     await desk(`UPDATE core.opportunities SET stage_type = 'lost', closed_at = '2020-01-01' WHERE id = $1`, [deal])
@@ -87,7 +87,7 @@ describe('sign-in protection', () => {
     await h.admin.ok('PUT', '/desk/settings', { key: 'retention_years', value: 0 })
   })
 
-  it('stops one address guessing across many accounts', async () => {
+  it('US-217 stops one address guessing across many accounts', async () => {
     const attempt = (email: string) => h.call('POST', '/auth/login', { email, password: 'wrong-password' })
     const before = process.env.RATE_LIMITS
     process.env.RATE_LIMITS = 'on'
@@ -116,7 +116,7 @@ describe('money safety', () => {
   const rule = (value: number) => desk(`UPDATE core.settings SET value = $1 WHERE key = 'second_person'`, [value])
   const terms = { commission: [{ key: 'sale', kind: 'percent', rateBps: 700, triggers: ['first_sale'] }] }
 
-  it('holds a commission change until another person approves it', async () => {
+  it('US-222 holds a commission change until another person approves it', async () => {
     const product = await h.product()
     const email = 'second@desk.test'
     await h.admin.ok('POST', '/desk/staff', { email, role: 'finance' })
@@ -146,7 +146,7 @@ describe('money safety', () => {
     await rule(0)
   })
 
-  it('raises a task when what is owed differs from the books', async () => {
+  it('US-215 raises a task when what is owed differs from the books', async () => {
     const partner = await h.org('partner')
     await desk(`WITH t AS (INSERT INTO core.ledger_transactions (entity_id, currency, kind, source_id) SELECT id, 'USD', 'release', gen_random_uuid() FROM core.legal_entities WHERE code = 'INTL' RETURNING id)
       INSERT INTO core.ledger_entries (transaction_id, account, org_id, amount_minor) SELECT t.id, v.account, v.org_id, v.amount FROM t, (VALUES ('cash', NULL::uuid, 100), ('partner_released', $1::uuid, -100)) AS v(account, org_id, amount)`, [partner.id])

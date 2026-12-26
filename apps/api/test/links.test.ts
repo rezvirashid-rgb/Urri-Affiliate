@@ -55,7 +55,7 @@ describe('the last connections', () => {
   })
   afterAll(async () => { for (const k of Object.keys(env)) delete process.env[k]; stub.close(); await h.stop() })
 
-  it('sends WhatsApp notices only to partners who agreed', async () => {
+  it('US-210 sends WhatsApp notices only to partners who agreed', async () => {
     await sql(`UPDATE core.users SET phone = '01712 345678' WHERE id IN (SELECT user_id FROM core.memberships WHERE org_id = $1)`, [partner.id])
     const queued = () => sql(`SELECT recipient, body FROM core.outbox WHERE channel = 'whatsapp'`)
     await h.deal(partner, product.id)
@@ -69,7 +69,7 @@ describe('the last connections', () => {
     expect(sent.auth).toBe('Bearer w')
   })
 
-  it('takes busy times from a connected calendar and puts meetings into it', async () => {
+  it('US-235 takes busy times from a connected calendar and puts meetings into it', async () => {
     const hours = { timeZone: 'UTC', kinds: ['demo'], meetingLink: 'https://meet.example/room', noticeHours: 0, bufferMinutes: 0, hours: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, from: '09:00', to: '17:00' })) }
     await h.admin.ok('PUT', '/desk/calendar', hours)
     const times = async (): Promise<string[]> => (await h.call('GET', '/public/times')).body.find((k: Json) => k.kind === 'demo')?.times ?? []
@@ -88,7 +88,7 @@ describe('the last connections', () => {
     expect(await times()).toContain(first)
   })
 
-  it('keeps a signed document with the deal, and refuses one changed after signing', async () => {
+  it('US-238 keeps a signed document with the deal, and refuses one changed after signing', async () => {
     const good = signedPdf(), changed = Buffer.from(good.toString('latin1').replace('%%EOF', '%%EOF\nmore'), 'latin1'), edited = Buffer.from(good.toString('latin1').replace('1.7', '1.6'), 'latin1')
     expect([signatureState(good), signatureState(changed), signatureState(edited), signatureState(Buffer.from('%PDF-1.7'))]).toEqual(['intact', 'changed', 'changed', 'none'])
     const deal = await h.deal(partner, product.id)

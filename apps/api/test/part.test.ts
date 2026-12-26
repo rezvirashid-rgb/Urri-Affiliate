@@ -9,7 +9,7 @@ describe('adding users part-way through a period', () => {
   beforeAll(() => h.start('partner_platform_test_part'))
   afterAll(() => h.stop())
 
-  it('shows the price first, bills the days used, then joins the same billing dates', async () => {
+  it('US-211 and US-229 shows the price first, bills the days used, then joins the same billing dates', async () => {
     const product = await h.product()
     const partner = await h.partnerFor(product.id)
     const sale = await h.win(await h.deal(partner, product.id))
@@ -101,7 +101,7 @@ describe('cancellations and refunds', () => {
   beforeAll(() => h.start('partner_platform_test_progress'))
   afterAll(() => h.stop())
 
-  it('shows the customer each step with its date', async () => {
+  it('US-212 shows the customer each step with its date', async () => {
     const product = await h.product()
     const partner = await h.partnerFor(product.id)
     const sale = await h.win(await h.deal(partner, product.id))

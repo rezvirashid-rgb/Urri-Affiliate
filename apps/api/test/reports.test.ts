@@ -7,7 +7,7 @@ describe('reports by email', () => {
   beforeAll(() => h.start('partner_platform_test_reports'))
   afterAll(() => h.stop())
 
-  it('sends the chosen report on time and stops from the email', async () => {
+  it('US-231 sends the chosen report on time and stops from the email', async () => {
     const partner = await h.partnerFor((await h.product()).id)
     await partner.ok('POST', '/reports', { report: 'earnings', every: 'week' })
     const sent = () => sql(`SELECT body FROM core.outbox WHERE subject LIKE 'earnings report%'`)

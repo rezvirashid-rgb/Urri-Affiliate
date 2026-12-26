@@ -16,7 +16,7 @@ for (const [email, paths] of VISITS) test(`no accessibility faults for ${email ?
   expect(found, found.join('\n')).toEqual([])
 })
 
-test('every page carries the browser security rules', async ({ request }) => {
+test('US-219 every page carries the browser security rules', async ({ request }) => {
   for (const path of ['/', '/login', '/products', '/r/nothing-here', '/no-such-page']) {
     const headers = (await request.get(path)).headers()
     expect(headers['content-security-policy'], path).toContain("script-src 'self' 'nonce-")
