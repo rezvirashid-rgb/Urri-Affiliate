@@ -139,7 +139,9 @@ export function Older({ path, page, count, size = 200, name = 'page', keep = {} 
 export function Table({ cols, rows, empty, keys }: { cols: Array<string | { label: string; num: true }>; rows: ReactNode[][]; empty: string; keys?: string[] }) {
   if (rows.length === 0) return <Empty>{empty}</Empty>
   const num = cols.map((c) => typeof c !== 'string')
-  return <DataTable cols={cols.map((c) => (typeof c === 'string' ? c : c.label))} num={num} rows={rows} keys={keys} />
+  // The rows cross to the browser as lists, where React wants a key on each item. A cell's place in its row is its key.
+  const cells = rows.map((r) => r.map((c, i) => <Fragment key={i}>{c}</Fragment>))
+  return <DataTable cols={cols.map((c) => (typeof c === 'string' ? c : c.label))} num={num} rows={cells} keys={keys} />
 }
 
 export function Track({ workflow, at }: { workflow: Row[]; at: string }) {
